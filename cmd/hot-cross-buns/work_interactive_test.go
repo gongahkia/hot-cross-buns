@@ -24,6 +24,9 @@ func TestInferInteractiveWorkKeepsConversationNatural(t *testing.T) {
 		paths  []string
 	}{
 		{name: "question", prompt: "What conflicts are in these notes?", mode: action.Inspect},
+		{name: "file question with follow-up instruction", prompt: "What does page two of brief.pdf say? Quote the heading.", mode: action.Inspect},
+		{name: "summarize existing document", prompt: "Summarize the contents of brief.pdf", mode: action.Inspect},
+		{name: "summarize into a new document", prompt: "Summarize the notes and write handover.docx", mode: action.Draft, paths: []string{"handover.docx"}},
 		{name: "select named connection", prompt: "Can you select Reports for my next messages?", mode: action.Inspect},
 		{name: "select connection without punctuation", prompt: "Use Reports for my next messages", mode: action.Inspect},
 		{name: "ask about retained output", prompt: "Where is the report you created?", mode: action.Inspect},

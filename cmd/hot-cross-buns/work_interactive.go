@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1093,7 +1094,9 @@ func inferInteractiveWork(prompt string, options workapp.RunOptions) (action.Mod
 	createWork := containsAny(lower, "write ", "create ", "draft ", "produce ", "generate ", "prepare ", "build ", "reconcile ", "turn this into", "make a ")
 	// A question or a connection choice can mention "Reports", JSON, or a
 	// retained filename without asking for a new deliverable.
-	if !codeWork && !createWork && (strings.HasSuffix(strings.TrimSpace(lower), "?") || containsAny(lower, "select ", "use ") && containsAny(lower, "next message", "connection")) {
+	readOnlyPrompt := strings.Fields(strings.TrimSpace(lower))
+	readOnlyLead := len(readOnlyPrompt) > 0 && slices.Contains([]string{"what", "why", "how", "when", "where", "who", "which", "explain", "summarize", "read", "extract", "inspect"}, readOnlyPrompt[0])
+	if !codeWork && !createWork && (readOnlyLead || strings.HasSuffix(strings.TrimSpace(lower), "?") || containsAny(lower, "select ", "use ") && containsAny(lower, "next message", "connection")) {
 		return action.Inspect, nil, nil
 	}
 	documentWork := containsAny(lower, "report", "brief", "memo", "document", "spreadsheet", "workbook", "csv", "json", "pdf", "docx", "presentation", "slide", "deck", "pptx", "poster", "svg", "html", "web page", "webpage", "dashboard")
