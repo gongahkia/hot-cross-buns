@@ -280,9 +280,19 @@ func (e Executor) prepare(ctx context.Context, isolated worktree.Worktree, reque
 	}
 
 	remembered := tools.NewCommandMemory(request.AllowedCommands)
+	var terminalManager *terminal.Manager
 	commandPolicy := tools.CommandPolicy{
 		Allowed: request.Verification, Prefixes: request.AllowedCommandPrefixes, Remembered: remembered,
 		Approve: request.Approve, OnEvent: emit, Sandbox: policy, Changes: request.Changes,
+		CompetingWrites: func() bool {
+			// A separate running PTY may write this same checkout.
+			for _, task := range terminalManager.List() {
+				if task.Status == "running" {
+					return true
+				}
+			}
+			return false
+		},
 		BeforeCommand: func(ctx context.Context, argv []string, verification bool) error {
 			if !verification {
 				return nil
@@ -301,7 +311,7 @@ func (e Executor) prepare(ctx context.Context, isolated worktree.Worktree, reque
 	if profile.HasOmit(instructions.OmitApplyPatch) || profile.HasOmit(instructions.OmitRunCommand) {
 		runTools = filterTools(runTools, profile)
 	}
-	terminalManager := terminal.New(terminal.Config{
+	terminalManager = terminal.New(terminal.Config{
 		Root: isolated.Root, Policy: policy, IDPrefix: "term-" + request.RunID, Now: e.Now,
 		OnExit: func(task terminal.Task) {
 			emit(agent.Event{Kind: agent.EventTerminal, At: e.now(), Text: terminalStatus(task)})

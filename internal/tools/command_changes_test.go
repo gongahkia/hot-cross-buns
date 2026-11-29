@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gongahkia/hot-cross-buns/internal/fileaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/sandbox"
 	"github.com/gongahkia/hot-cross-buns/internal/workchange"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
@@ -18,6 +19,7 @@ import (
 
 type visibleRecord struct {
 	State   string
+	Omitted bool
 	Changes []workchange.Change
 	Command *workchange.Command
 }
@@ -150,5 +152,71 @@ func TestVisiblePatchMoveCapturesBothExactRevisions(t *testing.T) {
 		record.Changes[1].Path != "moved note.txt" || record.Changes[1].Before != nil ||
 		record.Changes[0].Before.SHA256 != record.Changes[1].After.SHA256 {
 		t.Fatalf("incorrect move record: %+v", record)
+	}
+}
+
+func TestVisibleCommandAvoidsAttributingOverlappingWrites(t *testing.T) {
+	root, state := visibleCheckout(t), t.TempDir()
+	argv := []string{"sh", "-c", "printf 'updated\\n' >> note.txt; printf ok"}
+	tool := RunCommand{Root: root, Policy: CommandPolicy{Allowed: [][]string{argv}, Sandbox: sandbox.Policy{Mode: sandbox.Off},
+		CompetingWrites: func() bool { return true }, Changes: workchange.Open(state, "thread", "run-concurrent")}}
+	raw, _ := json.Marshal(map[string][]string{"argv": argv})
+	if _, err := tool.Execute(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	record := latestVisibleRecord(t, state)
+	if record.State != "committed" || record.Command.Output != "ok" || len(record.Changes) != 0 || !record.Omitted {
+		t.Fatalf("concurrent writes were attributed to the command: %+v", record)
+	}
+}
+
+func TestVisibleLiveFileChangeRequiresApprovalAndCurrentRevision(t *testing.T) {
+	state := t.TempDir()
+	store, err := fileaccess.Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(folder, "note.txt")
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	approvals := 0
+	task, err := fileaccess.NewTask(store, false, func(context.Context, fileaccess.Review) (string, error) {
+		approvals++
+		return "once", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := Filesystem{Task: task, Changes: workchange.Open(state, "thread", "live").Actor("Hot Cross Buns", "Live file")}
+	ctx := context.Background()
+	read, err := task.Execute(ctx, "read", path, "", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(expected, content string) error {
+		payload, _ := json.Marshal(map[string]string{"operation": "write", "path": path, "expected_sha256": expected, "content": content})
+		_, err := tool.Execute(ctx, payload)
+		return err
+	}
+	if err := write(read.SHA256, "first edit"); err != nil {
+		t.Fatal(err)
+	}
+	record := latestVisibleRecord(t, state)
+	if approvals < 2 || record.State != "committed" || len(record.Changes) != 1 ||
+		string(record.Changes[0].Before.Data) != "original" || string(record.Changes[0].After.Data) != "first edit" {
+		t.Fatalf("verified write not captured: %+v", record)
+	}
+	if err := write(read.SHA256, "stale edit"); err == nil {
+		t.Fatal("stale write succeeded")
+	}
+	record = latestVisibleRecord(t, state)
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "first edit" || record.State != "failed" || len(record.Changes) != 0 {
+		t.Fatalf("stale write produced a visual commit or changed the file: %q %v %+v", data, err, record)
 	}
 }

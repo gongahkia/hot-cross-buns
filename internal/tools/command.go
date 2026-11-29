@@ -95,16 +95,17 @@ func (m *CommandMemory) Snapshot() [][]string {
 // the explicit sandbox policy; strict isolation is the default and sandbox-off
 // host access requires a deliberate run-level capability grant.
 type CommandPolicy struct {
-	Changes        workchange.Recorder
-	Allowed        [][]string
-	Prefixes       [][]string
-	Remembered     *CommandMemory
-	Approve        func(context.Context, []string) (CommandDecision, error)
-	OnEvent        agent.EventSink
-	Timeout        time.Duration
-	MaxOutputBytes int
-	Sandbox        sandbox.Policy
-	BeforeCommand  func(context.Context, []string, bool) error
+	Changes         workchange.Recorder
+	CompetingWrites func() bool
+	Allowed         [][]string
+	Prefixes        [][]string
+	Remembered      *CommandMemory
+	Approve         func(context.Context, []string) (CommandDecision, error)
+	OnEvent         agent.EventSink
+	Timeout         time.Duration
+	MaxOutputBytes  int
+	Sandbox         sandbox.Policy
+	BeforeCommand   func(context.Context, []string, bool) error
 }
 
 // RunCommand runs argv without a shell, or a command string via bash/sh, from
