@@ -269,6 +269,7 @@ type Config struct {
 	ReadChatMemories         ReadChatMemories
 	ReviewChatMemory         func(ChatMemoryAction, string) error
 	RecallStatus             func(context.Context) (RecallStatus, error)
+	ConfigureMemorySynthesis func(string) error
 	ConfigureChatLearning    func(bool) error
 	ConfigureChatHistory     func(bool) error
 	ConfigureRecall          func(provider string, allowUpload bool) error

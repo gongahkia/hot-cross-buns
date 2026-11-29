@@ -10,6 +10,7 @@ import (
 )
 
 type DesktopSettings struct {
+	MemorySynthesis  string            `json:"memory_synthesis,omitempty"`
 	IntroductionChat *IntroductionChat `json:"introduction_chat,omitempty"`
 	Introduction     string            `json:"introduction,omitempty"`
 	ReferToChats     *bool             `json:"refer_to_chats,omitempty"`
@@ -31,6 +32,13 @@ type IntroductionChat struct {
 func (d DesktopSettings) RefersToChats() bool { return d.ReferToChats == nil || *d.ReferToChats }
 
 func (d DesktopSettings) LearnsFromChats() bool { return d.LearnFromChats == nil || *d.LearnFromChats }
+
+func (d DesktopSettings) SynthesisMode() string {
+	if d.MemorySynthesis == "" {
+		return "auto"
+	}
+	return d.MemorySynthesis
+}
 
 type VoiceSettings struct {
 	Enabled       bool    `json:"enabled"`
@@ -171,6 +179,9 @@ func physicalShortcut(value string) string {
 }
 
 func (d DesktopSettings) Validate() error {
+	if !slices.Contains([]string{"", "off", "review", "auto"}, d.MemorySynthesis) {
+		return errors.New("memory synthesis must be off, review or auto")
+	}
 	if d.Introduction != "" && d.Introduction != "started" && d.Introduction != "completed" && d.Introduction != "skipped" {
 		return errors.New("invalid introduction status")
 	}

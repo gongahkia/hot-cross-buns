@@ -22,6 +22,8 @@ func (c hotCrossBunsAppController) prepareSettings(ctx context.Context, change w
 		return workrun.AppMutation{}, err
 	}
 	switch change.Setting {
+	case "memory_synthesis":
+		return c.prepareMemorySynthesis(change)
 	case "folder":
 		return c.prepareFolder(change)
 	case "connection_setup":

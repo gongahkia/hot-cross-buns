@@ -3,6 +3,8 @@ package workapp
 import "github.com/gongahkia/hot-cross-buns/internal/knowledge"
 
 type RecallStatus struct {
+	MemorySynthesisMode      string
+	MemorySynthesisDetail    string
 	PersonalSummary          []string
 	HistoryEmbeddings        bool
 	LearnFromChats           bool

@@ -63,7 +63,7 @@ export function usageView(usage) {
   const categories = element('section', undefined, 'usage-categories'); categories.append(heading('Where requests went', 'Today'));
   for (const category of (usage.categories || []).filter(category => category.requests)) {
     const row = element('div', undefined, 'usage-category');
-    const label = category.name.charAt(0).toUpperCase() + category.name.slice(1);
+    const label = category.name === "memory_synthesis" ? "Memory synthesis" : category.name.charAt(0).toUpperCase() + category.name.slice(1);
     const track = element('div', undefined, 'usage-category-track'), bar = element('div'); bar.style.width = Math.min(100, category.requests / total * 100) + '%'; track.append(bar);
     row.append(element('span', label), track, element('span', number(category.requests))); categories.append(row);
   }

@@ -28,7 +28,7 @@ func ValidateDependencies(deps []Dependency) error {
 	}
 	seen := map[string]bool{}
 	for _, d := range deps {
-		if seen[d.Kind+":"+d.ID] || d.Kind != "memory" && d.Kind != "note" && d.Kind != "skill" || len(d.Revision) != 64 {
+		if seen[d.Kind+":"+d.ID] || d.Kind != "memory" && d.Kind != "note" && d.Kind != "skill" && d.Kind != "history" || len(d.Revision) != 64 {
 			return errors.New("invalid knowledge dependency")
 		}
 		if _, err := hex.DecodeString(d.Revision); err != nil {
@@ -37,6 +37,10 @@ func ValidateDependencies(deps []Dependency) error {
 		if d.Kind == "memory" {
 			if !strings.HasPrefix(d.ID, "mem-") || len(d.ID) != 28 {
 				return errors.New("invalid memory dependency")
+			}
+		} else if d.Kind == "history" {
+			if !strings.HasPrefix(d.ID, "work-") || len(d.ID) > 100 || strings.ContainsAny(d.ID, "/\\\x00\r\n") {
+				return errors.New("invalid history dependency")
 			}
 		} else if !validID(d.Kind, d.ID) {
 			return errors.New("invalid knowledge dependency ID")
@@ -47,6 +51,10 @@ func ValidateDependencies(deps []Dependency) error {
 }
 
 func (s Store) dependencySource(kind, id, scope string, seen map[string]bool) (string, string, error) {
+	if kind == "history" {
+		dep, _, err := s.CaptureHistory(id, scope)
+		return dep.Revision, "", err
+	}
 	if kind == "memory" {
 		store, err := memory.Open(filepath.Dir(filepath.Dir(s.root)))
 		if err != nil {

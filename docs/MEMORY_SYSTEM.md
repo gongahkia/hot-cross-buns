@@ -105,9 +105,12 @@ merges retain the existing semantic reconciliation review.
 
 Source links are not independent verification of every summary claim. Review
 uncertainty and contradictions rather than approving an unsupported synthesis.
-No new unattended model-consolidation process is enabled: consolidation is a
-foreground, reviewed tool path. Existing bounded failure-lesson maintenance is
-separate.
+The foreground consolidation tool remains reviewed. Separately,
+[background memory synthesis](MEMORY-SYNTHESIS.md) defaults to automatic use of
+derived summaries once saved memory reaches its threshold. Users can select
+Review first or Off in Memory & privacy. Original records remain intact;
+source revisions and historical privacy state are dependencies of generated
+notes. Existing deterministic failure-lesson maintenance is separate.
 
 Dependency checks run transitively when derived items are read. Corrected,
 forgotten, out-of-scope, snoozed or otherwise invalid sources make dependent

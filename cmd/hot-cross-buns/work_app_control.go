@@ -32,6 +32,8 @@ func (c hotCrossBunsAppController) Inspect(ctx context.Context, query workrun.Ap
 		return nil, err
 	}
 	switch query.Topic {
+	case "memory_synthesis":
+		return c.inspectMemorySynthesis()
 	case "folders":
 		return c.inspectFolders(query.ConversationID)
 	case "mcp":

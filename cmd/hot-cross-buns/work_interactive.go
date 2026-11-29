@@ -395,6 +395,9 @@ func workInteractiveConversationForGoal(startConversationID, goalID string) erro
 		},
 		RecallStatus:               func(ctx context.Context) (workapp.RecallStatus, error) { return workRecallStatus(ctx, stateDir) },
 		ConfigureHistoryEmbeddings: configureHistoryEmbeddings, ConfigureRecall: configureWorkRecall,
+		ConfigureMemorySynthesis: func(mode string) error {
+			return settingsStore.Update(func(settings *config.Settings) error { settings.Desktop.MemorySynthesis = mode; return nil })
+		},
 		ConfigureChatLearning: func(enabled bool) error {
 			return settingsStore.Update(func(settings *config.Settings) error { settings.Desktop.LearnFromChats = &enabled; return nil })
 		},

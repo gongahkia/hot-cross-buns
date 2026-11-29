@@ -4,6 +4,8 @@ package workrun
 // every setting's instructions on unrelated memory/chat turns wastes context.
 func appUpdateHelp(topic string) string {
 	switch topic {
+	case "memory_synthesis":
+		return `setting:memory_synthesis value:{mode:off|review|auto,expected_mode}. Inspect memory_synthesis first. Off cancels background synthesis; review generates note proposals; auto adds synthesized reference notes and labeled inferred insights to recall, keeping contradictions for review. Trigger: 40 eligible saved items or 32 KiB; at most one bounded pass per day using the configured chat model and shared usage limits. Saved text and permitted privacy-screened source-chat excerpts may go to a cloud model. Originals remain intact; source changes invalidate derived notes. Changing the mode keeps already saved notes. Never claim synthesis completed from a settings update.`
 	case "memory_sync":
 		return `setting:memory_sync value:{action:run|pause|resume,expected_revision}. Configure and pair devices in Settings → Memory & privacy → Device sync. run syncs only the previously connected folder; pause/resume require the inspected settings_revision in expected_revision. Never ask for API keys in chat. Report published/imported counts, conflicts and actual delivery status. Syncthing up-to-date is file transfer status; only an HCB import receipt confirms another HCB profile imported the current revision.`
 	case "schedules":

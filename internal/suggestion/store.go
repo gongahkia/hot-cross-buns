@@ -83,7 +83,12 @@ func Open(stateDir string) (Store, error) {
 	return Store{root: root}, nil
 }
 
-func (s Store) Create(record Record) (Record, error) {
+func (s Store) Create(record Record) (Record, error) { return s.create(record, false) }
+
+// CreateOnce retains a host-owned operation identity across retries and restarts.
+// A prior acceptance or rejection is returned unchanged.
+func (s Store) CreateOnce(record Record) (Record, error) { return s.create(record, true) }
+func (s Store) create(record Record, once bool) (Record, error) {
 	var random [12]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return Record{}, err
@@ -98,6 +103,17 @@ func (s Store) Create(record Record) (Record, error) {
 		return Record{}, err
 	}
 	defer release()
+	if once {
+		prior, err := s.List("")
+		if err != nil {
+			return Record{}, err
+		}
+		for _, existing := range prior {
+			if existing.WorkID == record.WorkID {
+				return existing, nil
+			}
+		}
+	}
 	entries, err := s.List("pending")
 	if err != nil {
 		return Record{}, err

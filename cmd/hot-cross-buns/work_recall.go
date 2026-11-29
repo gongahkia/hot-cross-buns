@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/config"
 	"github.com/gongahkia/hot-cross-buns/internal/localmodel"
 	"github.com/gongahkia/hot-cross-buns/internal/memory"
+	"github.com/gongahkia/hot-cross-buns/internal/memorysynthesis"
 	"github.com/gongahkia/hot-cross-buns/internal/personalization"
 	"github.com/gongahkia/hot-cross-buns/internal/retrieval"
 	"github.com/gongahkia/hot-cross-buns/internal/workapp"
@@ -39,6 +41,19 @@ func workRecallStatus(ctx context.Context, stateDir string) (workapp.RecallStatu
 		return status, readErr
 	}
 	status.HistoryEmbeddings = settings.Embeddings.ChatHistoryUploadApproved
+	status.MemorySynthesisMode = settings.Desktop.SynthesisMode()
+	status.MemorySynthesisDetail = "Starts at 40 eligible saved items or 32 KiB of saved text; at most one pass per day. Up to four source batches, eight model requests and 200,000 estimated tokens share Usage & limits. Originals stay intact."
+	if synthesis, err := memorysynthesis.Open(stateDir); err == nil {
+		if report, err := synthesis.Status(); err == nil {
+			status.MemorySynthesisDetail += fmt.Sprintf(" Last status: %s; %d eligible items; %d notes and %d suggestions in the last pass.", report.Status, report.EligibleItems, len(report.Notes), len(report.Suggestions))
+			if !report.LastSuccess.IsZero() {
+				status.MemorySynthesisDetail += " Last completed: " + report.LastSuccess.Format(time.RFC3339) + "."
+			}
+			if report.Error != "" {
+				status.MemorySynthesisDetail += " " + report.Error
+			}
+		}
+	}
 	status.LearnFromChats = settings.Desktop.LearnsFromChats()
 	status.ReferToChats = settings.Desktop.RefersToChats()
 	status.Retrieval = "Basic word matching works without a download. Enhanced recall uses " + provider + "; unavailable embeddings fall back to basic matching."

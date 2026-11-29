@@ -41,7 +41,7 @@ func (m *Model) openRecall() tea.Cmd {
 func (m Model) updateRecallKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.recallChecking > 0 || m.config.RecallStatus != nil && m.recall.State == "" {
 		switch key.String() {
-		case "a", "h", "u", "i", "l", "o", "g", "enter":
+		case "a", "h", "u", "i", "l", "o", "g", "d", "v", "enter":
 			m.sectionNotice = "Memory settings are not ready. Wait for loading to finish, or press R to retry."
 			return m, nil
 		}
@@ -95,6 +95,25 @@ func (m Model) updateRecallKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "r":
 		command := m.recallStatusCommand()
 		return m, command
+	case "d", "v":
+		if m.config.ConfigureMemorySynthesis == nil {
+			m.sectionNotice = "Memory synthesis settings are unavailable."
+			return m, nil
+		}
+		mode := "auto"
+		if key.String() == "d" && m.recall.MemorySynthesisMode != "off" {
+			mode = "off"
+		}
+		if key.String() == "v" && m.recall.MemorySynthesisMode != "review" {
+			mode = "review"
+		}
+		if err := m.config.ConfigureMemorySynthesis(mode); err != nil {
+			m.sectionNotice = err.Error()
+			return m, nil
+		}
+		m.recall.MemorySynthesisMode = mode
+		m.sectionNotice = "Memory synthesis updated. Existing saved notes and originals are kept."
+		return m, m.recallStatusCommand()
 	case "a":
 		if m.config.ConfigureChatLearning == nil {
 			m.sectionNotice = "Chat learning settings are unavailable."
@@ -207,7 +226,8 @@ func (m Model) recallPanel() uisnapshot.Panel {
 		{Title: "Storage", Collapsible: true, Lines: []string{valueOrDefault(m.recall.Storage, "Memories, notes, transcripts, and Work records are stored in your private Hot Cross Buns state directory on this computer.")}},
 		{Title: "Retrieval", Collapsible: true, Lines: []string{valueOrDefault(m.recall.Retrieval, "Basic word matching works without a model download. Enhanced recall uses local embeddings or your separately selected cloud provider.")}},
 		{Title: "Chat processing", Collapsible: true, Lines: []string{valueOrDefault(m.recall.Chat, "Selected saved context and task sources are supplied to the model chosen in /model. A cloud chat model processes that context remotely even when storage and retrieval are local.")}},
-		{Title: "Across chats", Lines: []string{"Personal memories are shared by chats in this local profile. New chat starts a fresh working context; it keeps your saved memory.", "Useful stable facts and preferences can be saved from your own statements, with their source chat. One-off task details and file/tool instructions are not personal memories.", "Turning chat learning off stops automatic saves. Existing memories remain available; explicit remember/forget requests still work. Earlier-chat retrieval separately controls whether new requests can search other conversations. Turning it off keeps this conversation and saved memories available. Devices do not sync automatically."}},
+		{Title: "Background memory synthesis", Lines: []string{valueOrDefault(m.recall.MemorySynthesisDetail, "Starts at 40 eligible saved items or 32 KiB of saved text, with at most one bounded pass per day."), "Automatic mode saves summaries and labeled insights that pass a separate source check. Conflicts and other drafts go to Suggestions. Review first sends all drafts to Suggestions. Off stops future passes and cancels active inference. Existing notes and originals stay available.", "The configured chat model processes eligible saved context and, when chat learning and earlier-chat retrieval are enabled, excerpts from source chats. Cloud models process this remotely and use your normal provider billing. The process has no tools, filesystem execution or external-action permission."}},
+		{Title: "Across chats", Lines: []string{"Personal memories are shared by chats in this local profile. New chat starts a fresh working context; it keeps your saved memory.", "Useful stable facts and preferences can be saved from your own statements, with their source chat. One-off task details and file/tool instructions are not personal memories.", "Turning chat learning off stops automatic saves from chat statements. Saved memory synthesis has its own control; existing memories remain available; explicit remember/forget requests still work. Earlier-chat retrieval separately controls whether new requests can search other conversations. Turning it off keeps this conversation and saved memories available. Devices do not sync automatically."}},
 		{Title: "Your controls", Collapsible: true, Lines: []string{"Browse saved knowledge to correct, forget, or omit it from the next run.", "Forgetting excludes tracked source chats from agent-driven history retrieval. It does not delete old messages or files, or revoke context already supplied to a running request. Data & backups manages retained data; switching recall off is not deletion.", "Feedback ratings are retained for review. They do not automatically retrain your model.", "Local recall can fall back to basic word matching; each result's Context and sources shows the observed route."}},
 	}
 	fallback := "Readiness not available"
@@ -225,15 +245,17 @@ func (m Model) recallPanel() uisnapshot.Panel {
 	if m.recallChecking > 0 && m.recall.State == "" {
 		learning, history = "Checking…", "Checking…"
 	}
-	p.Summary = []uisnapshot.Field{{Label: "Cloud history embeddings", Value: map[bool]string{true: "On", false: "Off"}[m.recall.HistoryEmbeddings]}, {Label: "Recall readiness", Value: valueOrDefault(m.recall.State, fallback)}, {Label: "Learn from chats", Value: learning}, {Label: "Refer to earlier chats", Value: history}}
+	p.Summary = []uisnapshot.Field{{Label: "Memory synthesis", Value: map[string]string{"": "Checking…", "auto": "Automatic", "off": "Off", "review": "Review first"}[m.recall.MemorySynthesisMode]}, {Label: "Cloud history embeddings", Value: map[bool]string{true: "On", false: "Off"}[m.recall.HistoryEmbeddings]}, {Label: "Recall readiness", Value: valueOrDefault(m.recall.State, fallback)}, {Label: "Learn from chats", Value: learning}, {Label: "Refer to earlier chats", Value: history}}
 	p.Blocks[0].Lines = []string{m.recall.Detail}
 	if len(m.recall.PersonalSummary) != 0 {
 		p.Blocks = append(p.Blocks, uisnapshot.Block{Title: "What Hot Cross Buns knows about you", Collapsible: true, Lines: append(append([]string{}, m.recall.PersonalSummary...), "Press K to inspect, correct or forget saved knowledge; R rebuilds this summary.")})
 	}
 	if m.recallBusy {
 		p.Hints = []uisnapshot.Hint{{Shortcut: "Esc", Action: "cancel download"}}
+	} else if m.recallChecking > 0 {
+		p.Hints = []uisnapshot.Hint{{Shortcut: "R", Action: "refresh"}, {Shortcut: "Esc", Action: "back"}}
 	} else {
-		p.Hints = []uisnapshot.Hint{{Shortcut: "U", Action: map[bool]string{true: "stop cloud history upload", false: "review cloud history upload"}[m.recall.HistoryEmbeddings], Group: "more"}, {Shortcut: "A", Action: map[bool]string{true: "turn chat learning off", false: "turn chat learning on"}[m.recall.LearnFromChats]}, {Shortcut: "H", Action: map[bool]string{true: "turn earlier-chat retrieval off", false: "turn earlier-chat retrieval on"}[m.recall.ReferToChats]}, {Shortcut: "I", Action: "install local recall", Group: "more"}, {Shortcut: "L", Action: "use local"}, {Shortcut: "O", Action: "use OpenAI", Group: "more"}, {Shortcut: "G", Action: "use Gemini", Group: "more"}, {Shortcut: "K", Action: "saved knowledge"}, {Shortcut: "C", Action: "chat model", Group: "more"}, {Shortcut: "R", Action: "refresh"}, {Shortcut: "Esc", Action: "back"}}
+		p.Hints = []uisnapshot.Hint{{Shortcut: "D", Action: map[bool]string{true: "turn memory synthesis on", false: "turn memory synthesis off"}[m.recall.MemorySynthesisMode == "off"]}, {Shortcut: "V", Action: map[bool]string{true: "use synthesized notes automatically", false: "review synthesized notes first"}[m.recall.MemorySynthesisMode == "review"]}, {Shortcut: "U", Action: map[bool]string{true: "stop cloud history upload", false: "review cloud history upload"}[m.recall.HistoryEmbeddings], Group: "more"}, {Shortcut: "A", Action: map[bool]string{true: "turn chat learning off", false: "turn chat learning on"}[m.recall.LearnFromChats]}, {Shortcut: "H", Action: map[bool]string{true: "turn earlier-chat retrieval off", false: "turn earlier-chat retrieval on"}[m.recall.ReferToChats]}, {Shortcut: "I", Action: "install local recall", Group: "more"}, {Shortcut: "L", Action: "use local"}, {Shortcut: "O", Action: "use OpenAI", Group: "more"}, {Shortcut: "G", Action: "use Gemini", Group: "more"}, {Shortcut: "K", Action: "saved knowledge"}, {Shortcut: "C", Action: "chat model", Group: "more"}, {Shortcut: "R", Action: "refresh"}, {Shortcut: "Esc", Action: "back"}}
 	}
 	return p
 }
