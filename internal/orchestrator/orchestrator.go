@@ -77,6 +77,8 @@ type Result struct {
 // specialists may resume host-selected context; others start fresh.
 // Backend selects LLM tools or a hosted engine; it is not a second manager API.
 type Specialist struct {
+	// fallback is limited to host-marked read-only specialists and pre-execution failures.
+	FallbackSafe  bool
 	Profile       *AgentProfile
 	Sessions      bool
 	Steering      bool
@@ -105,6 +107,7 @@ type Record struct {
 
 // Options configures one manager's bounded delegation surface.
 type Options struct {
+	ApproveFallback  func(context.Context, StartRequest) (bool, error)
 	CustomAgents     bool
 	Profiles         []AgentDefinition
 	ProfileIssue     string

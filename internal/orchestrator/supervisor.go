@@ -25,6 +25,8 @@ import (
 const TaskVersion = 1
 
 type Task struct {
+	Fallbacks        []string              `json:"fallbacks,omitempty"`
+	RecoveryAttempts []RecoveryAttempt     `json:"recovery_attempts,omitempty"`
 	Description      string                `json:"description,omitempty"`
 	Assignment       string                `json:"assignment,omitempty"`
 	Steerable        bool                  `json:"steerable,omitempty"`
@@ -60,6 +62,7 @@ type Task struct {
 	Result           Result                `json:"result"`
 }
 type StartRequest struct {
+	Fallbacks    []string `json:"fallbacks,omitempty"`
 	Baseline     string   `json:"baseline_patch,omitempty"`
 	Agent        string   `json:"agent"`
 	Task         string   `json:"task"`
@@ -197,6 +200,13 @@ func NewSupervisor(ctx context.Context, specialists []Specialist, options Option
 			s.next = number
 		}
 		s.used++
+		if len(task.RecoveryAttempts) > 1 {
+			s.used += len(task.RecoveryAttempts) - 1
+			attempts := task.RecoveryAttempts
+			if attempts[len(attempts)-1].Status == "running" {
+				attempts[len(attempts)-1].Status = "interrupted"
+			}
+		}
 		if task.Status == "running" || task.Status == "queued" || task.Status == "awaiting_input" || task.Status == "answering" {
 			task.Status = "interrupted"
 			task.Category = "interrupted"
@@ -245,6 +255,34 @@ func (s *Supervisor) persist(task Task) error {
 	return privatefs.SyncDir(directory)
 }
 func (s *Supervisor) Start(request StartRequest) (Task, error) {
+	return s.start(s.ctx, request)
+}
+
+func (s *Supervisor) start(ctx context.Context, request StartRequest) (Task, error) {
+	if len(request.Fallbacks) > 0 {
+		request.Fallbacks = append([]string(nil), request.Fallbacks...)
+		s.mu.Lock()
+		err := s.validateFallbacks(request)
+		s.mu.Unlock()
+		if err != nil {
+			return Task{}, err
+		}
+		if s.options.ApproveFallback == nil {
+			return Task{}, errors.New("provider fallback requires foreground approval")
+		}
+		preview := request
+		preview.Fallbacks = append([]string(nil), request.Fallbacks...)
+		approved, err := s.options.ApproveFallback(ctx, preview)
+		if err != nil {
+			return Task{}, err
+		}
+		if !approved {
+			return Task{}, errors.New("provider fallback was declined; no specialist started")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return Task{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.startLocked(request)
@@ -259,6 +297,9 @@ func (s *Supervisor) startLocked(request StartRequest) (Task, error) {
 	}
 	if _, ok := s.registry[request.Agent]; !ok {
 		return Task{}, errors.New("unknown specialist")
+	}
+	if err := s.validateFallbacks(request); err != nil {
+		return Task{}, err
 	}
 	// A second foreground task can revise or delete the same saved profile.
 	// Admission checks the current library; active workers retain their snapshot.
@@ -339,6 +380,7 @@ func (s *Supervisor) startLocked(request StartRequest) (Task, error) {
 	id := fmt.Sprintf("subagent-%03d", s.next)
 	ctx, cancel := context.WithCancel(s.ctx)
 	task := Task{Version: TaskVersion, ID: id, GlobalID: s.options.ParentRun + "/" + id, ParentRun: s.options.ParentRun, ParentTask: request.Parent, Role: request.Agent, RoleVersion: 1, Source: s.options.Source, PolicySHA256: s.options.PolicySHA256, InputSHA256: digest(selected), Dependencies: append([]string(nil), request.Dependencies...), Attempt: attempt, Previous: request.Continue, Status: "queued", CreatedAt: s.options.Now().UTC()}
+	task.Fallbacks = append([]string(nil), request.Fallbacks...)
 	task.SourceCapture = s.options.SourceCapture
 	task.Description = s.registry[request.Agent].Description
 	task.Assignment = request.Task
@@ -428,7 +470,7 @@ func (s *Supervisor) run(ctx context.Context, execution *taskExecution, input, b
 		return
 	}
 	s.emit(task)
-	result, err := execution.role.Run(ctx, Invocation{SessionID: task.SessionID, Controls: execution.controls, OnState: func(id string, state cliagent.NativeState) error {
+	invocation := Invocation{SessionID: task.SessionID, Controls: execution.controls, OnState: func(id string, state cliagent.NativeState) error {
 		s.mu.Lock()
 		updated := execution.task
 		updated.SessionID, updated.Native = id, &state
@@ -451,7 +493,9 @@ func (s *Supervisor) run(ctx context.Context, execution *taskExecution, input, b
 		if s.options.OnEvent != nil {
 			s.options.OnEvent(event)
 		}
-	}})
+	}}
+	result, err := execution.role.Run(ctx, invocation)
+	result, err = s.recover(ctx, execution, invocation, result, err)
 	category := "task"
 	if errors.Is(err, context.Canceled) {
 		category = "cancelled"
@@ -637,7 +681,7 @@ type taskTool struct {
 func (t taskTool) Definition() agent.ToolDefinition {
 	schema := `{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"},"timeout_seconds":{"type":"integer","minimum":1,"maximum":300}}}`
 	if t.name == "start_agent" {
-		schema = `{"type":"object","additionalProperties":false,"required":["agent","task","continue"],"properties":{"agent":{"type":"string"},"task":{"type":"string"},"dependencies":{"type":"array","maxItems":8,"items":{"type":"string"}},"parent":{"type":"string"},"continue":{"type":"string","description":"Required: empty string for a fresh assignment; exact completed task ID for a follow-up. Writing continue=ID in task text does not resume a worker."},"baseline_patch":{"type":"string"}}}`
+		schema = `{"type":"object","additionalProperties":false,"required":["agent","task","continue"],"properties":{"agent":{"type":"string"},"task":{"type":"string"},"dependencies":{"type":"array","maxItems":8,"items":{"type":"string"}},"parent":{"type":"string"},"continue":{"type":"string","description":"Required: empty string for a fresh assignment; exact completed task ID for a follow-up. Writing continue=ID in task text does not resume a worker."},"baseline_patch":{"type":"string"},"fallbacks":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"Ordered configured alternatives, only when the user permits provider substitution. Fresh read-only work only; host retries only confirmed pre-execution failures."}}}`
 	}
 	if t.name == "list_agents" {
 		schema = `{"type":"object","additionalProperties":false,"properties":{}}`
@@ -658,20 +702,21 @@ func (t taskTool) Execute(ctx context.Context, raw json.RawMessage) (agent.ToolR
 		t.s.mu.Lock()
 		defer t.s.mu.Unlock()
 		type role struct {
-			Name        string  `json:"name"`
-			Description string  `json:"description"`
-			Backend     Backend `json:"backend"`
-			Steering    bool    `json:"steering"`
-			Base        string  `json:"base,omitempty"`
-			Digest      string  `json:"definition_digest,omitempty"`
-			Saved       bool    `json:"saved,omitempty"`
-			MaxSteps    int     `json:"max_steps,omitempty"`
-			Provider    string  `json:"provider,omitempty"`
+			FallbackSafe bool    `json:"fallback_safe"`
+			Name         string  `json:"name"`
+			Description  string  `json:"description"`
+			Backend      Backend `json:"backend"`
+			Steering     bool    `json:"steering"`
+			Base         string  `json:"base,omitempty"`
+			Digest       string  `json:"definition_digest,omitempty"`
+			Saved        bool    `json:"saved,omitempty"`
+			MaxSteps     int     `json:"max_steps,omitempty"`
+			Provider     string  `json:"provider,omitempty"`
 		}
 		roles := []role{}
 		tasks := []Task{}
 		for _, r := range t.s.registry {
-			item := role{Name: r.Name, Description: r.Description, Backend: r.Backend, Steering: r.Backend == BackendLLM || r.Steering, MaxSteps: r.Configuration.MaxSteps, Provider: r.Configuration.Provider}
+			item := role{FallbackSafe: r.FallbackSafe, Name: r.Name, Description: r.Description, Backend: r.Backend, Steering: r.Backend == BackendLLM || r.Steering, MaxSteps: r.Configuration.MaxSteps, Provider: r.Configuration.Provider}
 			if r.Profile != nil {
 				item.Base = r.Profile.Definition.Base
 				item.Digest = r.Profile.Digest
@@ -698,7 +743,7 @@ func (t taskTool) Execute(ctx context.Context, raw json.RawMessage) (agent.ToolR
 			if value, ok := fields["continue"]; !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 				err = errors.New(`start_agent requires an explicit continue field: use "continue":"" for fresh work or "continue":"<exact completed task ID>" for a follow-up; task text does not select a session. No worker was started`)
 			} else {
-				task, err = t.s.Start(request)
+				task, err = t.s.start(ctx, request)
 			}
 		}
 	} else {
@@ -829,7 +874,7 @@ func (s *Supervisor) StartBatch(requests []StartRequest) ([]Task, error) {
 		if strings.TrimSpace(request.Task) == "" || len(request.Task) > maxTaskBytes || strings.ContainsRune(request.Task, 0) {
 			return nil, errors.New("invalid task input")
 		}
-		if len(request.Dependencies) != 0 || request.Parent != "" || request.Continue != "" {
+		if len(request.Dependencies) != 0 || request.Parent != "" || request.Continue != "" || len(request.Fallbacks) != 0 {
 			return nil, errors.New("batch accepts fresh independent tasks only")
 		}
 	}

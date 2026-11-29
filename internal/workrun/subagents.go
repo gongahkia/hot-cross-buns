@@ -26,6 +26,12 @@ import (
 
 const maxWorkSpecialistSteps = 8
 
+type SpecialistFallbackReview struct {
+	Primary      string
+	Alternatives []string
+	Assignment   string
+}
+
 func (e Executor) subagentTools(ctx context.Context, request Request, work workspace.Work, previous workspace.Root, onEvent agent.EventSink, onRecord func(orchestrator.Record)) ([]agent.Tool, func(), error) {
 	if request.DisableDelegation {
 		return nil, func() {}, nil
@@ -178,6 +184,13 @@ func (e Executor) subagentTools(ctx context.Context, request Request, work works
 	}
 	options.ListProfiles = profileStore.List
 	if request.ForegroundApp {
+		if request.ApproveAppChange != nil && request.ScheduledJobID == "" {
+			options.ApproveFallback = func(ctx context.Context, plan orchestrator.StartRequest) (bool, error) {
+				return request.ApproveAppChange(ctx, SpecialistFallbackReview{
+					Primary: plan.Agent, Alternatives: plan.Fallbacks, Assignment: plan.Task,
+				})
+			}
+		}
 		validateQuote := func(ctx context.Context, quote string) error {
 			if err := ctx.Err(); err != nil {
 				return err

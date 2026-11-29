@@ -86,6 +86,17 @@ func approvalMessage(interaction workrun.Interaction) message {
 		result.result.Lines = []string{routine.Effect}
 		result.result.Footer = "Applies to this task only. File, account and computer access and external actions retain their separate reviews."
 	}
+	if review, ok := interaction.Preview.(workrun.SpecialistFallbackReview); ok && interaction.Kind == "app_change" {
+		result.result.Title = "Allow specialist fallback"
+		result.result.Summary = "Allow this assignment to go to the listed alternatives if the primary specialist cannot start."
+		result.result.Preview = nil
+		result.result.Fields = []uisnapshot.Field{
+			{Label: "Primary", Value: review.Primary},
+			{Label: "Alternatives in order", Value: strings.Join(review.Alternatives, ", ")},
+			{Label: "Assignment", Value: review.Assignment},
+		}
+		result.result.Footer = "Applies once to this read-only assignment. Each alternative uses its configured provider."
+	}
 	if agreement, ok := interaction.Preview.(workrun.AppAgreement); ok && interaction.Kind == "app_change" && agreement.Action != "" {
 		result.result.Title = "Review follow-up"
 		result.result.Summary = strings.ToUpper(agreement.Action[:1]) + agreement.Action[1:] + ": " + agreement.Title

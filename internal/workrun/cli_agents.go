@@ -174,5 +174,10 @@ func (e Executor) externalCLISpecialist(request Request, work workspace.Work, cf
 	})
 	specialist.Configuration = orchestrator.RoleConfiguration{Version: 1, Provider: cfg.Kind + "/" + cfg.Model, MaxSteps: 16}
 	specialist.Sessions, specialist.Steering = persistent, persistent && cfg.Kind != "claude"
+	specialist.FallbackSafe = request.Mode == action.Inspect && request.files == nil
+	if request.Mode == action.Inspect && request.files != nil {
+		envelope, err := request.files.Envelope()
+		specialist.FallbackSafe = err == nil && len(envelope.Write) == 0
+	}
 	return specialist
 }
