@@ -34,7 +34,7 @@ func TestExecutorDispatchCrashHelper(t *testing.T) {
 	contract := artifact.DefaultContract("receipt.md")
 	contract.ExternalActions = action.Approve
 	model := &scriptedModel{turns: []agent.Turn{{ToolCalls: []agent.ToolCall{{ID: "send-one", Name: "connector_hook_publish", Arguments: json.RawMessage(`{"payload":{"release":"v1"}}`)}}}}}
-	_, err = (Executor{Model: model, StateDir: stateDir, Connectors: connector.Runtime{Registry: registry}}).Execute(context.Background(), Request{RunID: "crash-dispatch", SourcePath: source, Objective: "Publish reviewed update", Mode: action.Act, Contract: contract, ConnectorIDs: []string{"hook"}, MaxSteps: 2, ApproveAction: func(context.Context, action.Proposal) (action.Decision, error) { return action.Allow, nil }})
+	_, err = (Executor{Model: model, StateDir: stateDir, Connectors: connector.Runtime{Registry: registry}}).Execute(context.Background(), Request{RunID: "crash-dispatch", UserRequestID: "fixture-request", SourcePath: source, Objective: "Publish reviewed update", Mode: action.Act, Contract: contract, ConnectorIDs: []string{"hook"}, MaxSteps: 2, ApproveAction: func(context.Context, action.Proposal) (action.Decision, error) { return action.Allow, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestExecutorCrashDuringExternalDispatchRetainsOutcomeAndNeverReplaysOnRead(
 	}
 	_ = child.Wait()
 	entries, err = journal.List("crash-dispatch")
-	if err != nil || len(entries) != 1 || entries[0].Live || entries[0].Action.Status != action.Unknown {
+	if err != nil || len(entries) != 1 || entries[0].Live || entries[0].Action.Status != action.Unknown || entries[0].RequestID != "fixture-request" {
 		t.Fatal("killed request was forgotten or claimed failed", entries, err)
 	}
 	reopened, err := actionlog.Open(stateDir)

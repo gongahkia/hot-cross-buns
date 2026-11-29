@@ -558,7 +558,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 			if err != nil {
 				return nil, err
 			}
-			attempt, err := journal.Begin(conversation.ID, request.RunID, proposal, now())
+			attempt, err := journal.BeginForRequest(conversation.ID, request.RunID, request.UserRequestID, proposal, now())
 			if err != nil {
 				return nil, err
 			}

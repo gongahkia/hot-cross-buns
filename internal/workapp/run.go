@@ -51,6 +51,7 @@ func (m Model) startWork(source, conversation, prompt string, options RunOptions
 	}
 	release, err := m.admitRun(prompt, options)
 	if err != nil {
+		m.nextRequest = ""
 		m.admissionFailed(err)
 		return m, nil
 	}

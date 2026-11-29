@@ -9,8 +9,50 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gongahkia/hot-cross-buns/internal/action"
+	"github.com/gongahkia/hot-cross-buns/internal/actionlog"
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 )
+
+func TestInterruptedQueueCannotReplayUnconfirmedExternalAction(t *testing.T) {
+	runs := 0
+	config, store := requestConfig(t, func(_, _, _ string, _ RunOptions) RunResult {
+		runs++
+		return RunResult{FinalText: "done"}
+	})
+	original := New(config)
+	next, command := original.SubmitText("Publish the fixture update")
+	if command == nil {
+		t.Fatal("fixture work did not start")
+	}
+	original = next.(Model)
+	_ = command() // run exits before the UI handles its completion event
+	journal, err := store.LoadRequests(original.conversation)
+	if err != nil || len(journal.Requests) != 1 {
+		t.Fatal(journal, err)
+	}
+	request := journal.Requests[0]
+	entry := actionlog.Entry{ConversationID: original.conversation, RequestID: request.ID, RunID: "work-unsealed", StartedAt: time.Now(), Action: action.Record{Status: action.Unknown}}
+	config.StartConversationID = original.conversation
+	config.ReadActionRecoveries = func(string) ([]actionlog.Entry, error) { return []actionlog.Entry{entry}, nil }
+	reopened := New(config)
+	state := reopened.BridgeState()
+	if len(state.Queue) != 1 || !state.Queue[0].Interrupted {
+		t.Fatal("expected an interrupted request", state.Queue)
+	}
+	next, command = reopened.ApplyBridgeQueue(BridgeQueueAction{RequestID: "retry", ID: state.Queue[0].ID, Action: "run"})
+	reopened = next.(Model)
+	if command != nil || runs != 1 || reopened.nextRequest != "" || !strings.Contains(reopened.bridgeQueueResult.Error, "action receipt") {
+		t.Fatal("interrupted action could replay", reopened.bridgeQueueResult)
+	}
+	// the same receipt does not block other request identities.
+	entry.RequestID = "different-request"
+	next, command = reopened.ApplyBridgeQueue(BridgeQueueAction{RequestID: "retry-unrelated", ID: state.Queue[0].ID, Action: "run"})
+	if command == nil || next.(Model).bridgeQueueResult.Error != "" {
+		t.Fatal("unrelated action blocked retry")
+	}
+	_ = command()
+}
 
 func requestConfig(t *testing.T, run func(string, string, string, RunOptions) RunResult) (Config, worksession.Store) {
 	t.Helper()

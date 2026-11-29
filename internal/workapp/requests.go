@@ -271,6 +271,10 @@ func (m *Model) admitRun(prompt string, options RunOptions) (func(), error) {
 	consumed := m.nextRequest
 	if j.Requests[index].State == "interrupted" {
 		prior := &j.Requests[index]
+		if err := m.checkInterruptedActionReceipts(*prior); err != nil {
+			release()
+			return nil, err
+		}
 		retry, err := worksession.NewRequest(prompt, prior.Options, time.Now())
 		if err != nil {
 			release()

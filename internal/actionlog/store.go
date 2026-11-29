@@ -39,6 +39,7 @@ type Entry struct {
 	Version        int           `json:"version"`
 	ID             string        `json:"id"`
 	ConversationID string        `json:"conversation_id"`
+	RequestID      string        `json:"request_id,omitempty"`
 	RunID          string        `json:"run_id"`
 	Phase          string        `json:"phase"`
 	StartedAt      time.Time     `json:"started_at"`
@@ -50,6 +51,9 @@ type Entry struct {
 func (e Entry) Validate() error {
 	if e.Version != 1 || !entryIdentity.MatchString(e.ID) || !identity.MatchString(e.ConversationID) || !identity.MatchString(e.RunID) || e.StartedAt.IsZero() {
 		return errors.New("invalid retained external request identity")
+	}
+	if e.RequestID != "" && !identity.MatchString(e.RequestID) {
+		return errors.New("invalid retained user request identity")
 	}
 	if err := e.Action.Validate(); err != nil {
 		return err
@@ -118,7 +122,11 @@ type Attempt struct {
 // successful return means the initial uncertain receipt was flushed before
 // any external mutation. A write or flush failure prevents dispatch.
 func (s Store) Begin(conversation, run string, proposal action.Proposal, now time.Time) (*Attempt, error) {
-	if !identity.MatchString(conversation) || !identity.MatchString(run) {
+	return s.BeginForRequest(conversation, run, "", proposal, now)
+}
+
+func (s Store) BeginForRequest(conversation, run, requestID string, proposal action.Proposal, now time.Time) (*Attempt, error) {
+	if !identity.MatchString(conversation) || !identity.MatchString(run) || requestID != "" && !identity.MatchString(requestID) {
 		return nil, errors.New("invalid external request owner")
 	}
 	if err := proposal.Validate(); err != nil {
@@ -208,6 +216,7 @@ func (s Store) Begin(conversation, run string, proposal action.Proposal, now tim
 		now = time.Now()
 	}
 	e := Entry{Version: 1, ID: id, ConversationID: conversation, RunID: run, Phase: "executing", StartedAt: now.UTC(), Action: action.Record{Proposal: proposal, Status: action.Unknown, Error: "An approved request was admitted; its external outcome is not durably confirmed. Verify the service before retrying."}}
+	e.RequestID = requestID
 	attempt := &Attempt{root: boundary, lease: lease, entry: e}
 	if err := attempt.write(e); err != nil {
 		attempt.Close()

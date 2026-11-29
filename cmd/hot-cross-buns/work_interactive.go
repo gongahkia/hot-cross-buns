@@ -825,6 +825,7 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 			appChanges = append(appChanges, change)
 		},
 		ForegroundApp:      true,
+		UserRequestID:      options.RuntimeRequestID,
 		EnableCode:         mode != action.Inspect,
 		RequestedAt:        requestedAt,
 		PreparationContext: ctx,

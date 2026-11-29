@@ -2,12 +2,44 @@ package workapp
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 	"unicode/utf8"
 
+	"github.com/gongahkia/hot-cross-buns/internal/action"
 	"github.com/gongahkia/hot-cross-buns/internal/actionlog"
 	"github.com/gongahkia/hot-cross-buns/internal/connector"
+	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 )
+
+func (m Model) checkInterruptedActionReceipts(request worksession.Request) error {
+	if m.config.ReadActionRecoveries == nil {
+		return nil
+	}
+	entries, err := m.config.ReadActionRecoveries(m.conversation)
+	if err != nil {
+		return errors.New("saved action receipts could not be read; inspect the original work before retrying")
+	}
+	for _, entry := range entries {
+		if entry.ConversationID != m.conversation {
+			continue
+		}
+		var belongs bool
+		switch {
+		case entry.RequestID != "":
+			belongs = entry.RequestID == request.ID
+		case request.WorkID != "":
+			belongs = entry.RunID == request.WorkID
+		default:
+			// older entries lack request IDs; conservatively match the time window.
+			belongs = !entry.StartedAt.Before(request.CreatedAt) && !entry.StartedAt.After(request.UpdatedAt)
+		}
+		if belongs && (entry.Live || entry.Action.Status == action.Unknown || entry.Action.Status == action.Executed) {
+			return errors.New("this interrupted task may already have changed a connected service. Open task details to inspect its action receipt before preparing fresh work")
+		}
+	}
+	return nil
+}
 
 type RecoveredAction struct {
 	ID      string        `json:"id"`

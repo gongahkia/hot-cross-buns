@@ -72,6 +72,7 @@ func (p CodePolicy) HasCapability(name string) bool {
 
 // Request describes one bounded local work session.
 type Request struct {
+	UserRequestID string `json:"-"` // host-owned retained request identity for action receipts
 	// OriginConversationID is supplied only after the application verifies an
 	// immutable dialogue task origin. Execution ownership remains ConversationID.
 	OriginConversationID  string `json:"-"`
