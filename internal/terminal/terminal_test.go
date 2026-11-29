@@ -393,6 +393,27 @@ func TestManagerSetsAndResizesPseudoTerminalViewport(t *testing.T) {
 	}
 }
 
+func TestExitedTerminalRetainsFinalOutput(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh is unavailable")
+	}
+	root, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		manager := New(Config{Root: root, Policy: sandbox.Policy{Mode: sandbox.Off}})
+		task, err := manager.Start(context.Background(), []string{sh, "-c", "printf final-receipt"})
+		if err != nil {
+			manager.Close()
+			t.Fatal(err)
+		}
+		_ = awaitTerminalOutput(t, manager, task.ID, 0, "final-receipt")
+		manager.Close()
+	}
+}
+
 func awaitTerminalOutput(t *testing.T, manager *Manager, id string, cursor int64, want string) ReadResult {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

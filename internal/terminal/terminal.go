@@ -226,25 +226,27 @@ type task struct {
 	argv    []string
 	started time.Time
 
-	mu           sync.Mutex
-	file         *os.File
-	command      *exec.Cmd
-	cancel       context.CancelFunc
-	cleanup      func()
-	done         chan struct{}
-	ended        time.Time
-	status       string
-	background   bool
-	limitExpired bool
-	limitTimer   *time.Timer
-	exitCode     *int
-	err          string
-	rows         int
-	columns      int
-	output       terminalBuffer
-	inputMu      sync.Mutex
-	rawBytes     int
-	rawHash      hash.Hash
+	mu               sync.Mutex
+	file             *os.File
+	command          *exec.Cmd
+	cancel           context.CancelFunc
+	cleanup          func()
+	done             chan struct{}
+	outputDone       chan struct{}
+	outputIncomplete bool
+	ended            time.Time
+	status           string
+	background       bool
+	limitExpired     bool
+	limitTimer       *time.Timer
+	exitCode         *int
+	err              string
+	rows             int
+	columns          int
+	output           terminalBuffer
+	inputMu          sync.Mutex
+	rawBytes         int
+	rawHash          hash.Hash
 }
 
 // New creates an empty task manager. Invalid or missing values use intentionally
@@ -346,19 +348,20 @@ func (m *Manager) Start(ctx context.Context, argv []string) (Task, error) {
 	}
 	started := m.now()
 	running := &task{
-		manager: m,
-		id:      id,
-		argv:    append([]string(nil), argv...),
-		started: started,
-		file:    file,
-		command: prepared.Command,
-		cancel:  cancel,
-		cleanup: prepared.Cleanup,
-		done:    make(chan struct{}),
-		status:  "running",
-		rows:    m.rows,
-		columns: m.columns,
-		output:  terminalBuffer{limit: m.maxOutputBytes},
+		manager:    m,
+		id:         id,
+		argv:       append([]string(nil), argv...),
+		started:    started,
+		file:       file,
+		command:    prepared.Command,
+		cancel:     cancel,
+		cleanup:    prepared.Cleanup,
+		done:       make(chan struct{}),
+		outputDone: make(chan struct{}),
+		status:     "running",
+		rows:       m.rows,
+		columns:    m.columns,
+		output:     terminalBuffer{limit: m.maxOutputBytes},
 	}
 	running.limitTimer = time.AfterFunc(m.lifetime, running.expire)
 	m.mu.Lock()
@@ -707,6 +710,7 @@ func (m *Manager) unregisterIfIdle() {
 }
 
 func (t *task) copyOutput() {
+	defer close(t.outputDone)
 	buffer := make([]byte, 4096)
 	for {
 		count, err := t.file.Read(buffer)
@@ -723,6 +727,17 @@ func (t *task) copyOutput() {
 
 func (t *task) wait(taskContext context.Context) {
 	err := t.command.Wait()
+	// process exit can race the final PTY read; let queued output drain first.
+	// a descendant may retain the slave, so never wait indefinitely for EOF.
+	drain := time.NewTimer(250 * time.Millisecond)
+	select {
+	case <-t.outputDone:
+	case <-drain.C:
+		t.mu.Lock()
+		t.outputIncomplete = true
+		t.mu.Unlock()
+	}
+	drain.Stop()
 	_ = t.file.Close()
 	t.cleanup()
 	t.cancel()
@@ -822,7 +837,7 @@ func (t *task) snapshotLocked() Task {
 		Status:          t.status,
 		ExitCode:        cloneExitCode(t.exitCode),
 		Error:           t.err,
-		OutputTruncated: t.output.start > 0,
+		OutputTruncated: t.output.start > 0 || t.outputIncomplete,
 		Background:      t.background,
 		Rows:            t.rows,
 		Columns:         t.columns,
