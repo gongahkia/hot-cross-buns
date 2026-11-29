@@ -31,18 +31,21 @@ The preferred tools path is `2026-07-28`. A read-only `server/discover` probe
 carries modern per-request metadata. HTTP probes have a two-second budget;
 local stdio startup has fifteen seconds to import and start its server before
 legacy fallback. The caller's deadline still applies. A valid response
-must advertise that exact supported version and a tools capability. No numeric
+must advertise that exact supported version and a tool, resource, or prompt capability. No numeric
 "future version is probably compatible" inference is used.
 
 Recognized modern errors are handled explicitly. `UnsupportedProtocolVersion`
-may select the implemented legacy revision only when advertised; no mutual
+may select an implemented legacy revision only when advertised; no mutual
 version fails. A recognized modern missing-capability/header error is not
 silently downgraded. Legacy RPC setup errors, or legacy HTTP 400/404/405/415
-responses, can select the `2025-11-25` handshake. A silent stdio probe can time out
+responses, can select the `2025-11-25` handshake. The host also accepts explicit
+negotiation of `2025-06-18` or `2025-03-26` on stdio and Streamable HTTP.
+Streamable HTTP keeps the session issued by initialization and sends subsequent
+requests with the exact negotiated revision. A silent stdio probe can time out
 and fall back in the same owned process; its late response is ignored by ID.
 An HTTP probe timeout/network/authentication failure is reported rather than
 assumed to prove legacy compatibility. Legacy initialization must return the
-supported version and a tools capability before initialized notification and
+supported version and a tool, resource, or prompt capability before initialized notification and
 listing. Malformed modern success responses are rejected.
 
 Version selection is restricted to read-only setup. Tool calls never trigger
@@ -51,10 +54,16 @@ protocol fallback, process restart, session recreation or retry. Modern
 misreported as successful ordinary tool results. Server-authored RPC error text
 is not copied into diagnostic errors.
 
-The supported subset is initialization/discovery, tool listing and calls, and
-bounded notifications needed for lifecycle/cancellation. No resources, prompts,
-sampling, elicitation, subscriptions, tasks, legacy HTTP+SSE endpoint transport
-or resumable streams are added. No model is invoked to fulfill a server request.
+The supported subset is initialization/discovery, tool listing and calls,
+resource listing/templates/reads, prompt listing/retrieval, and bounded
+notifications needed for lifecycle/cancellation. Resource-only and prompt-only
+servers can connect. Host-owned `hcb_mcp_*` tool names adapt these additional
+capabilities to the existing exact-call permission and receipt boundary; a server
+cannot supply tools in that namespace. Listings are paged with bounded cursors.
+Prompt messages and embedded resource URIs remain untrusted tool-result data;
+they are not promoted into system instructions or fetched by the host.
+Sampling, elicitation, subscriptions, tasks, legacy HTTP+SSE endpoint transport
+and resumable streams remain unsupported. No model is invoked to fulfill a server request.
 Existing OAuth is retained; this change does not claim complete modern OAuth
 conformance or every vendor/server extension.
 

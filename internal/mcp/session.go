@@ -53,13 +53,17 @@ func (s *Session) Call(ctx context.Context, name string, args json.RawMessage) (
 		return nil, errors.New("MCP arguments must be a JSON object")
 	}
 	found := false
+	var selected toolDescription
 	for _, tool := range s.tools {
-		found = found || tool.Name == name
+		if tool.Name == name {
+			found = true
+			selected = tool
+		}
 	}
 	if !found {
 		return nil, errors.New("tool is not exposed by this MCP session")
 	}
-	raw, e := s.client.Call(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
+	raw, e := callCapability(ctx, s.client, selected, args)
 	if e != nil {
 		return nil, e
 	}

@@ -36,10 +36,18 @@ type protocolClient interface {
 	Notify(context.Context, string, any) error
 }
 
+var legacyVersions = [...]string{protocolVersion, "2025-06-18", "2025-03-26"}
+
+func supportedLegacyVersion(version string) bool { return slices.Contains(legacyVersions[:], version) }
+
 func initialize(ctx context.Context, c client) error {
+	_, err := initializeCapabilities(ctx, c)
+	return err
+}
+func initializeCapabilities(ctx context.Context, c client) (map[string]json.RawMessage, error) {
 	pc, ok := c.(protocolClient)
 	if !ok {
-		return errors.New("MCP transport cannot negotiate protocol versions")
+		return nil, errors.New("MCP transport cannot negotiate protocol versions")
 	}
 	pc.setProtocol(modernVersion)
 	timeout := probeTimeout
@@ -56,21 +64,34 @@ func initialize(ctx context.Context, c client) error {
 			Supported    []string                   `json:"supportedVersions"`
 			Capabilities map[string]json.RawMessage `json:"capabilities"`
 		}
-		if json.Unmarshal(raw, &result) != nil || !slices.Contains(result.Supported, modernVersion) || !objectJSON(result.Capabilities["tools"]) {
-			return errors.New("MCP discovery has no supported protocol/tool capability")
+		if json.Unmarshal(raw, &result) != nil || !slices.Contains(result.Supported, modernVersion) || !supportedCapabilities(result.Capabilities) {
+			return nil, errors.New("MCP discovery has no supported protocol/tool capability")
 		}
-		return nil
+		return result.Capabilities, nil
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	var rpc *rpcError
+	requested := protocolVersion
+	var advertised []string
 	if errors.As(err, &rpc) && rpc.Code == -32022 {
 		var versions struct {
 			Supported []string `json:"supported"`
 		}
-		if json.Unmarshal(rpc.Data, &versions) != nil || !slices.Contains(versions.Supported, protocolVersion) {
-			return errors.New("MCP server advertises no mutually supported protocol version")
+		if json.Unmarshal(rpc.Data, &versions) != nil {
+			return nil, errors.New("MCP server advertises no mutually supported protocol version")
+		}
+		advertised = versions.Supported
+		requested = ""
+		for _, candidate := range legacyVersions {
+			if slices.Contains(advertised, candidate) {
+				requested = candidate
+				break
+			}
+		}
+		if requested == "" {
+			return nil, errors.New("MCP server advertises no mutually supported protocol version")
 		}
 	} else {
 		var status *httpStatusError
@@ -79,28 +100,34 @@ func initialize(ctx context.Context, c client) error {
 		legacy = legacy || errors.As(err, &status) && (status.Code == 400 || status.Code == 404 || status.Code == 405 || status.Code == 415)
 		legacy = legacy || stdio && errors.Is(err, context.DeadlineExceeded)
 		if !legacy {
-			return err
+			return nil, err
 		}
 	}
-	pc.setProtocol(protocolVersion)
-	raw, err = c.Call(ctx, "initialize", map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "hot-cross-buns", "version": "dev"}})
+	pc.setProtocol(requested)
+	raw, err = c.Call(ctx, "initialize", map[string]any{"protocolVersion": requested, "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "hot-cross-buns", "version": "dev"}})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var result struct {
 		Version      string                     `json:"protocolVersion"`
 		Capabilities map[string]json.RawMessage `json:"capabilities"`
 	}
-	if json.Unmarshal(raw, &result) != nil || result.Version != protocolVersion || !objectJSON(result.Capabilities["tools"]) {
-		return errors.New("MCP initialization has no supported protocol/tool capability")
+	if json.Unmarshal(raw, &result) != nil || !supportedLegacyVersion(result.Version) || advertised != nil && !slices.Contains(advertised, result.Version) || !supportedCapabilities(result.Capabilities) {
+		return nil, errors.New("MCP initialization has no mutually supported version or usable capability")
 	}
-	return pc.Notify(ctx, "notifications/initialized", map[string]any{})
+	pc.setProtocol(result.Version)
+	return result.Capabilities, pc.Notify(ctx, "notifications/initialized", map[string]any{})
 }
 func listTools(ctx context.Context, c client) ([]toolDescription, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	if err := initialize(ctx, c); err != nil {
+	caps, err := initializeCapabilities(ctx, c)
+	if err != nil {
 		return nil, fmt.Errorf("MCP protocol negotiation failed: %w", err)
+	}
+	virtual := capabilityTools(caps)
+	if !objectJSON(caps["tools"]) {
+		return virtual, nil
 	}
 	var tools []toolDescription
 	seen, cursors := map[string]bool{}, map[string]bool{}
@@ -127,7 +154,7 @@ func listTools(ctx context.Context, c client) ([]toolDescription, error) {
 		}
 		for _, tool := range result.Tools {
 			identity := toolAlias("", tool.Name)
-			if !toolNamePattern.MatchString(tool.Name) || !objectJSON(tool.InputSchema) || seen[identity] {
+			if strings.HasPrefix(strings.NewReplacer("-", "_", ".", "_").Replace(tool.Name), "hcb_mcp_") || !toolNamePattern.MatchString(tool.Name) || !objectJSON(tool.InputSchema) || seen[identity] {
 				return nil, errors.New("MCP server returned an invalid or colliding tool definition")
 			}
 			seen[identity] = true
@@ -142,7 +169,7 @@ func listTools(ctx context.Context, c client) ([]toolDescription, error) {
 					return nil, err
 				}
 			}
-			return tools, nil
+			return append(tools, virtual...), nil
 		}
 		if len(result.Next) > maxCursor || cursors[result.Next] {
 			return nil, errors.New("MCP tool pagination cursor is oversized or repeated")

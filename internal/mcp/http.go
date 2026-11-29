@@ -45,8 +45,10 @@ func newAuthorizedHTTPClient(endpoint, access string) *httpClient {
 func (c *httpClient) setProtocol(version string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !supportedLegacyVersion(c.version) || !supportedLegacyVersion(version) {
+		c.session = ""
+	}
 	c.version = version
-	c.session = ""
 }
 func (c *httpClient) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
@@ -107,7 +109,7 @@ func (c *httpClient) exchange(ctx context.Context, method string, params any, id
 	c.mu.Lock()
 	session := c.session
 	c.mu.Unlock()
-	if version == protocolVersion && session != "" {
+	if supportedLegacyVersion(version) && session != "" {
 		request.Header.Set("Mcp-Session-Id", session)
 	}
 	if version == modernVersion {
@@ -172,7 +174,7 @@ func (c *httpClient) exchange(ctx context.Context, method string, params any, id
 		}
 		return nil, nil
 	}
-	if version == protocolVersion {
+	if supportedLegacyVersion(version) && method == "initialize" {
 		if session := response.Header.Get("Mcp-Session-Id"); session != "" {
 			if len(session) > 1024 {
 				return nil, errors.New("MCP session identity exceeds its bound")

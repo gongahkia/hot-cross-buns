@@ -12,6 +12,56 @@ import (
 	"testing"
 )
 
+func TestOlderStreamableHTTPNegotiationPreservesSessionAndNeverRetriesCalls(t *testing.T) {
+	for _, test := range []struct {
+		version    string
+		advertises bool
+	}{
+		{version: "2025-06-18"},
+		{version: "2025-03-26", advertises: true},
+	} {
+		t.Run(test.version, func(t *testing.T) {
+			var calls atomic.Int32
+			server := mcpFixture(t, false, func(w http.ResponseWriter, r *http.Request, c fixtureCall) bool {
+				switch c.Method {
+				case "server/discover":
+					if !test.advertises {
+						return false
+					}
+					fixtureError(w, c.ID, -32022, map[string]any{"supported": []string{test.version}})
+				case "initialize":
+					want := protocolVersion
+					if test.advertises {
+						want = test.version
+					}
+					var params struct {
+						Version string `json:"protocolVersion"`
+					}
+					if json.Unmarshal(c.Params, &params) != nil || params.Version != want {
+						t.Error("wrong requested protocol", params.Version, want)
+					}
+					w.Header().Set("Mcp-Session-Id", "fixture-session")
+					fixtureReply(w, c.ID, map[string]any{"protocolVersion": test.version, "capabilities": map[string]any{"tools": map[string]any{}}})
+				default:
+					if r.Header.Get("MCP-Protocol-Version") != test.version || r.Header.Get("Mcp-Session-Id") != "fixture-session" || r.Header.Get("Mcp-Method") != "" {
+						t.Error("negotiated version and legacy session must accompany each request")
+					}
+					if c.Method != "tools/call" {
+						return false
+					}
+					calls.Add(1)
+					fixtureError(w, c.ID, -32022, map[string]any{"supported": []string{protocolVersion}})
+				}
+				return true
+			})
+			_, err := InvokeRemoteTool(context.Background(), server.URL, "", "mapped", "lookup", json.RawMessage(`{}`))
+			if err == nil || calls.Load() != 1 {
+				t.Fatal("tool was replayed or its error was lost", calls.Load(), err)
+			}
+		})
+	}
+}
+
 func TestProtocolErasUseExactMetadataAndNeverDowngradeToolCalls(t *testing.T) {
 	for _, modern := range []bool{false, true} {
 		t.Run(fmt.Sprint(modern), func(t *testing.T) {

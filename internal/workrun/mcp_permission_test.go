@@ -2,13 +2,73 @@ package workrun
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/gongahkia/hot-cross-buns/internal/action"
+	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
 	"github.com/gongahkia/hot-cross-buns/internal/mcpaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestMCPServicePersistsExplicitAlwaysChoiceAndPollsWithoutAnotherReview(t *testing.T) {
+	state := t.TempDir()
+	app := &mcpAppFixture{session: &mcpSessionFixture{}}
+	model := &scriptedModel{turns: []agent.Turn{
+		{ToolCalls: []agent.ToolCall{{ID: "first", Name: "hot_cross_buns_mcp", Arguments: mcpArgs("list_bookings")}}},
+		{ToolCalls: []agent.ToolCall{{ID: "poll", Name: "hot_cross_buns_mcp", Arguments: mcpArgs("wait_operation")}}},
+		{Text: "Read complete."},
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	service := Service{Executor: Executor{App: app, Model: model, StateDir: state}}
+	operation := service.Start(ctx, Request{RunID: "mcp-permission", ForegroundApp: true, SourcePath: t.TempDir(), Objective: "Read and await live result", Mode: action.Inspect, Contract: artifact.InspectionContract(), DisableDelegation: true, MaxSteps: 5})
+	defer operation.Cancel()
+	go func() {
+		for range operation.Events {
+		}
+	}()
+	select {
+	case interaction := <-operation.Interactions:
+		if interaction.Kind != "mcp_call" {
+			t.Fatal("untyped MCP review", interaction.Kind)
+		}
+		if e := operation.RespondPermission(interaction.ID, "full"); e == nil {
+			t.Fatal("accepted unrelated permission")
+		}
+		if e := operation.RespondPermission(interaction.ID, "always"); e != nil {
+			t.Fatal(e)
+		}
+	case <-ctx.Done():
+		t.Fatal("MCP review did not arrive")
+	}
+	select {
+	case result := <-operation.Done:
+		if result.Err != nil {
+			t.Fatal(result.Err)
+		}
+	case interaction, ok := <-operation.Interactions:
+		if ok {
+			t.Fatal("saved MCP grant asked again for polling", interaction)
+		}
+		result := <-operation.Done
+		if result.Err != nil {
+			t.Fatal(result.Err)
+		}
+	case <-ctx.Done():
+		t.Fatal("MCP task did not finish")
+	}
+	records, e := ReadInteractionRecords(state, "mcp-permission")
+	if e != nil || len(records) != 1 || records[0].PermissionChoice != "always" {
+		t.Fatal("explicit decision not retained", records, e)
+	}
+	data, _ := json.Marshal(records[0])
+	if !strings.Contains(string(data), "sagasu") {
+		t.Fatal("review lost scope")
+	}
+}
 
 func TestMCPAlwaysAllowsReadsAndJournaledActionsButKeepsModeAndRevocation(t *testing.T) {
 	state := t.TempDir()

@@ -67,6 +67,7 @@ type client interface {
 }
 
 type toolDescription struct {
+	method      string
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"inputSchema"`
@@ -93,13 +94,17 @@ func InvokeRemoteTool(ctx context.Context, endpoint, token, serverName, toolName
 		return nil, err
 	}
 	found := false
+	var selected toolDescription
 	for _, tool := range tools {
-		found = found || tool.Name == toolName
+		if tool.Name == toolName {
+			found = true
+			selected = tool
+		}
 	}
 	if !found {
 		return nil, fmt.Errorf("MCP server %q does not expose mapped tool %q", serverName, toolName)
 	}
-	result, err := client.Call(ctx, "tools/call", map[string]any{"name": toolName, "arguments": arguments})
+	result, err := callCapability(ctx, client, selected, arguments)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +411,7 @@ func (t Tool) Execute(ctx context.Context, arguments json.RawMessage) (agent.Too
 	if err := t.approve(ctx, t.server.name, t.specification.Name); err != nil {
 		return agent.ToolResult{}, err
 	}
-	raw, err := t.server.client.Call(ctx, "tools/call", map[string]any{"name": t.specification.Name, "arguments": json.RawMessage(arguments)})
+	raw, err := callCapability(ctx, t.server.client, t.specification, arguments)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
