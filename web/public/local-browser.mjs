@@ -2,6 +2,8 @@ import { element } from './text.mjs';
 import { icon } from './icons.mjs';
 import { localAppURL } from './local-url.mjs';
 import { previewContent } from './attachments.mjs';
+import { agentActivityPanel } from './agent-activity.mjs';
+import { recordedEdit } from './edit-replay.mjs';
 
 export function localBrowser({ inspect } = {}) {
   const root = element('aside', undefined, 'local-browser'); root.hidden = true; root.setAttribute('aria-label', 'Files, terminals and apps');
@@ -19,26 +21,32 @@ export function localBrowser({ inspect } = {}) {
   function select(id) {
     selected = id;
     for (const entry of entries) {
-      const active = entry.id === id; entry.button.setAttribute('aria-selected', String(active)); entry.button.tabIndex = active ? 0 : -1; entry.panel.hidden = !active;
+      const active = entry.id === id;
+      if (entry.active !== active) {
+        entry.active = active;
+        if (active) entry.resume?.();
+        else entry.suspend?.();
+      }
+      entry.button.setAttribute('aria-selected', String(active)); entry.button.tabIndex = active ? 0 : -1; entry.panel.hidden = !active;
       if (active) {
         const app = entry.kind === 'app'; address.value = app ? entry.url : entry.title;
         address.type = app ? 'url' : 'text'; address.setAttribute('aria-label', app ? 'Local app address' : entry.kind === 'terminal' ? 'Terminal name' : 'File name');
         external.hidden = !app; if (app) external.href = entry.url; else external.removeAttribute('href');
         download.hidden = !entry.download;
-        reload.hidden = entry.kind === 'terminal'; reload.title = app ? 'Reload local app' : 'Reload file'; reload.setAttribute('aria-label', reload.title);
+        reload.hidden = entry.kind === 'terminal' || entry.kind === 'activity'; reload.title = app ? 'Reload local app' : 'Reload file'; reload.setAttribute('aria-label', reload.title);
       }
     }
   }
   function remove(id) {
     const index = entries.findIndex(entry => entry.id === id); if (index < 0) return;
-    const [entry] = entries.splice(index, 1); entry.row.remove(); entry.panel.remove();
+    const [entry] = entries.splice(index, 1); entry.suspend?.(); entry.row.remove(); entry.panel.remove();
     if (!entries.length) { close(true); return; }
     if (selected === id) select(entries[Math.min(index, entries.length - 1)].id);
     entries.find(item => item.id === selected)?.button.focus();
   }
   function close(restoreFocus = false) {
     endDrag();
-    for (const entry of entries) entry.panel.remove(); entries = []; tabs.replaceChildren(); root.hidden = true; document.body.classList.remove('local-browser-open');
+    for (const entry of entries) { entry.suspend?.(); entry.panel.remove(); } entries = []; tabs.replaceChildren(); root.hidden = true; document.body.classList.remove('local-browser-open');
     if (restoreFocus) {
       const target = origin?.isConnected && !origin.closest('dialog:not([open]), [hidden]') ? origin : document.getElementById('message');
       target?.focus({preventScroll:true});
@@ -111,6 +119,7 @@ export function localBrowser({ inspect } = {}) {
   async function load(entry) {
     const generation = entry.generation = (entry.generation || 0) + 1;
     if (entry.kind === 'file') {
+      entry.suspend?.();
       entry.panel.setAttribute('aria-busy', 'true');
       entry.panel.replaceChildren(element('p', 'Loading preview…', 'hint'));
       try {
@@ -127,7 +136,31 @@ export function localBrowser({ inspect } = {}) {
         if (entry.edit && view.kind === 'text' && !view.truncated) {
           const edit = element('button', 'Open in Canvas', 'quiet'); edit.type = 'button'; edit.onclick = () => entry.edit(view); tools.append(edit);
         }
-        entry.panel.replaceChildren(tools, entry.prepare ? entry.prepare(view) : previewContent(view));
+        const original = entry.prepare ? entry.prepare(view) : previewContent(view);
+        entry.panel.replaceChildren(tools, original);
+        if (view.replay && entry.readReplay && !entry.prepare) {
+          const play = element('button', 'Replay edits', 'quiet'); play.type = 'button';
+          tools.append(play);
+          play.onclick = () => {
+            if (entry.suspend) { entry.suspend(); return; }
+            const panel = element('div', undefined, 'agent-edit-preview'); original.hidden = true;
+            play.textContent = 'Show file';
+            original.after(panel);
+            let stop;
+            const cancel = () => {
+              stop?.(); panel.remove(); original.hidden = false; play.textContent = 'Replay edits'; entry.suspend = undefined;
+            };
+            entry.suspend = cancel;
+            const valid = () => entry.id === selected && entry.generation === generation && entry.suspend === cancel;
+            void entry.readReplay(view.replay).then(replay => {
+              if (!valid()) return;
+              if (replay.before !== view.replay.before || replay.after !== view.replay.after) throw new Error('The recorded revision changed. Reload this file.');
+              stop = recordedEdit(panel, replay, { valid, motion: window.matchMedia?.('(prefers-reduced-motion: reduce)') });
+            }).catch(error => {
+              if (valid()) panel.append(element('p', error.message || 'Could not load this edit.', 'issue'));
+            });
+          };
+        }
       } catch (error) {
         if (!entries.includes(entry) || entry.generation !== generation) return;
         const message = element('p', error.message || 'The file could not be loaded. Reload to try again.', 'issue'); message.setAttribute('role', 'alert'); entry.panel.replaceChildren(message);
@@ -154,11 +187,11 @@ export function localBrowser({ inspect } = {}) {
     }
     reveal(entry, trigger); return true;
   }
-  function openFile({ key, name, load: read, download, edit, prepare, trigger, focus = true }) {
+  function openFile({ key, name, load: read, download, edit, prepare, readReplay, context, trigger, focus = true }) {
     document.dispatchEvent(new window.Event('local-file-preview-open'));
     let entry = entries.find(item => item.kind === 'file' && item.key === key);
     if (!entry) entry = add(name, key, 'file');
-    Object.assign(entry, { load: read, download, edit, prepare }); entry.panel.classList.add('browser-file');
+    Object.assign(entry, { load: read, download, edit, prepare, readReplay, context }); entry.panel.classList.add('browser-file');
     void load(entry); reveal(entry, trigger, focus);
   }
   function renderTerminal(entry, task, connected = true) {
@@ -189,10 +222,64 @@ export function localBrowser({ inspect } = {}) {
       entry.panel.append(entry.status, entry.assignment, entry.error, entry.log);
     }
     renderTerminal(entry, task); reveal(entry, trigger);
+    return entry;
+  }
+  function openActivity({ context, trigger, request }) {
+    document.dispatchEvent(new window.Event('terminal-preview-open'));
+    let entry = entries.find(item => item.kind === 'activity' && item.context === context);
+    if (!entry) {
+      entry = add('Agent activity', context, 'activity');
+      entry.context = context;
+      entry.panel.classList.add('browser-file', 'agent-activity');
+      const activity = agentActivityPanel(entry.panel, {
+        request, motion: window.matchMedia?.('(prefers-reduced-motion: reduce)'),
+        openCommand: (operation, origin) => openCommand(operation, { context, request, trigger: origin }),
+      });
+      entry.resume = activity.activate;
+      entry.suspend = activity.deactivate;
+    }
+    reveal(entry, trigger);
+  }
+  function openCommand(operation, { context, request, trigger }) {
+    const task = { id: operation.id, engine: operation.command.argv?.[0], state: operation.state,
+      assignment: operation.scope + ' · ' + operation.agent, output: 'Loading command output…' };
+    const existing = entries.find(item => item.kind === 'terminal' && item.key === terminalKey(task, context));
+    if (existing) { reveal(existing, trigger); return; }
+    const entry = openTerminal(task, { context, trigger });
+    entry.command = true;
+    let token = 0, timer, pending = false;
+    entry.suspend = () => { token++; pending = false; clearInterval(timer); };
+    entry.resume = () => {
+      const current = ++token;
+      async function refresh() {
+        if (pending) return;
+        pending = true;
+        try {
+          const value = await request({ id: operation.id });
+          if (current !== token || !entry.active) return;
+          const command = value.command;
+          if (!command) return;
+          const state = [value.state, command.exit_code === undefined ? '' : 'exit ' + command.exit_code,
+            command.timed_out ? 'deadline exceeded' : '', command.truncated ? 'output truncated' : ''].filter(Boolean).join(' · ');
+          renderTerminal(entry, { ...task, state, error: value.error, output: command.output ||
+            (['proposed', 'executing'].includes(value.state) ? 'Waiting for command output…' : 'No command output.') });
+          if (!['proposed', 'executing'].includes(value.state)) clearInterval(timer);
+        } catch (error) {
+          if (current === token) {
+            entry.status.textContent = error.message || 'Command output is unavailable';
+            clearInterval(timer);
+          }
+        } finally { if (current === token) pending = false; }
+      }
+      timer = setInterval(refresh, 650);
+      void refresh();
+    };
+    entry.resume();
   }
   function updateTerminals(tasks = [], { context, connected = true } = {}) {
-    for (const entry of [...entries]) if (entry.kind === 'terminal') {
+    for (const entry of [...entries]) if (entry.kind === 'terminal' || entry.kind === 'activity' || entry.kind === 'file' && entry.context) {
       if (entry.context !== context) { remove(entry.id); continue; }
+      if (entry.command || entry.kind !== 'terminal') continue;
       const task = tasks.find(task => terminalKey(task, context) === entry.key || !entry.started && task.id === entry.taskID);
       if (task && !entry.started) { entry.started = terminalStart(task); entry.key = terminalKey(task, context); }
       renderTerminal(entry, task, connected);
@@ -200,5 +287,5 @@ export function localBrowser({ inspect } = {}) {
   }
   root.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); remove(selected); } });
   window.addEventListener('blur', endDrag);
-  return {element:root, open, openFile, openTerminal, updateTerminals, closeFiles, close};
+  return {element:root, open, openFile, openTerminal, openActivity, updateTerminals, closeFiles, close};
 }

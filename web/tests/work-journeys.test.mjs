@@ -93,9 +93,37 @@ for (const [journey, result, filename] of [
           const view = await (await action(app,{op:'file-view',context:done.context,ref})).json();
           const expected = {document:/Review the 46 fixture entries/,workbook:/Inventory/,presentation:/46 entries in two groups/};
           assert.match(JSON.stringify(view),expected[journey]);
+          if (journey==='document' || journey==='workbook') {
+            const { operations } = await (await action(app,{op:'agent-changes',context:done.context})).json();
+            const edit = operations.find(op => op.resources?.some(item => item.path===filename));
+            assert.ok(edit,JSON.stringify(operations));
+            assert.equal(view.replay?.id,edit.id);
+            const replay = await (await action(app,{op:'agent-changes',context:done.context,id:edit.id,path:filename})).json();
+            if (journey==='workbook') {
+              const total = replay.sheets.find(sheet => sheet.name==='Inventory').changes.find(change => change.address==='B4');
+              assert.equal(total.formula,true);
+              assert.equal(total.after.formula,'SUM(B2:B3)');
+              assert.equal(total.before,null);
+            } else {
+              assert.equal(replay.extracted,true);
+              assert.match(replay.newText,expected.document);
+            }
+            await action(app,{op:'agent-changes',context:'stale-context',id:edit.id,path:filename},409);
+          }
         } else {
           assert.match(downloaded.toString(),/\+export const greet = \(\) => "hello"/);
           assert.equal(await readFile(join(app.workspace,'greeting.js'),'utf8'),'export const greet = () => "hi";\n');
+          const { operations } = await (await action(app,{op:'agent-changes',context:done.context})).json();
+          const edit = operations.find(op => op.resources?.some(item => item.path==='greeting.js'));
+          assert.ok(edit, JSON.stringify(operations));
+          const replay = await (await action(app,{op:'agent-changes',context:done.context,id:edit.id,path:'greeting.js'})).json();
+          assert.equal(replay.oldText,'export const greet = () => "hi";\n');
+          assert.equal(replay.newText,'export const greet = () => "hello";\n');
+          const execution = operations.find(op => op.command?.argv?.[0]==='git');
+          assert.equal(execution?.command.exit_code,0);
+          const command = await (await action(app,{op:'agent-changes',context:done.context,id:execution.id})).json();
+          assert.equal(command.state,'committed');
+          assert.equal(command.command.output,'');
         }
       }
     } catch (cause) {

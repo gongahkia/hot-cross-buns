@@ -1,6 +1,7 @@
 import { unzipSync, zipSync } from "fflate";
 import { DOMParser, XMLSerializer } from "@xmldom/xmldom";
 import { posix } from "node:path";
+import { createHash } from "node:crypto";
 
 const ns = { w: "http://schemas.openxmlformats.org/wordprocessingml/2006/main", s: "http://schemas.openxmlformats.org/spreadsheetml/2006/main", a: "http://schemas.openxmlformats.org/drawingml/2006/main", r: "http://schemas.openxmlformats.org/officeDocument/2006/relationships" };
 const elements = (node, name) => Array.from(node.getElementsByTagNameNS("*", name));
@@ -139,10 +140,35 @@ function word(files) {
 }
 const colNumber = letters => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
 const address = value => /^([A-Z]{1,3})([1-9]\d{0,5})$/.exec(value);
-function workbook(files) {
+function officeProperties(node, omit = new Set()) {
+  return Array.from(node.attributes ?? []).filter(value => value.prefix !== 'xmlns' && !omit.has(value.localName))
+    .map(value => [value.localName, value.value]).sort(([a], [b]) => a.localeCompare(b));
+}
+function styleShape(node) {
+  return [node.localName, officeProperties(node), children(node).map(styleShape)];
+}
+function workbookStyles(files) {
+  if (!files["xl/styles.xml"]) return [];
+  const styles = load(files, "xl/styles.xml");
+  const lookup = new Map([
+    ['fontId', children(first(styles, 'fonts') ?? styles, 'font').map(styleShape)],
+    ['fillId', children(first(styles, 'fills') ?? styles, 'fill').map(styleShape)],
+    ['borderId', children(first(styles, 'borders') ?? styles, 'border').map(styleShape)],
+    ['xfId', children(first(styles, 'cellStyleXfs') ?? styles, 'xf').map(styleShape)],
+  ]);
+  const formats = new Map(elements(styles, 'numFmt').map(node => [attr(node, 'numFmtId'), attr(node, 'formatCode')]));
+  const cellXfs = first(styles, 'cellXfs');
+  if (!cellXfs) return [];
+  return children(cellXfs, 'xf').map(node => {
+    const properties = officeProperties(node).map(([key, value]) => [key,
+      key === 'numFmtId' ? formats.get(value) ?? value : lookup.get(key)?.[Number(value)] ?? value]);
+    return createHash('sha256').update(JSON.stringify([properties, children(node).map(styleShape)])).digest('hex').slice(0, 24);
+  });
+}
+function workbook(files, changeMetadata = false) {
   const path = "xl/workbook.xml", document = load(files, path), links = relationships(files, path);
   const shared = files["xl/sharedStrings.xml"] ? elements(load(files, "xl/sharedStrings.xml"), "si").map(node => elements(node, "t").map(text).join("")) : [];
-  const sheets = [], docs = [];
+  const sheets = [], docs = [], styles = changeMetadata ? workbookStyles(files) : [];
   for (const [index, sheet] of elements(document, "sheet").entries()) {
     const part = links.get(relationshipID(sheet)); if (!part || !/^xl\/worksheets\//.test(part)) continue;
     const doc = load(files, part), cells = []; let maxRow = 1, maxCol = 1;
@@ -151,10 +177,21 @@ function workbook(files) {
       const row = Number(match[2]), col = colNumber(match[1]); maxRow = Math.max(maxRow, row); maxCol = Math.max(maxCol, col);
       const raw = text(children(node, "v")[0]), type = attr(node, "t"), formula = text(children(node, "f")[0]);
       const value = type === "s" ? shared[Number(raw)] ?? "" : type === "inlineStr" ? elements(node, "t").map(text).join("") : type === "b" ? raw === "1" ? "TRUE" : "FALSE" : raw;
-      cells.push({ address: ref, row, col, value, formula });
+      cells.push({ address: ref, row, col, value, formula, ...(changeMetadata && {
+        valueType: type === "inlineStr" || type === "s" ? "text" : type, styleIndex: Number(attr(node, "s")) || 0,
+      }) });
     }
     if (cells.length > 100000 || sheets.length >= 128) throw new Error("This workbook exceeds the inline editor's 100,000 cell or 128 sheet limit.");
-    sheets.push({ id: index, name: attr(sheet, "name"), cells, maxRow, maxCol, protected: !!first(doc, "sheetProtection"), merges: elements(doc, "mergeCell").map(node => attr(node, "ref")) });
+    const merges = elements(doc, "mergeCell").map(node => attr(node, "ref"));
+    const rowSettings = changeMetadata && elements(doc, "row").flatMap(node => {
+      const settings = officeProperties(node, new Set(["r", "spans"]));
+      return settings.length ? [[attr(node, "r"), settings]] : [];
+    });
+    const columnSettings = changeMetadata && elements(doc, "col").map(node => [
+      attr(node, "min") + ":" + attr(node, "max"), officeProperties(node, new Set(["min", "max"])),
+    ]);
+    sheets.push({ id: index, name: attr(sheet, "name"), cells, maxRow, maxCol, protected: !!first(doc, "sheetProtection"), merges,
+      ...(changeMetadata && { identity: attr(sheet, "sheetId") || part, visibility: attr(sheet, "state") || "visible", rowSettings, columnSettings, styles }) });
     docs.push({ index, part, document: doc });
   }
   return { model: { kind: "workbook", editable: sheets.some(sheet => !sheet.protected), sheets, notice: "Edit cell values and formulas. Excel recalculates formulas when the exported workbook opens; charts, layout and formatting stay in the file." }, document, path, docs };
@@ -176,9 +213,9 @@ function slides(files) {
   }
   return { model: { kind: "slides", editable: true, width, height, slides: result, notice: "Edit text in existing slide shapes. Original masters, graphics and layouts are preserved; this simplified preview does not reproduce every visual effect." }, nodes, docs };
 }
-export function inspectOffice(extension, bytes) {
+export function inspectOffice(extension, bytes, { changeMetadata = false } = {}) {
   const files = archive(bytes, extension);
-  return (extension === "docx" ? word(files) : extension === "xlsx" ? workbook(files) : slides(files)).model;
+  return (extension === "docx" ? word(files) : extension === "xlsx" ? workbook(files, changeMetadata) : slides(files)).model;
 }
 export function editOffice(extension, bytes, edit) {
   const files = archive(bytes, extension), parsed = extension === "docx" ? word(files) : extension === "xlsx" ? workbook(files) : slides(files);

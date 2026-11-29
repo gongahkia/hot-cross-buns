@@ -19,7 +19,7 @@ export async function checkLocalServer(value, signal, fetcher = fetch) {
   finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
 }
 
-export function technicalActivity({ request, openChat, openServer, openOutput, checkServer = checkLocalServer }) {
+export function technicalActivity({ request, openChat, openServer, openOutput, openChanges, checkServer = checkLocalServer }) {
   const pane = taskInspector({ id: 'technical-activity', title: 'Terminals and servers', iconName: 'terminal', openChat, openOutput,
     visibleWhen: () => true, showEmpty: true });
   const servers = element('section', undefined, 'technical-servers');
@@ -30,9 +30,15 @@ export function technicalActivity({ request, openChat, openServer, openOutput, c
   pane.element.querySelector('.task-list').before(servers, element('h3', 'Agent output'));
   const actions = element('div', undefined, 'task-links'), refresh = element('button', 'Refresh', 'quiet');
   refresh.type = 'button'; refresh.addEventListener('click', () => void load(true)); actions.append(refresh); pane.element.append(actions);
+  if (openChanges) {
+    const changes = element('button', 'Agent edits and commands', 'quiet');
+    changes.type = 'button';
+    changes.addEventListener('click', () => { pane.element.hidePopover(); openChanges(pane.trigger); });
+    actions.prepend(changes);
+  }
   let agents = [], connected = false, context, generation = 0, busy = false, timer, observed = [], checkedContext, controller, serverKey = '';
   function visibility() {
-    pane.trigger.hidden = !connected || !(agents.some(agent => agent.active) || observed.some(server => !server.internal && !server.application));
+    pane.trigger.hidden = !connected || !(openChanges || agents.some(agent => agent.active) || observed.some(server => !server.internal && !server.application));
   }
   function render() {
     const next = JSON.stringify([observed, busy && !observed.length]);

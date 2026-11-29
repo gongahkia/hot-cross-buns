@@ -10,6 +10,7 @@ import { taskSummaries, delegatedSummaries, agentSummaries } from "./task-summar
 import { activeRunControl } from './run-control.mjs';
 import { localServers } from './local-servers.mjs';
 import { localAppStatus } from './local-app-status.mjs';
+import { agentChanges, artifactReplaySelection } from './agent-changes.mjs';
 import { taskDetails } from './task-details.mjs';
 import { fileIconNames } from "./public/file-types.mjs";
 import { workspaceMentions } from "./workspace-mentions.mjs";
@@ -62,6 +63,8 @@ const assets = new Map([
   ["/local-models.mjs", ["local-models.mjs", "text/javascript; charset=utf-8"]],
   ["/model-picker.mjs", ["model-picker.mjs", "text/javascript; charset=utf-8"]],
   ["/models-view.mjs", ["models-view.mjs", "text/javascript; charset=utf-8"]],
+  ["/agent-activity.mjs", ["agent-activity.mjs", "text/javascript; charset=utf-8"]],
+  ["/edit-replay.mjs", ["edit-replay.mjs", "text/javascript; charset=utf-8"]],
   ["/local-browser.mjs", ["local-browser.mjs", "text/javascript; charset=utf-8"]],
   ["/local-url.mjs", ["local-url.mjs", "text/javascript; charset=utf-8"]],
   ["/fields.mjs", ["fields.mjs", "text/javascript; charset=utf-8"]],
@@ -330,6 +333,11 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       case 'clear-task-reply': {
         const saved=await draft();delete saved.reply_to_task_id;return saveDraft(saved);
       }
+      case 'agent-changes': {
+        const result = await agentChanges(host, body);
+        requireContext(context);
+        return result;
+      }
       case 'technical-activity': {
         const result = await discoverServers();
         requireContext(context);
@@ -586,7 +594,15 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       case "attachment-preview": {
         const request = { context, action: "open", ref: op === 'file-view' ? body.ref : { kind: "upload", id: body.id } };
         const view = await host.file(request);
-        if (view.kind !== "pdf") return attachmentPreview(view);
+        if (view.kind !== "pdf") {
+          const preview = attachmentPreview(view, body.page ?? 1);
+          if (request.ref?.kind === 'output') {
+            const replay = await artifactReplaySelection(host, view, request.ref).catch(() => undefined);
+            requireContext(context);
+            if (replay) preview.replay = replay;
+          }
+          return preview;
+        }
         const page = await host.pdf(request, body.page ?? 1, 900);
         requireContext(context);
         return { kind: "pdf", page: page.page, pages: page.pages, data: "data:image/png;base64," + Buffer.from(page.image).toString("base64") };
@@ -676,7 +692,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
         let body;
         try { body = JSON.parse(await readBody(req, 256 * 1024)); }
         catch (error) { if (error.status) throw error; throw new RequestError(400, "Invalid JSON."); }
-        const result = await serialized(() => action(body));
+        const result = body?.op === 'agent-changes' ? await action(body) : await serialized(() => action(body));
         if (body.op === "download") {
           res.writeHead(200, { ...headers, "Content-Type": "application/octet-stream",
             "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(result.name).replaceAll("'", "%27") });

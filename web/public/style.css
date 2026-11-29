@@ -882,3 +882,18 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .file-mention-location button { width:auto; font-size:12px; color:var(--accent); }
 .approval-primary { background:#181818; color:#fff; }
 .approval-primary:hover:not(:disabled) { background:#353535; }
+
+.agent-activity .preview-actions { flex-wrap: wrap; }
+.agent-operation-list { display: grid; gap: .35rem; }
+.agent-operation { border-top: 1px solid var(--line); padding: .65rem 0 .25rem; overflow-wrap: anywhere; }
+.agent-operation p { margin: .25rem 0; }
+.agent-operation button { margin: .2rem .35rem .1rem 0; }
+.agent-edit-preview:not(:empty) { margin: .5rem 0 1.15rem; }
+.agent-edit-preview strong { overflow-wrap: anywhere; }
+.agent-edit-text { font: .875rem/1.55 var(--font-mono, monospace); padding: .75rem; }
+.agent-edit-removed { background: color-mix(in srgb, #d74247 24%, transparent); }
+.agent-edit-inserted { background: color-mix(in srgb, #2a9557 27%, transparent); }
+.agent-edit-updated { background: color-mix(in srgb, #ae8418 26%, transparent); }
+.agent-edit-caret::after { content: ''; display: inline-block; vertical-align: -.16em; height: 1.1em; border-inline-end: 2px solid currentColor; }
+.agent-cell-focus { outline: 1px solid currentColor; outline-offset: -1px; }
+.agent-sheet-changes { padding-inline-start: 1.25rem; }

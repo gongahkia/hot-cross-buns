@@ -127,7 +127,12 @@ const progress = composerProgress();
 document.querySelector('.composer-wrap').prepend(progress.element);
 const inspector = technicalActivity({ request: () => call({ op: 'technical-activity' }), openChat: openTaskConversation,
   openOutput: (task, trigger) => browser.openTerminal(task, { context: snapshot.context, trigger }),
-  openServer: (url, trigger) => browser.open(url, trigger) });
+  openServer: (url, trigger) => browser.open(url, trigger),
+  openChanges: trigger => {
+    const context = snapshot.context;
+    browser.openActivity({ context, trigger, request: body => call({ op: 'agent-changes', context, ...body }) });
+  },
+});
 document.querySelector('.top-actions').prepend(inspector.trigger);
 document.body.append(inspector.element);
 const agents = taskConversations({ request: body => call({ op: 'chats', ...body }), openChat: openTaskConversation,
@@ -853,7 +858,7 @@ function showPlan(plan, context, conversation) {
 function openSelectedFile(label, ref, context, trigger) {
   const editState = {};
   const selected = ref.kind === 'upload' && draft?.context === context && draft.uploads.some(file => file.id === ref.id);
-  browser.openFile({ key: JSON.stringify([context, ref]), name: label, trigger,
+  browser.openFile({ key: JSON.stringify([context, ref]), name: label, trigger, context,
     ...(selected ? { prepare: view => attachmentEditor({ view, state: editState, save: edit => execute(async () => {
       await flush();
       if (draft?.context !== context || snapshot.context !== context || pending) throw new Error('Return to this draft before saving attachment changes.');
@@ -862,6 +867,7 @@ function openSelectedFile(label, ref, context, trigger) {
       if (snapshot.context === context) { showDraft(next); browser.closeFiles(); const file = next.uploads[index]; if (file) openAttachment(file, context, trigger); }
     }) }) } : {}),
     load: page => ref.kind === 'upload' ? loadPreview({ id: ref.id }, context, page) : call({ op: 'file-view', context, ref, page }),
+    readReplay: ref.kind === 'output' ? replay => call({ op: 'agent-changes', context, id: replay.id, path: replay.path }) : undefined,
     download: () => void execute(async () => {
       const blob = await call({ op: "download", ref, context }, true);
       const url = URL.createObjectURL(blob), link = element("a");
