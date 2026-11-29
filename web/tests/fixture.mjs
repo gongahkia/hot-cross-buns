@@ -8,10 +8,11 @@ import { fileURLToPath } from "node:url";
 import { createHash } from 'node:crypto';
 import { startWeb } from "../server.mjs";
 
-export async function fixture({ taskTitle = "", inlineWork = false, modelWindows, contextWindow=262144, startScheduler = false, introductionReplies = false, schedulingTask = false, introductionStatus = "", voiceOptions, memories = [], chatCount = 0, dialogueCount = 0, runtimePath, draftsEnabled = true, designateMain = true, startInSide = false, conversationalReplies = false, planningQuestions = false, filesystemTask = false } = {}) {
+export async function fixture({ respond, prepareWorkspace, settings = {}, queuedRequests = [], providerFaults = [], taskTitle = "", inlineWork = false, modelWindows, contextWindow=262144, startScheduler = false, introductionReplies = false, schedulingTask = false, introductionStatus = "", voiceOptions, memories = [], chatCount = 0, dialogueCount = 0, runtimePath, draftsEnabled = true, designateMain = true, startInSide = false, conversationalReplies = false, planningQuestions = false, filesystemTask = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "hcb-web-"));
   const workspace = join(root, "workspace");
   const payloads = [];
+  const faults = [...providerFaults];
   let release, blocked = false, afterTool = false;
   const provider = createServer(async (req, res) => {
     const chunks = [];
@@ -26,6 +27,12 @@ export async function fixture({ taskTitle = "", inlineWork = false, modelWindows
     let routed;
     try { routed = JSON.parse(value.messages.findLast(item => item.role === 'user').content); } catch {}
     const decision = system.includes("conversation") && system.includes("reply") && !value.tools?.length && routed?.can_start_task !== undefined;
+    if (!classification && !decision && value.tools?.length && faults.length) {
+      const status = faults.shift();
+      res.writeHead(status, {"Content-Type":"application/json"});
+      res.end(JSON.stringify({error:{message:"Injected harness test failure"}}));
+      return;
+    }
     const correctionTarget = routed?.message?.includes('This is a correction request for review') && routed.tasks?.find(task => task.can_correct_action);
     const planTarget = planningQuestions && routed?.message?.includes('This is a correction request for review') && routed.tasks?.find(task => task.can_revise_plan);
     const proposal = planningQuestions && system.includes("Propose a plan for the user's task");
@@ -37,14 +44,15 @@ export async function fixture({ taskTitle = "", inlineWork = false, modelWindows
     const changedSchedule=value.messages.some(item=>item.role==='tool'&&item.content.includes('"setting":"schedule"'));
     const scheduleMessage=scheduleTool&&!changedSchedule?{role:'assistant',tool_calls:[{id:inspectedSchedules?'create-schedule':'inspect-schedules',type:'function',function:{name:inspectedSchedules?'hot_cross_buns_app_update':'hot_cross_buns_app_inspect',arguments:JSON.stringify(inspectedSchedules?{setting:'schedule',value:{action:'create',title:'Fixture scheduled reminder',prompt:'Remind me to inspect the garden.',...(schedulingTask==='event'?{trigger:{types:['issue'],match:{repository:'fixture'}}}:{run_at:new Date(Math.floor(Date.now()/60000)*60000+3600000).toISOString().replace('.000Z','Z')}),timezone:'Asia/Singapore'}}:{topic:'schedules'})}}]}:undefined;
     const introductionResponse=introductionReplies && system.includes('one-time onboarding conversation') ? routed.message.includes('Alice') ? {kind:'reply',reply:'Nice to meet you, Alice. How would you like me to reply?'} : routed.message.includes('skip') ? {kind:'skip'} : {kind:'propose',answers:{'profile.name':'My name is Alice.','preference.tone':'Casual and concise','profile.projects':'A garden project'}} : undefined;
-    const message = scheduleMessage ? scheduleMessage : introductionResponse ? {role:"assistant",content:JSON.stringify(introductionResponse)} : fileRead ? {role:"assistant",tool_calls:[{id:"live-file",type:"function",function:{name:"filesystem",arguments:JSON.stringify({operation:"read",path:join(workspace,"note.md")})}}]} : review ? {
+    const scripted = respond?.(value, {system, prompt, classification, decision, routed});
+    const message = scripted ?? (scheduleMessage ? scheduleMessage : introductionResponse ? {role:"assistant",content:JSON.stringify(introductionResponse)} : fileRead ? {role:"assistant",tool_calls:[{id:"live-file",type:"function",function:{name:"filesystem",arguments:JSON.stringify({operation:"read",path:join(workspace,"note.md")})}}]} : review ? {
       role: "assistant", tool_calls: [{ id: "exact-local-review", type: "function", function: {
         name: "web_access", arguments: JSON.stringify({ action: "request", scope: "sites", origins: [prompt.includes('Use a different site.') ? 'https://corrected.invalid' : "https://example.invalid"], reason: "Review this fixture request." }),
       } }],
     } : read ? {
       role: "assistant", content: "I’ll read the note first.",
       tool_calls: [{ id: "read-fixture", type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: "source/note.md", display_icon: 'book-open' }) } }],
-    } : { role: "assistant", content: proposal ? JSON.stringify(plan) : classification ? '{"mode":"inspect"}' : planTarget ? JSON.stringify({kind:'revise_plan',target:planTarget.id,instruction:routed.message}) : correctionTarget ? JSON.stringify({ kind: 'revise_action', target: correctionTarget.id, instruction: 'Use a different site.' }) : decision ? conversationalReplies && !routed.message.includes('fixture activity') ? JSON.stringify({kind:'reply',text:'A continuing conversation.'}) : JSON.stringify({kind:planningQuestions ? 'plan' : inlineWork ? 'work' : 'task',...(!inlineWork && taskTitle ? {title:taskTitle} : {})}) : "## Fixture answer\n\nThe message reached the running Go backend." };
+    } : { role: "assistant", content: proposal ? JSON.stringify(plan) : classification ? '{"mode":"inspect"}' : planTarget ? JSON.stringify({kind:'revise_plan',target:planTarget.id,instruction:routed.message}) : correctionTarget ? JSON.stringify({ kind: 'revise_action', target: correctionTarget.id, instruction: 'Use a different site.' }) : decision ? conversationalReplies && !routed.message.includes('fixture activity') ? JSON.stringify({kind:'reply',text:'A continuing conversation.'}) : JSON.stringify({kind:planningQuestions ? 'plan' : inlineWork ? 'work' : 'task',...(!inlineWork && taskTitle ? {title:taskTitle} : {})}) : "## Fixture answer\n\nThe message reached the running Go backend." });
     if ((blocked && !classification && !review && !decision) || afterTool && value.messages.some(item => item.role === "tool")) await new Promise(resolve => { release = resolve; });
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ choices: [{ message, finish_reason: message.tool_calls?.length ? "tool_calls" : "stop" }] }));
@@ -52,6 +60,7 @@ export async function fixture({ taskTitle = "", inlineWork = false, modelWindows
   await new Promise(resolve => provider.listen(0, "127.0.0.1", resolve));
   await mkdir(workspace, { recursive: true });
   await writeFile(join(workspace, "note.md"), "Private fixture note content must stay out of the public activity trace.");
+  await prepareWorkspace?.(workspace);
   const config = join(root, "config");
   await mkdir(join(config, "hot-cross-buns"), { recursive: true });
   await writeFile(join(config, "hot-cross-buns", "config.json"), JSON.stringify({
@@ -60,6 +69,7 @@ export async function fixture({ taskTitle = "", inlineWork = false, modelWindows
     ...(introductionStatus?{desktop:{introduction:introductionStatus}}:{}),
     file_navigation:{root:workspace},
     custom_providers: [{ id: "fixture", default_model: "fixture", models: ["fixture",...Object.keys(modelWindows||{}).filter(name=>name!=="fixture")], base_url: "http://127.0.0.1:" + provider.address().port + "/chat" }],
+    ...settings,
   }));
   const binary = process.env.HOT_CROSS_BUNS_WEB_BINARY || fileURLToPath(new URL(
     "../../runtime/hot-cross-buns-runtime" + (process.platform === "win32" ? ".exe" : ""), import.meta.url));
@@ -77,6 +87,13 @@ export async function fixture({ taskTitle = "", inlineWork = false, modelWindows
     const record = { version: 2, id, title: 'Retained chat ' + i, source_path: workspace, snapshot_id: '', created_at: at, updated_at: at };
     await writeFile(join(directory, 'conversation.json'), JSON.stringify(record), { mode: 0o600 });
     seededChats.push(record);
+    if (i === 0 && queuedRequests.length) {
+      const requests = queuedRequests.map((request, index) => ({
+        id: createHash('sha256').update(request.text).digest('hex').slice(0,32),
+        edit:index+1, state:'queued', created_at:at, updated_at:at, ...request,
+      }));
+      await writeFile(join(directory,'requests.json'),JSON.stringify({version:1,generation:1,requests}),{mode:0o600});
+    }
     if (i === 0 && dialogueCount) {
       await mkdir(join(directory, 'dialogue'), { recursive: true, mode: 0o700 });
       for (let n = 1; n <= dialogueCount; n++) {
@@ -111,7 +128,11 @@ export async function fixture({ taskTitle = "", inlineWork = false, modelWindows
     throw error;
   }
   return {
-    get url() {return app.url;}, payloads, seededChats, draftFile, historyCache: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns/cache/conversations-v1.sqlite'),
+    get url() {return app.url;}, payloads, workspace, seededChats, draftFile, historyCache: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns/cache/conversations-v1.sqlite'),
+    crashBackend() {
+      if (!app.backendProcessId) throw new Error("The fixture has no running backend");
+      process.kill(app.backendProcessId, "SIGKILL");
+    },
     async restart() { await app.close(); app=await startWeb(appOptions,0,voiceOptions); },
     block() { blocked = true; },
     blockAfterTool() { afterTool = true; },

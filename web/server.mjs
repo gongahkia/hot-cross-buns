@@ -724,6 +724,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
   }
   return {
     url: "http://127.0.0.1:" + server.address().port,
+    get backendProcessId() { return host.backend?.closed ? undefined : host.backend?.processId; },
     async close() {
       closing = true;
       voice.close();
