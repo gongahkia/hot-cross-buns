@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/hostproc"
+	"github.com/gongahkia/hot-cross-buns/internal/workchange"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
 
@@ -19,6 +22,7 @@ const maxPatchBytes = 512 * 1024
 // ApplyPatch applies one unified diff inside the isolated run worktree. Git
 // itself rejects paths outside the working tree; no unsafe-path option is used.
 type ApplyPatch struct {
+	Changes      workchange.Recorder
 	AllowedPaths []string
 	Root         workspace.Root
 }
@@ -72,13 +76,28 @@ func (t ApplyPatch) Execute(ctx context.Context, raw json.RawMessage) (agent.Too
 			}
 		}
 	}
+	op := t.Changes.Start("edit", "", nil)
 	if err := runGitApply(ctx, t.Root.Path(), "--check", arguments.Patch); err != nil {
+		op.Finish(ctx, nil, nil, false, err)
 		return agent.ToolResult{}, fmt.Errorf("patch check failed: %w", err)
 	}
+	var before workchange.Snapshot
+	var tracked []string
+	if op != nil {
+		paths, _ := appliedPatchPaths(ctx, t.Root.Path(), arguments.Patch)
+		tracked = append(paths, renameSources(arguments.Patch, paths)...)
+		before = workchange.Paths(t.Root, tracked)
+	}
+	op.Executing()
 	if err := runGitApply(ctx, t.Root.Path(), "--apply", arguments.Patch); err != nil {
+		op.Finish(ctx, nil, nil, false, err)
 		return agent.ToolResult{}, fmt.Errorf("apply checked patch: %w", err)
 	}
 	paths, unavailable := appliedPatchPaths(ctx, t.Root.Path(), arguments.Patch)
+	if op != nil {
+		changes, omitted := workchange.Compare(before, workchange.Paths(t.Root, tracked), "")
+		op.Finish(ctx, changes, nil, omitted || unavailable, nil)
+	}
 	result, err := success(struct {
 		Applied          bool     `json:"applied"`
 		ChangedPaths     []string `json:"changed_paths,omitempty"`
@@ -139,4 +158,30 @@ func appliedPatchPaths(ctx context.Context, directory, patch string) ([]string, 
 		paths = append(paths, fields[2])
 	}
 	return paths, false
+}
+
+// Git's numstat for a rename reports the new path. The checked patch also
+// carries the old path in the adjacent extended header.
+func renameSources(diff string, destinations []string) []string {
+	lines := strings.Split(diff, "\n")
+	var paths []string
+	for i, line := range lines[:len(lines)-1] {
+		const from, to = "rename from ", "rename to "
+		if !strings.HasPrefix(line, from) || !strings.HasPrefix(lines[i+1], to) {
+			continue
+		}
+		parse := func(path string) string {
+			if strings.HasPrefix(path, `"`) {
+				value, _ := strconv.Unquote(path)
+				return value
+			}
+			return path
+		}
+		source := parse(strings.TrimPrefix(line, from))
+		dest := parse(strings.TrimPrefix(lines[i+1], to))
+		if source != "" && slices.Contains(destinations, dest) {
+			paths = append(paths, source)
+		}
+	}
+	return paths
 }

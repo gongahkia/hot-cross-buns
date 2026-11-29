@@ -97,6 +97,16 @@ func read(root *os.Root, path string) ([]byte, os.FileInfo, error) {
 	return data, opened, nil
 }
 func (t *Task) Execute(ctx context.Context, operation, path, content, expected, access, reason string) (Result, error) {
+	return t.ExecuteObserved(ctx, operation, path, content, expected, access, reason, MutationObservation{})
+}
+
+type MutationObservation struct {
+	Started   func()
+	Committed func(path string, before, after []byte)
+}
+
+func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, expected, access, reason string, observe MutationObservation) (Result, error) {
+	var original []byte
 	write := operation == "write" || operation == "mkdir" || operation == "delete"
 	if operation != "read" && operation != "list" && operation != "write" && operation != "mkdir" && operation != "delete" && operation != "request_access" {
 		return Result{}, errors.New("unknown filesystem operation")
@@ -128,6 +138,9 @@ func (t *Task) Execute(ctx context.Context, operation, path, content, expected, 
 	defer root.Close()
 	if err := ctx.Err(); err != nil {
 		return out, err
+	}
+	if write && observe.Started != nil {
+		observe.Started()
 	}
 	switch operation {
 	case "read":
@@ -178,6 +191,7 @@ func (t *Task) Execute(ctx context.Context, operation, path, content, expected, 
 			if expected == "" || hash(data) != expected {
 				return out, errors.New("existing file needs the exact SHA-256 from a fresh read; file was not changed")
 			}
+			original = data
 			mode = info.Mode().Perm()
 		}
 		token := make([]byte, 16)
@@ -252,6 +266,7 @@ func (t *Task) Execute(ctx context.Context, operation, path, content, expected, 
 			if expected == "" || hash(data) != expected {
 				return out, errors.New("deletion needs the exact SHA-256 from a fresh read")
 			}
+			original = data
 		}
 		if err = t.Check(); err != nil {
 			return out, err
@@ -265,6 +280,14 @@ func (t *Task) Execute(ctx context.Context, operation, path, content, expected, 
 	}
 	if err = t.Check(); err != nil {
 		return out, fmt.Errorf("permission changed while operation ran; inspect actual state before retrying: %w", err)
+	}
+	if observe.Committed != nil {
+		switch {
+		case operation == "write":
+			observe.Committed(target, original, []byte(content))
+		case operation == "delete" && original != nil:
+			observe.Committed(target, original, nil)
+		}
 	}
 	return out, nil
 }

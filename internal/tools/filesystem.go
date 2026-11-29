@@ -6,11 +6,13 @@ import (
 	"errors"
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/fileaccess"
+	"github.com/gongahkia/hot-cross-buns/internal/workchange"
 )
 
 type Filesystem struct {
 	Task     *fileaccess.Task
 	ReadOnly bool
+	Changes  workchange.Recorder
 }
 
 func (tool Filesystem) Definition() agent.ToolDefinition {
@@ -50,7 +52,22 @@ func (tool Filesystem) Execute(ctx context.Context, raw json.RawMessage) (agent.
 	if args.Expected != nil {
 		expected = *args.Expected
 	}
-	value, err := tool.Task.Execute(ctx, args.Operation, args.Path, content, expected, args.Access, args.Reason)
+	var op *workchange.Operation
+	var changes []workchange.Change
+	var capture fileaccess.MutationObservation
+	if (args.Operation == "write" || args.Operation == "delete") && workchange.Limit(args.Path) > 0 {
+		op = tool.Changes.Start("edit", args.Path, nil)
+		if op != nil {
+			capture.Started = op.Executing
+			capture.Committed = func(path string, before, after []byte) {
+				if change, ok := workchange.Verified(path, before, after); ok {
+					changes = append(changes, change)
+				}
+			}
+		}
+	}
+	value, err := tool.Task.ExecuteObserved(ctx, args.Operation, args.Path, content, expected, args.Access, args.Reason, capture)
+	op.Finish(ctx, changes, nil, false, err)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}

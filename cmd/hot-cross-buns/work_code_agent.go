@@ -147,6 +147,7 @@ func (b *nativeWorkBackend) codeSession(stateDir string) workrun.CodeSessionFact
 		}
 		prepared, prepareErr := code.Prepare(ctx, codeexec.Request{
 			RepositoryPath: repository,
+			Changes:        request.Changes,
 			OnEvent:        request.OnEvent,
 			TrustIdentity: func() string {
 				if request.Project != nil {

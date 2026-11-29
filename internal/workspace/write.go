@@ -13,11 +13,19 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/privatefs"
 )
 
+// A WriteObserver can retain evidence around the actual atomic write.
+type WriteObserver func(relative string, baseline []byte) (finished func(error))
+
+func (r Root) ObserveWrites(observer WriteObserver) Root {
+	r.observeWrite = &observer
+	return r
+}
+
 // WriteRegularFileAtomic replaces a bounded regular file inside the workspace.
 // Parent directories and files are private by default. Descriptor-rooted I/O
 // keeps every operation beneath the workspace even if path components change
 // concurrently.
-func (r Root) WriteRegularFileAtomic(path string, contents []byte, maxBytes int64) error {
+func (r Root) WriteRegularFileAtomic(path string, contents []byte, maxBytes int64, baseline ...[]byte) (err error) {
 	if r.path == "" {
 		return errors.New("workspace root is not initialized")
 	}
@@ -30,6 +38,16 @@ func (r Root) WriteRegularFileAtomic(path string, contents []byte, maxBytes int6
 	cleaned, err := cleanRelativePath(path)
 	if err != nil {
 		return err
+	}
+
+	if r.observeWrite != nil {
+		var template []byte
+		if len(baseline) > 0 {
+			template = baseline[0]
+		}
+		if finish := (*r.observeWrite)(cleaned, template); finish != nil {
+			defer func() { finish(err) }()
+		}
 	}
 
 	root, err := os.OpenRoot(r.path)

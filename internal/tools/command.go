@@ -13,6 +13,7 @@ import (
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/sandbox"
+	"github.com/gongahkia/hot-cross-buns/internal/workchange"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
 
@@ -94,6 +95,7 @@ func (m *CommandMemory) Snapshot() [][]string {
 // the explicit sandbox policy; strict isolation is the default and sandbox-off
 // host access requires a deliberate run-level capability grant.
 type CommandPolicy struct {
+	Changes        workchange.Recorder
 	Allowed        [][]string
 	Prefixes       [][]string
 	Remembered     *CommandMemory
@@ -141,18 +143,21 @@ func (t RunCommand) Execute(ctx context.Context, raw json.RawMessage) (agent.Too
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
+	op := t.Policy.Changes.Start("command", "", argv)
 	autoAllowed := t.autoAllowed(argv)
 	if t.Policy.BeforeCommand != nil {
 		if err := t.Policy.BeforeCommand(ctx, cloneArgv(argv), autoAllowed); err != nil {
+			op.Finish(ctx, nil, nil, false, err)
 			return agent.ToolResult{}, err
 		}
 	}
 	if !autoAllowed {
 		if err := t.approve(ctx, argv); err != nil {
+			op.Finish(ctx, nil, nil, false, err)
 			return agent.ToolResult{}, err
 		}
 	}
-	result, err := runWorktreeCommand(ctx, t.Root, t.Policy, argv)
+	result, err := runObservedCommand(ctx, t.Root, t.Policy, argv, op)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -241,7 +246,7 @@ func shellArgv(command string) ([]string, error) {
 
 // runWorktreeCommand executes argv with cwd set to the worktree. It never
 // invokes a shell itself; callers that need a shell must pass bash/sh argv.
-func runWorktreeCommand(ctx context.Context, root workspace.Root, policy CommandPolicy, argv []string) (CommandResult, error) {
+func runWorktreeCommand(ctx context.Context, root workspace.Root, policy CommandPolicy, argv []string, op *workchange.Operation) (CommandResult, error) {
 	if len(argv) == 0 || argv[0] == "" {
 		return CommandResult{}, errors.New("command argv is required")
 	}
@@ -252,6 +257,9 @@ func runWorktreeCommand(ctx context.Context, root workspace.Root, policy Command
 	commandContext, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	output := &limitedBuffer{limit: positiveOr(policy.MaxOutputBytes, defaultCommandOutput)}
+	if op != nil {
+		output.observe = op.Output
+	}
 	prepared, err := sandbox.Prepare(commandContext, sandbox.Request{Dir: root.Path(), Argv: argv, Policy: policy.Sandbox})
 	if err != nil {
 		return CommandResult{}, fmt.Errorf("prepare sandboxed command: %w", err)
@@ -281,7 +289,7 @@ func runWorktreeCommand(ctx context.Context, root workspace.Root, policy Command
 // callers must not expose it to model or untrusted-client input because it
 // deliberately bypasses the exploratory-command approval callback.
 func RunDeveloperSetup(ctx context.Context, root workspace.Root, policy CommandPolicy, argv []string) (CommandResult, error) {
-	return runWorktreeCommand(ctx, root, policy, argv)
+	return runObservedCommand(ctx, root, policy, argv, policy.Changes.Start("command", "", argv))
 }
 
 func allowed(allowlist [][]string, argv []string) bool {
@@ -333,15 +341,23 @@ func cloneArgvList(list [][]string) [][]string {
 }
 
 type limitedBuffer struct {
-	mu        sync.Mutex
-	buffer    bytes.Buffer
-	limit     int
-	truncated bool
+	observe    func(string, bool)
+	observedAt time.Time
+	mu         sync.Mutex
+	buffer     bytes.Buffer
+	limit      int
+	truncated  bool
 }
 
 func (b *limitedBuffer) Write(value []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	defer func() {
+		if b.observe != nil && time.Since(b.observedAt) >= 150*time.Millisecond {
+			b.observedAt = time.Now()
+			b.observe(b.buffer.String(), b.truncated)
+		}
+	}()
 	remaining := b.limit - b.buffer.Len()
 	if remaining <= 0 {
 		b.truncated = true

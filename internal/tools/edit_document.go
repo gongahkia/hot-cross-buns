@@ -72,7 +72,7 @@ func (t EditDocumentArtifact) Execute(ctx context.Context, raw json.RawMessage) 
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	if err = artifact.WriteBinary(t.Root, t.Contract, in.Path, data); err != nil {
+	if err = artifact.WriteBinary(t.Root, t.Contract, in.Path, data, original); err != nil {
 		return agent.ToolResult{}, err
 	}
 	evidence, err := artifact.NewRendererEvidence(in.Path, "hot-cross-buns.document.v1", in, original, data)

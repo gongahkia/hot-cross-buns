@@ -37,6 +37,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
 	"github.com/gongahkia/hot-cross-buns/internal/usage"
 	"github.com/gongahkia/hot-cross-buns/internal/workactivity"
+	"github.com/gongahkia/hot-cross-buns/internal/workchange"
 	"github.com/gongahkia/hot-cross-buns/internal/workhistory"
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
@@ -363,6 +364,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		return outcome, err
 	}
 	outcome.Work = work
+	request.changes = workchange.Open(request.StateDir, conversation.ID, request.RunID)
 	var previousRoot workspace.Root
 	if request.ParentRevisionID != "" {
 		parent, loadErr := sessions.LoadRevision(conversation.ID, request.ParentRevisionID)
@@ -378,6 +380,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		}
 	}
 
+	work.Output = request.changes.ArtifactOutput(ctx, work.Output)
 	var stateMu sync.Mutex
 	var eventMu sync.Mutex
 	renderers := make(map[string]artifact.RendererEvidence)
@@ -680,7 +683,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		}
 	}
 	if request.files != nil {
-		surface = append(surface, tools.Filesystem{Task: request.files, ReadOnly: request.Mode == action.Inspect || !request.ForegroundApp})
+		surface = append(surface, tools.Filesystem{Task: request.files, ReadOnly: request.Mode == action.Inspect || !request.ForegroundApp, Changes: request.changes.Actor("Hot Cross Buns", "Live file")})
 	}
 	if request.BrowserSession != "" {
 		if request.DisableBrowser {

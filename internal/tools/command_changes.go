@@ -1,0 +1,30 @@
+package tools
+
+import (
+	"context"
+
+	"github.com/gongahkia/hot-cross-buns/internal/workchange"
+	"github.com/gongahkia/hot-cross-buns/internal/workspace"
+)
+
+func runObservedCommand(ctx context.Context, root workspace.Root, policy CommandPolicy, argv []string, op *workchange.Operation) (CommandResult, error) {
+	var before workchange.Snapshot
+	if op != nil {
+		before = workchange.Checkout(ctx, root)
+	}
+	op.Executing()
+	result, err := runWorktreeCommand(ctx, root, policy, argv, op)
+	if op != nil {
+		var changes []workchange.Change
+		var omitted bool
+		var command *workchange.Command
+		if err == nil {
+			command = &workchange.Command{ExitCode: &result.ExitCode, Output: result.Output, Truncated: result.Truncated, TimedOut: result.TimedOut}
+			if ctx.Err() == nil && result.ExitCode == 0 && !result.TimedOut {
+				changes, omitted = workchange.Compare(before, workchange.Checkout(ctx, root), "")
+			}
+		}
+		op.Finish(ctx, changes, command, omitted, err)
+	}
+	return result, err
+}

@@ -20,7 +20,8 @@ var ErrPathEscapesWorkspace = errors.New("path escapes the workspace")
 // Root is the canonical filesystem boundary for a run. It resolves every path
 // component and rejects symlinks that leave the worktree.
 type Root struct {
-	path string
+	path         string
+	observeWrite *WriteObserver
 }
 
 // Open validates and canonicalizes a workspace directory.

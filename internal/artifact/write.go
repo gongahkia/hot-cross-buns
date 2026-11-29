@@ -10,7 +10,7 @@ import (
 )
 
 // WriteBinary stages one bounded binary artifact produced by trusted Hot Cross Buns renderers.
-func WriteBinary(root workspace.Root, contract Contract, path string, content []byte) error {
+func WriteBinary(root workspace.Root, contract Contract, path string, content []byte, baseline ...[]byte) error {
 	contract = contract.Normalize()
 	if err := contract.Validate(); err != nil {
 		return fmt.Errorf("validate artifact contract: %w", err)
@@ -18,7 +18,7 @@ func WriteBinary(root workspace.Root, contract Contract, path string, content []
 	if err := ValidateOutputPath(path); err != nil {
 		return err
 	}
-	return root.WriteRegularFileAtomic(filepath.FromSlash(path), content, contract.MaxArtifactBytes)
+	return root.WriteRegularFileAtomic(filepath.FromSlash(path), content, contract.MaxArtifactBytes, baseline...)
 }
 
 // WriteText stages one portable UTF-8 artifact under an isolated output root.

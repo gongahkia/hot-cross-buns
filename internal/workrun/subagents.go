@@ -309,7 +309,7 @@ func (e Executor) hostedCodeSpecialist(request Request, work workspace.Work) orc
 				}
 			}
 			result, err := e.Code(ctx, CodeRequest{
-				Filesystem: request.files, Baseline: baseline, Budget: request.Budget, OnEvent: invocation.OnEvent,
+				Changes: request.changes.Actor("Code · "+invocation.ID, "Staged code"), Filesystem: request.files, Baseline: baseline, Budget: request.Budget, OnEvent: invocation.OnEvent,
 				ID: invocation.ID, SourcePath: work.Source.Path(), ScratchPath: work.Scratch.Path(),
 				Task: invocation.Task, ParentRunID: request.RunID, MaxSteps: maxSteps,
 				Project: request.Project, Policy: codePolicy, Approve: request.ApproveCodeCommand,

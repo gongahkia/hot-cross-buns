@@ -14,6 +14,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/hostproc"
 	"github.com/gongahkia/hot-cross-buns/internal/patch"
+	"github.com/gongahkia/hot-cross-buns/internal/workchange"
 )
 
 type SessionControl struct {
@@ -82,11 +83,26 @@ func RunSession(ctx context.Context, r SessionRequest) (result Result, err error
 		return result, errors.New("continuation uses its retained checkout; do not select a new baseline")
 	}
 	result.BaselineSHA256 = s.record.BaselineSHA256
+	var visual *workchange.Operation
+	var before workchange.Snapshot
+	if r.Edit && r.Changes.Enabled() {
+		visual = r.Changes.Start("session", "", nil)
+		before = workchange.FromRoot(ctx, directory, filepath.Join(s.path, "trusted-git"))
+		defer func() {
+			var changes []workchange.Change
+			var omitted bool
+			if err == nil {
+				changes, omitted = workchange.Compare(before, workchange.FromRoot(ctx, directory, filepath.Join(s.path, "trusted-git")), key)
+			}
+			visual.Finish(ctx, changes, nil, omitted, safePresentationError(err))
+		}()
+	}
 	s.record.ProcessOpen = true
 	if err := s.saveLocked(); err != nil {
 		return result, err
 	}
 	phase = "native handshake"
+	visual.Executing()
 	p, err := openNativeProcess(ctx, r.Config, directory, filepath.Join(s.path, "home"), s.record.Native.ThreadID, r.Edit, r.Scopes)
 	if err != nil {
 		// openNativeProcess waits for its process to stop on every failure.

@@ -25,6 +25,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/terminal"
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
 	"github.com/gongahkia/hot-cross-buns/internal/usage"
+	"github.com/gongahkia/hot-cross-buns/internal/workchange"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 	"github.com/gongahkia/hot-cross-buns/internal/worktree"
 )
@@ -34,6 +35,7 @@ import (
 // contract, conversation lineage, and final delivery; this request only
 // describes the bounded code execution environment.
 type Request struct {
+	Changes        workchange.Recorder
 	RepositoryPath string
 	TrustIdentity  string
 	Task           string
@@ -273,14 +275,14 @@ func (e Executor) prepare(ctx context.Context, isolated worktree.Worktree, reque
 	if lspSet.Configured() && !lspSet.Trusted() {
 		emit(agent.Event{Kind: agent.EventHook, At: e.now(), Text: "project LSP servers are disabled because their bundle hash is not explicitly trusted"})
 	}
-	if err := runSetup(ctx, isolated.Root, request.Setup, policy, e.now, emit); err != nil {
+	if err := runSetup(ctx, isolated.Root, request.Setup, policy, e.now, emit, request.Changes); err != nil {
 		return nil, fmt.Errorf("run Code worktree setup: %w", err)
 	}
 
 	remembered := tools.NewCommandMemory(request.AllowedCommands)
 	commandPolicy := tools.CommandPolicy{
 		Allowed: request.Verification, Prefixes: request.AllowedCommandPrefixes, Remembered: remembered,
-		Approve: request.Approve, OnEvent: emit, Sandbox: policy,
+		Approve: request.Approve, OnEvent: emit, Sandbox: policy, Changes: request.Changes,
 		BeforeCommand: func(ctx context.Context, argv []string, verification bool) error {
 			if !verification {
 				return nil
@@ -291,6 +293,7 @@ func (e Executor) prepare(ctx context.Context, isolated worktree.Worktree, reque
 	runTools := tools.Default(isolated.Root, commandPolicy)
 	for index, candidate := range runTools {
 		if writer, ok := candidate.(tools.ApplyPatch); ok {
+			writer.Changes = request.Changes
 			writer.AllowedPaths = append([]string(nil), request.WritePaths...)
 			runTools[index] = writer
 		}
@@ -455,14 +458,14 @@ func filterBrowserTools(available []agent.Tool) []agent.Tool {
 	return filtered
 }
 
-func runSetup(ctx context.Context, root workspace.Root, commands [][]string, policy sandbox.Policy, now func() time.Time, emit agent.EventSink) error {
+func runSetup(ctx context.Context, root workspace.Root, commands [][]string, policy sandbox.Policy, now func() time.Time, emit agent.EventSink, changes workchange.Recorder) error {
 	for index, command := range commands {
 		argv := append([]string(nil), command...)
 		label := strings.Join(argv, " ")
 		if emit != nil {
 			emit(agent.Event{Kind: agent.EventWorktreeSetup, At: nowOrNow(now), Text: fmt.Sprintf("starting %d/%d: %s", index+1, len(commands), label), Argv: argv})
 		}
-		result, err := tools.RunDeveloperSetup(ctx, root, tools.CommandPolicy{Sandbox: policy, Timeout: 10 * time.Minute, MaxOutputBytes: 64 * 1024}, argv)
+		result, err := tools.RunDeveloperSetup(ctx, root, tools.CommandPolicy{Sandbox: policy, Timeout: 10 * time.Minute, MaxOutputBytes: 64 * 1024, Changes: changes}, argv)
 		if err != nil {
 			return fmt.Errorf("command %d (%s): %w", index+1, label, err)
 		}

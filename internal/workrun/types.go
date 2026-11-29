@@ -27,6 +27,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/snapshot"
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
 	"github.com/gongahkia/hot-cross-buns/internal/workactivity"
+	"github.com/gongahkia/hot-cross-buns/internal/workchange"
 	"github.com/gongahkia/hot-cross-buns/internal/workhistory"
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
@@ -72,6 +73,7 @@ func (p CodePolicy) HasCapability(name string) bool {
 
 // Request describes one bounded local work session.
 type Request struct {
+	changes       workchange.Recorder
 	UserRequestID string `json:"-"` // host-owned retained request identity for action receipts
 	// OriginConversationID is supplied only after the application verifies an
 	// immutable dialogue task origin. Execution ownership remains ConversationID.
@@ -253,6 +255,7 @@ type Outcome struct {
 // frozen source selected by a Work run. The implementation must isolate all
 // writes and return a reviewable patch rather than mutate SourcePath.
 type CodeRequest struct {
+	Changes     workchange.Recorder
 	Filesystem  *fileaccess.Task
 	OnEvent     agent.EventSink
 	Budget      *agent.Budget

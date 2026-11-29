@@ -18,9 +18,11 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/hostproc"
 	"github.com/gongahkia/hot-cross-buns/internal/patch"
 	"github.com/gongahkia/hot-cross-buns/internal/sandbox"
+	"github.com/gongahkia/hot-cross-buns/internal/workchange"
 )
 
 type Request struct {
+	Changes                   workchange.Recorder
 	Config                    Config
 	Source, Scratch, ID, Task string
 	Edit                      bool
@@ -114,6 +116,20 @@ func Run(ctx context.Context, r Request) (result Result, err error) {
 		return result, err
 	}
 	defer os.RemoveAll(trustedGit)
+	var visual *workchange.Operation
+	var before workchange.Snapshot
+	if r.Edit && r.Changes.Enabled() {
+		visual = r.Changes.Start("session", "", nil)
+		before = workchange.FromRoot(ctx, directory, trustedGit)
+		defer func() {
+			var changes []workchange.Change
+			var omitted bool
+			if err == nil {
+				changes, omitted = workchange.Compare(before, workchange.FromRoot(ctx, directory, ""), key)
+			}
+			visual.Finish(ctx, changes, nil, omitted, safePresentationError(err))
+		}()
+	}
 	phase = "sandbox preparation"
 	prepared, err := prepareCLI(ctx, r.Config, directory, "", r.Config.Arguments(r.Edit || r.Config.LiveFiles != nil && len(r.Config.LiveFiles.Write) > 0), r.Edit, r.Scopes, key)
 	if err != nil {
@@ -138,6 +154,7 @@ func Run(ctx context.Context, r Request) (result Result, err error) {
 	stop := ownProcess(cmd)
 	defer func() { stop() }()
 	phase = "process startup"
+	visual.Executing()
 	if err := cmd.Start(); err != nil {
 		return result, fmt.Errorf("start CLI: %w", err)
 	}

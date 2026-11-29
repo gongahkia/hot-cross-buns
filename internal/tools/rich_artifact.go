@@ -69,7 +69,7 @@ func (t WriteDocumentArtifact) Execute(_ context.Context, raw json.RawMessage) (
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	if err := artifact.WriteBinary(t.Root, t.Contract, arguments.Path, contents); err != nil {
+	if err := artifact.WriteBinary(t.Root, t.Contract, arguments.Path, contents, templateBytes); err != nil {
 		return agent.ToolResult{}, err
 	}
 	evidence, err := artifact.NewRendererEvidence(arguments.Path, "hot-cross-buns.document.v1", arguments.Document.Normalize(), templateBytes, contents)
@@ -158,7 +158,7 @@ func (t WritePresentationArtifact) Execute(_ context.Context, raw json.RawMessag
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	if err := artifact.WriteBinary(t.Root, t.Contract, arguments.Path, contents); err != nil {
+	if err := artifact.WriteBinary(t.Root, t.Contract, arguments.Path, contents, templateBytes); err != nil {
 		return agent.ToolResult{}, err
 	}
 	evidence, err := artifact.NewRendererEvidence(arguments.Path, "hot-cross-buns.presentation.v1", evidenceSpec, templateBytes, contents)
@@ -210,7 +210,7 @@ func (t WriteWorkbookArtifact) Execute(_ context.Context, raw json.RawMessage) (
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	if err := artifact.WriteBinary(t.Root, t.Contract, arguments.Path, contents); err != nil {
+	if err := artifact.WriteBinary(t.Root, t.Contract, arguments.Path, contents, templateBytes); err != nil {
 		return agent.ToolResult{}, err
 	}
 	evidence, err := artifact.NewRendererEvidence(arguments.Path, "hot-cross-buns.workbook.v1", arguments.Workbook.Normalize(), templateBytes, contents)

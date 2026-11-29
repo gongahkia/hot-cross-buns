@@ -134,7 +134,7 @@ func (e Executor) externalCLISpecialist(request Request, work workspace.Work, cf
 			}{invocationConfig.LiveFiles.Read, invocationConfig.LiveFiles.Write})
 			taskText += "\nHost-approved LIVE filesystem paths: " + string(scope) + ". Read/modify these absolute paths directly as assigned. Changes in Write roots affect real files; report actual changes. Private checkout changes remain isolated. Do not access other paths or HCB control records."
 		}
-		assignment := cliagent.Request{Config: invocationConfig, Source: work.Source.Path(), Scratch: work.Scratch.Path(), ID: i.ID, Task: taskText, Edit: edit, Scopes: request.Code.Scopes, Baseline: baseline, OnEvent: i.OnEvent}
+		assignment := cliagent.Request{Changes: request.changes.Actor(cfg.Kind+" · "+i.ID, "Staged code"), Config: invocationConfig, Source: work.Source.Path(), Scratch: work.Scratch.Path(), ID: i.ID, Task: taskText, Edit: edit, Scopes: request.Code.Scopes, Baseline: baseline, OnEvent: i.OnEvent}
 		var value cliagent.Result
 		if persistent {
 			owner := request.ConversationID
