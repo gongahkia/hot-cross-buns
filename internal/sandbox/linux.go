@@ -60,6 +60,12 @@ func prepareLinux(ctx context.Context, root, scratch string, argv, environment [
 		for _, allowed := range append([]string{root, scratch}, policy.WritableRoots...) {
 			arguments = append(arguments, "--bind", allowed, allowed)
 		}
+		// restore private child mounts before sealing their empty parent masks.
+		for _, protected := range policy.LiveFiles.Protected {
+			if exists(protected) {
+				arguments = append(arguments, "--remount-ro", protected)
+			}
+		}
 	}
 	if policy.Network == DenyNetwork {
 		arguments = append(arguments, "--unshare-net")

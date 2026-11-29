@@ -57,6 +57,12 @@ func TestReviewedLiveFilesStayScopedAndProtectPermissionOwner(t *testing.T) {
 	if err := run(true, "echo bad > '"+filepath.Join(control, "policy")+"'"); err == nil {
 		t.Fatal("permission store writable")
 	}
+	if err := run(true, "mkdir '"+filepath.Join(control, "replacement")+"'"); err == nil {
+		t.Fatal("protected mask permits replacement directories")
+	}
+	if data, err := os.ReadFile(filepath.Join(control, "policy")); err != nil || string(data) != "private" {
+		t.Fatal("host control record changed", string(data), err)
+	}
 }
 func TestReviewedFilesCannotEscapeOuterEnvelope(t *testing.T) {
 	_, err := EffectivePolicy(WithEnvelope(context.Background(), Policy{Mode: Strict, WritablePaths: []string{"limited"}}), Policy{Mode: Strict, LiveFiles: &LiveFilesystem{Read: []string{t.TempDir()}, Protected: []string{t.TempDir()}, Fingerprint: "approved elsewhere"}})
