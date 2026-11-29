@@ -18,8 +18,8 @@ var opaqueID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 var keyPattern = regexp.MustCompile(`sk-[A-Za-z0-9_-]+`)
 
 // NewError intentionally ignores message text: providers may echo keys or input.
-// Retry classification stays with the adapter's existing HTTPStatusError wrapper.
-func NewError(provider, label, model, source string, request *http.Request, response *http.Response, body []byte, started time.Time, secrets ...string) error {
+// Retry classification stays with the adapter.
+func NewError(provider, label, model, source string, request *http.Request, response *http.Response, body []byte, started time.Time, secrets ...string) agent.ProviderRequestError {
 	if response.Request != nil {
 		request = response.Request
 	}
@@ -107,7 +107,7 @@ func NewError(provider, label, model, source string, request *http.Request, resp
 // Unknown strings are omitted rather than assuming an arbitrary error field is safe.
 func knownCode(value string) string {
 	switch value {
-	case "invalid_api_key", "invalid_request_error", "authentication_error", "permission_error", "rate_limit_error", "rate_limit_exceeded", "insufficient_quota", "model_not_found", "unsupported_parameter", "invalid_parameter", "context_length_exceeded", "server_error", "api_error", "overloaded_error", "billing_hard_limit_reached",
+	case "invalid_api_key", "invalid_request_error", "invalid_prompt", "authentication_error", "permission_error", "rate_limit_error", "rate_limit_exceeded", "insufficient_quota", "model_not_found", "unsupported_parameter", "invalid_parameter", "context_length_exceeded", "server_error", "api_error", "overloaded_error", "billing_hard_limit_reached",
 		"UNAUTHENTICATED", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED", "INVALID_ARGUMENT", "NOT_FOUND", "UNAVAILABLE", "INTERNAL", "API_KEY_INVALID", "API_KEY_EXPIRED", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_IP_ADDRESS_BLOCKED", "ACCESS_TOKEN_EXPIRED", "CREDENTIALS_MISSING", "BILLING_DISABLED", "SERVICE_DISABLED":
 		return value
 	}

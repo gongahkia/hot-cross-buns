@@ -429,7 +429,7 @@ func RunWorkExperiment(ctx context.Context, datasetPath string, dataset WorkData
 						item.Category = "budget"
 					case errors.Is(runErr, context.DeadlineExceeded):
 						item.Category = "timeout"
-					case agent.IsTransient(runErr):
+					case agent.IsTransient(runErr) || agent.ProviderDiagnosticFrom(runErr) != nil:
 						item.Category = "provider"
 					case errors.Is(runErr, context.Canceled):
 						item.Category = "cancelled"

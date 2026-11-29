@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"testing"
+
+	"github.com/gongahkia/hot-cross-buns/internal/agent"
 )
 
 func TestRequestRecoveryRetainsStructuredStatusAndEffectSafety(t *testing.T) {
@@ -29,6 +30,19 @@ func TestRequestRecoveryRetainsStructuredStatusAndEffectSafety(t *testing.T) {
 	}
 	if recovery := classifyRequestRecovery(agent.ErrBudget, true); recovery == nil || recovery.RetrySafe || recovery.Kind != "work_budget" {
 		t.Fatal("exhausted budget reset", recovery)
+	}
+}
+
+func TestTerminalProviderQuotaErrorUsesReviewedRecovery(t *testing.T) {
+	err := agent.ProviderRequestError{
+		Diagnostic: agent.ProviderDiagnostic{Provider: "openai", Phase: "failed", Status: 200, Type: "insufficient_quota"},
+		Summary:    "OpenAI API quota is exhausted",
+	}
+	for _, readOnly := range []bool{true, false} {
+		recovery := classifyRequestRecovery(err, readOnly)
+		if recovery == nil || recovery.Kind != "provider_budget" || recovery.Status != 0 || recovery.RetrySafe != readOnly {
+			t.Fatal(readOnly, recovery)
+		}
 	}
 }
 

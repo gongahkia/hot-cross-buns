@@ -80,7 +80,8 @@ func (r Responses) Complete(ctx context.Context, turn agent.TurnRequest) (agent.
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return agent.Turn{}, agent.HTTPStatusError(response.StatusCode, providerhttp.NewError(cmp.Or(r.ProviderID, "openai"), "OpenAI Responses API", modelOrDefault(r.Model), r.CredentialSource, request, response, contents, started, r.APIKey))
 	}
-	return decodeResponse(contents)
+	result, err := decodeResponse(contents)
+	return result, r.withResponseDiagnostic(err, request, response, started)
 }
 
 // CompleteStream implements agent.StreamingModel. It forwards output-text
@@ -117,7 +118,52 @@ func (r Responses) CompleteStream(ctx context.Context, turn agent.TurnRequest, o
 		}
 		return agent.Turn{}, agent.HTTPStatusError(response.StatusCode, providerhttp.NewError(cmp.Or(r.ProviderID, "openai"), "OpenAI Responses API", modelOrDefault(r.Model), r.CredentialSource, request, response, contents, started, r.APIKey))
 	}
-	return decodeSSE(response.Body, onDelta)
+	result, err := decodeSSE(response.Body, onDelta)
+	return result, r.withResponseDiagnostic(err, request, response, started)
+}
+
+type responseFailure struct {
+	phase string
+	body  json.RawMessage
+}
+
+func (e responseFailure) Error() string { return "OpenAI response " + e.phase }
+
+func (r Responses) withResponseDiagnostic(err error, request *http.Request, response *http.Response, started time.Time) error {
+	var failure responseFailure
+	if !errors.As(err, &failure) {
+		return err
+	}
+	diagnostic := providerhttp.NewError(cmp.Or(r.ProviderID, "openai"), "OpenAI Responses API", modelOrDefault(r.Model), r.CredentialSource, request, response, failure.body, started, r.APIKey)
+	diagnostic.Diagnostic.Phase = failure.phase
+	diagnostic.Summary = failure.Error()
+	if failure.phase == "incomplete" {
+		var details struct {
+			Incomplete struct{ Reason string } `json:"incomplete_details"`
+		}
+		_ = json.Unmarshal(failure.body, &details)
+		switch details.Incomplete.Reason {
+		case "max_output_tokens":
+			diagnostic.Summary += ": model reached the output token limit"
+		case "max_messages":
+			diagnostic.Summary += ": model reached the message limit"
+		case "content_filter":
+			diagnostic.Summary += ": provider content filter"
+		}
+	}
+	if code := cmp.Or(diagnostic.Diagnostic.Code, diagnostic.Diagnostic.Type); code != "" {
+		switch code {
+		case "insufficient_quota", "billing_hard_limit_reached":
+			diagnostic.Summary += ": OpenAI API quota is exhausted"
+		default:
+			diagnostic.Summary += " (" + code + ")"
+		}
+		switch code {
+		case "server_error", "api_error", "overloaded_error", "rate_limit_error", "rate_limit_exceeded":
+			return agent.TransientError{Err: diagnostic}
+		}
+	}
+	return diagnostic
 }
 
 func (r Responses) setHeaders(request *http.Request, stream bool) {
@@ -421,8 +467,9 @@ func imageDataURL(image agent.Image) string {
 }
 
 type responsePayload struct {
-	ID    string `json:"id"`
-	Usage *struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Usage  *struct {
 		Input  int64 `json:"input_tokens"`
 		Output int64 `json:"output_tokens"`
 	} `json:"usage"`
@@ -446,6 +493,10 @@ func decodeResponse(contents []byte) (agent.Turn, error) {
 	var payload responsePayload
 	if err := json.Unmarshal(contents, &payload); err != nil {
 		return agent.Turn{}, fmt.Errorf("decode OpenAI response: %w", err)
+	}
+	switch payload.Status {
+	case "failed", "incomplete", "cancelled":
+		return agent.Turn{}, responseFailure{phase: payload.Status, body: contents}
 	}
 	var text strings.Builder
 	var calls []agent.ToolCall
@@ -527,9 +578,7 @@ func decodeSSE(reader io.Reader, onDelta func(string)) (agent.Turn, error) {
 			Type     string          `json:"type"`
 			Delta    string          `json:"delta"`
 			Response json.RawMessage `json:"response"`
-			Error    struct {
-				Message string `json:"message"`
-			} `json:"error"`
+			Code     string          `json:"code"`
 		}
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
 			return fmt.Errorf("decode OpenAI stream event: %w", err)
@@ -552,10 +601,18 @@ func decodeSSE(reader io.Reader, onDelta func(string)) (agent.Turn, error) {
 			}
 			completed = &turn
 		case "response.failed":
-			if event.Error.Message != "" {
-				return fmt.Errorf("OpenAI response failed: %s", event.Error.Message)
+			if len(event.Response) != 0 && string(event.Response) != "null" {
+				return responseFailure{phase: "failed", body: event.Response}
 			}
-			return errors.New("OpenAI response failed")
+			return responseFailure{phase: "failed", body: json.RawMessage(data)}
+		case "response.incomplete":
+			return responseFailure{phase: "incomplete", body: event.Response}
+		case "error":
+			if event.Code != "" {
+				body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": event.Code}})
+				return responseFailure{phase: "failed", body: body}
+			}
+			return responseFailure{phase: "failed", body: json.RawMessage(data)}
 		}
 		eventType = ""
 		return nil

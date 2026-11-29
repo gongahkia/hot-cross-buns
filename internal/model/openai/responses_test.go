@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -344,6 +345,51 @@ func TestProviderFailureSurvivesRunnerAndPrivateTraceWithoutRetryOrContent(t *te
 			}
 			if !strings.Contains(string(data), `"request_id": "req_diagnostic"`) || !strings.Contains(string(data), `"code": "invalid_api_key"`) || strings.Contains(string(data)+errorText, "PRIVATE_PROMPT") || strings.Contains(string(data)+errorText, "DO_NOT_RETAIN") {
 				t.Fatalf("unsafe or missing trace diagnostics: %s", data)
+			}
+		})
+	}
+}
+
+func TestTerminalResponseErrorsCarrySafeDiagnosticsAndBoundedRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name, event, payload, code, reason string
+		stream, delta, transient           bool
+		attempts                           int
+	}{
+		{"temporary stream failure", "response.failed", `{"status":"failed","error":{"code":"server_error","message":"PRIVATE_PROMPT sk-proj-DO_NOT_RETAIN"}}`, "server_error", "", true, false, true, 3},
+		{"already streamed", "response.failed", `{"status":"failed","error":{"code":"server_error"}}`, "server_error", "", true, true, true, 1},
+		{"permanent stream failure", "response.failed", `{"status":"failed","error":{"type":"insufficient_quota","message":"PRIVATE_PROMPT"}}`, "insufficient_quota", "OpenAI API quota is exhausted", true, false, false, 1},
+		{"incomplete stream", "response.incomplete", `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}`, "", "output token limit", true, false, false, 1},
+		{"failed response", "", `{"status":"failed","error":{"code":"server_error"}}`, "server_error", "", false, false, true, 3},
+		{"incomplete response", "", `{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[{"type":"function_call","call_id":"partial","name":"must_not_run","arguments":"{}"}]}`, "", "content filter", false, false, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				w.Header().Set("x-request-id", "req_terminal")
+				if !tc.stream {
+					_, _ = io.WriteString(w, tc.payload)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				if tc.delta {
+					_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"preview\"}\n\n")
+				}
+				_, _ = fmt.Fprintf(w, "event: %s\ndata: {\"response\":%s}\n\n", tc.event, tc.payload)
+			}))
+			defer server.Close()
+			model := Responses{APIKey: "sk-proj-DO_NOT_RETAIN", BaseURL: server.URL, Client: server.Client()}
+			var backend agent.Model = model
+			if !tc.stream {
+				backend = completeOnly{model}
+			}
+			_, err := (agent.Runner{Model: backend}).Run(context.Background(), agent.RunOptions{Task: "fixture", MaxSteps: 1})
+			diagnostic := agent.ProviderDiagnosticFrom(err)
+			if err == nil || calls != tc.attempts || agent.IsTransient(err) != tc.transient ||
+				diagnostic == nil || cmp.Or(diagnostic.Code, diagnostic.Type) != tc.code || diagnostic.Streaming != tc.stream || diagnostic.RequestID != "req_terminal" ||
+				!strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "PRIVATE_PROMPT") || strings.Contains(err.Error(), "DO_NOT_RETAIN") {
+				t.Fatalf("calls=%d error=%v diagnostic=%+v", calls, err, diagnostic)
 			}
 		})
 	}

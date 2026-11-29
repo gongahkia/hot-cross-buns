@@ -1,8 +1,10 @@
 package workrun
 
 import (
+	"cmp"
 	"context"
 	"errors"
+
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 )
@@ -17,15 +19,28 @@ func classifyRequestRecovery(err error, readOnly bool) *worksession.RequestRecov
 	if errors.Is(err, context.DeadlineExceeded) {
 		return &worksession.RequestRecovery{Kind: "execution_timeout", RetrySafe: false, Summary: "Execution reached its time limit; retained work may be partially complete.", Repair: "Inspect completed steps, outputs and action receipts before preparing additional work. A fresh scope and remaining-budget review is required; do not repeat uncertain effects."}
 	}
-	if d := agent.ProviderDiagnosticFrom(err); d != nil && d.Transport == "cli" {
+	diagnostic := agent.ProviderDiagnosticFrom(err)
+	if diagnostic != nil && diagnostic.Transport == "cli" {
 		return &worksession.RequestRecovery{Kind: "worker_unavailable", RetrySafe: readOnly, Summary: "A configured CLI worker failed; its retained work remains available for inspection.", Repair: "Inspect the worker output and repair its original CLI setup. Preserve completed steps and original scope; any uncertain external action needs reconciliation before a reviewed retry."}
 	}
 	var status agent.ProviderHTTPError
-	if !errors.As(err, &status) {
-		return nil
+	result := &worksession.RequestRecovery{RetrySafe: readOnly}
+	var classification int
+	if errors.As(err, &status) {
+		classification, result.Status = status.Status, status.Status
+	} else if diagnostic != nil && diagnostic.Phase == "failed" {
+		switch cmp.Or(diagnostic.Code, diagnostic.Type) {
+		case "invalid_api_key", "authentication_error":
+			classification = 401
+		case "permission_error", "model_not_found":
+			classification = 403
+		case "insufficient_quota", "billing_hard_limit_reached":
+			classification = 402
+		case "rate_limit_error", "rate_limit_exceeded":
+			classification = 429
+		}
 	}
-	result := &worksession.RequestRecovery{Status: status.Status, RetrySafe: readOnly}
-	switch status.Status {
+	switch classification {
 	case 401:
 		result.Kind = "credentials"
 		result.Summary = "The selected model provider rejected this request's credentials."
