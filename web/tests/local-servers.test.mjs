@@ -2,10 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { localServers, parseListeners, parseProcessTable, ownedProcesses } from '../local-servers.mjs';
+import { localServers, parseListeners, parseSocketListeners, parseProcessTable, ownedProcesses } from '../local-servers.mjs';
 
 const started = 'Fri Nov 27 10:00:00 2026';
 const table = entries => entries.map(([pid,parent,time=started]) => `${pid} ${parent} ${time}`).join('\n');
+
+test('ss fallback retains only observed owned listeners reachable on loopback',async()=>{
+ const output='LISTEN 0 511 127.0.0.1:4318 0.0.0.0:* users:(("node",pid=11,fd=4))\nLISTEN 0 511 [::]:4319 [::]:* users:(("node",pid=11,fd=5))\nLISTEN 0 511 192.168.1.5:4320 0.0.0.0:* users:(("node",pid=11,fd=6))\nLISTEN 0 511 127.0.0.1:4321 0.0.0.0:* users:(("other",pid=99,fd=4))';
+ assert.deepEqual(parseSocketListeners(output,new Map([[11,started]])).map(s=>s.port),[4318,4319]);
+ if(process.platform!=='linux')return;
+ const calls=[];
+ const observe=localServers({uid:501,roots:()=>[10],run:async(program,args)=>{
+  calls.push(program);
+  if(program==='ps')return {stdout:table([[10,1],[11,10]])};
+  if(program==='lsof')throw Object.assign(Error('not installed'),{code:'ENOENT'});
+  assert.equal(program,'ss');assert.deepEqual(args,['-ltnpH']);return {stdout:output};
+ }});
+ assert.deepEqual((await observe()).servers.map(s=>s.port),[4318,4319]);
+ assert.deepEqual(calls,['ps','lsof','ss']);
+});
 
 test('local listeners deduplicate IPv4/IPv6 and omit remote binds and process arguments', () => {
   const rows = parseListeners('p123\ncnode\nf5\nn127.0.0.1:4318\nn[::1]:4318\np124\ncworker\nn*:52239\nn192.168.1.2:9000\nn*:99999\npbad\ncunsafe\nn*:3000\n');

@@ -22,6 +22,23 @@ export function parseListeners(output, owned) {
   return [...servers.values()].sort((a, b) => a.port - b.port || a.pid - b.pid);
 }
 
+// Linux ss exposes socket owners without requiring the optional lsof package.
+export function parseSocketListeners(output, owned) {
+  const records=[];
+  for(const line of String(output).split('\n')) {
+    const fields=line.trim().split(/\s+/);
+    if(fields[0]!=='LISTEN') continue;
+    const address=/^(127\.0\.0\.1|\[::1\]|\*|0\.0\.0\.0|\[::\]):([0-9]{1,5})$/.exec(fields[3]);
+    if(!address) continue;
+    for(const owner of line.matchAll(/\("([^"\x00-\x1f]+)",pid=(\d+),fd=\d+\)/g)) {
+      const pid=Number(owner[2]);
+      if(!owned.has(pid)) continue;
+      records.push('p'+pid,'c'+owner[1],'n127.0.0.1:'+address[2]);
+    }
+  }
+  return parseListeners(records.join('\n'),owned);
+}
+
 export function parseProcessTable(output) {
   const processes = new Map();
   for (const line of String(output).split('\n')) {
@@ -65,9 +82,17 @@ export function localServers({ run = execute, now = Date.now, uid = process.getu
           // observed child can keep its ownership after being reparented.
           known = ownedProcesses(parseProcessTable(table.stdout), rootIDs, known);
           if (!known.size) { cached = { servers: [] }; checked = now(); rootKey = key; return cached; }
-          const { stdout } = await run(process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof',
-            ['-nP', '-a', '-u', String(uid), '-iTCP', '-sTCP:LISTEN', '-Fpcn'], options);
-          cached = { servers: parseListeners(stdout, known).filter(server => known.has(server.pid) && !rootIDs.includes(server.pid)) };
+          let listeners;
+          try {
+            const { stdout } = await run(process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof',
+              ['-nP', '-a', '-u', String(uid), '-iTCP', '-sTCP:LISTEN', '-Fpcn'], options);
+            listeners=parseListeners(stdout,known);
+          } catch(error) {
+            if(process.platform!=='linux'||error.code!=='ENOENT') throw error;
+            const {stdout}=await run('ss',['-ltnpH'],options);
+            listeners=parseSocketListeners(stdout,known);
+          }
+          cached = { servers: listeners.filter(server => known.has(server.pid) && !rootIDs.includes(server.pid)) };
         } catch (error) {
           // Never guess ownership or retain stale listeners after discovery fails.
           cached = error.code === 1 && !error.stdout && !error.stderr ? { servers: [] }
