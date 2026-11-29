@@ -393,6 +393,11 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		surface = append(surface, tools.ListInputFiles{Files: selectedInputs.Files()})
 	}
 	catalog := newCatalog(work, sourceSnapshot)
+	// Leave room for the task, tool definitions and several evidence pages on
+	// smaller windows. Keep the bound for large windows to avoid replay bloat.
+	if len(e.Policies) == 0 {
+		catalog.pageBytes = min(32*1024, max(512, agent.ContextFor(e.Model).InputLimit()/8))
+	}
 	for _, a := range request.Attachments {
 		if a.MediaType == "text/plain" && len(a.Data) <= 512*1024 {
 			if _, err := catalog.retain("attachment/"+a.Name, a.Data, startedAt); err != nil {

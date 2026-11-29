@@ -11,13 +11,73 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/gongahkia/hot-cross-buns/internal/action"
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
 	"github.com/gongahkia/hot-cross-buns/internal/connector"
+	"github.com/gongahkia/hot-cross-buns/internal/snapshot"
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
+	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
+
+func TestLargeFrozenToolResultCanBeReadInExactUTF8Pages(t *testing.T) {
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "large.txt"), []byte(strings.Repeat("界 source line\n", 150)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work, err := workspace.CreateWork(source, t.TempDir(), "paged-evidence", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	catalog := newCatalog(work, snapshot.Manifest{})
+	catalog.pageBytes = 512
+	read := tools.ReadFile{Root: work.Source}
+	raw := json.RawMessage(`{"path":"large.txt"}`)
+	expected, err := read.Execute(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := (cataloguedTool{Tool: read, catalog: catalog}).Execute(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reconstructed strings.Builder
+	for pageNumber := 0; ; pageNumber++ {
+		var page struct {
+			Evidence  artifact.Evidence `json:"evidence"`
+			Text      string            `json:"text"`
+			Offset    int               `json:"offset_bytes"`
+			Next      int               `json:"next_offset_bytes"`
+			Retained  int               `json:"retained_bytes"`
+			Truncated bool              `json:"truncated"`
+		}
+		if err := json.Unmarshal([]byte(result.Content), &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.Evidence.Locator != "extraction/source/large.txt" || !utf8.ValidString(page.Text) || len(page.Text) == 0 || len(page.Text) > catalog.pageBytes || page.Offset != reconstructed.Len() || page.Next != page.Offset+len(page.Text) || page.Retained != len(expected.Content) || pageNumber == 0 && !page.Truncated {
+			t.Fatalf("invalid retained evidence page: %+v", page)
+		}
+		reconstructed.WriteString(page.Text)
+		if !page.Truncated {
+			break
+		}
+		next, err := json.Marshal(map[string]any{"id": page.Evidence.ID, "offset_bytes": page.Next, "limit_bytes": 32768})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err = (evidenceTool{catalog: catalog, name: "read_evidence"}).Execute(ctx, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reconstructed.String() != expected.Content {
+		t.Fatal("paginated evidence did not preserve the exact extraction")
+	}
+}
 
 type changingResearchHTTP struct {
 	body   string

@@ -23,9 +23,10 @@ import (
 )
 
 type evidenceCatalog struct {
-	mu      sync.Mutex
-	work    workspace.Work
-	entries map[string]artifact.Evidence
+	mu        sync.Mutex
+	work      workspace.Work
+	entries   map[string]artifact.Evidence
+	pageBytes int
 }
 
 func newCatalog(work workspace.Work, source snapshot.Manifest) *evidenceCatalog {
@@ -169,6 +170,9 @@ func (t evidenceTool) Execute(_ context.Context, raw json.RawMessage) (agent.Too
 				limit = webPreviewBytes
 			}
 		}
+		if t.catalog.pageBytes > 0 {
+			limit = min(limit, t.catalog.pageBytes)
+		}
 		text, cut := boundedEvidenceText(string(data), input.Offset, limit)
 		if len(text) == 0 && input.Offset < len(data) {
 			return agent.ToolResult{}, errors.New("evidence byte limit cannot fit the next UTF-8 character")
@@ -293,7 +297,7 @@ type cataloguedTool struct {
 
 func (t cataloguedTool) Definition() agent.ToolDefinition {
 	d := t.Tool.Definition()
-	d.Description += " When evidence_references is returned, copy an exact reference into citations or scheduled decisions; it identifies retained source bytes, not proof that a claim is true."
+	d.Description += " Copy exact evidence_references into citations when available. Large results are paged with read_evidence using the returned id and next_offset_bytes."
 	return d
 }
 
@@ -316,7 +320,7 @@ func (t cataloguedTool) Execute(ctx context.Context, raw json.RawMessage) (agent
 	// current file read to the current frozen bytes, never the first old entry.
 	data, readErr := t.catalog.work.Source.ReadRegularFile(strings.TrimPrefix(input.Path, "source/"), 512*1024)
 	if readErr != nil {
-		return result, nil // Large/non-text sources keep their existing extraction path.
+		return t.pageResult(locator, result)
 	}
 	digest := sha256.Sum256(data)
 	for _, entry := range t.catalog.list() {
@@ -336,5 +340,26 @@ func (t cataloguedTool) Execute(ctx context.Context, raw json.RawMessage) (agent
 		}
 		break
 	}
-	return result, nil
+	return t.pageResult(locator, result)
+}
+
+func (t cataloguedTool) pageResult(locator string, result agent.ToolResult) (agent.ToolResult, error) {
+	limit := t.catalog.pageBytes
+	if limit == 0 || len(result.Content) <= limit || len(result.Observations) != 0 || result.Computer != nil {
+		return result, nil
+	}
+	// The full extraction remains exact and separately labeled. A byte page
+	// of its serialized text must never be mistaken for a complete document.
+	entry, err := t.catalog.retain("extraction/"+locator, []byte(result.Content), time.Now().UTC())
+	if err != nil {
+		return agent.ToolResult{}, fmt.Errorf("cannot retain this large extraction; read a smaller source range: %w", err)
+	}
+	text, cut := boundedEvidenceText(result.Content, 0, limit)
+	payload, err := json.Marshal(map[string]any{
+		"evidence": entry, "evidence_references": evidenceReferences(entry),
+		"text": text, "truncated": cut, "offset_bytes": 0,
+		"next_offset_bytes": len(text), "retained_bytes": len(result.Content),
+		"note": "This is the first byte page of the retained extraction, not the complete document. Read more with read_evidence using its exact id and next_offset_bytes.",
+	})
+	return agent.ToolResult{Content: string(payload)}, err
 }

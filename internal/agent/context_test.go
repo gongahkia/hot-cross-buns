@@ -113,3 +113,31 @@ func TestFailedCompactionRetainsOriginalAndRefusesOversizedCurrentInput(t *testi
 		t.Fatal("oversized current input was summarized away", err)
 	}
 }
+
+func TestCompactionPagesOversizedEarlierItemAndArchivesOriginal(t *testing.T) {
+	probe := &contextProbe{}
+	model := WithContextPolicy(probe, ContextPolicy{Window: 4096, OutputReserve: 512})
+	source := strings.Repeat("Older evidence with a Unicode heading 世界. ", 130)
+	request := TurnRequest{Messages: []Message{
+		{Role: RoleUser, Content: source},
+		{Role: RoleAgent, Content: "The previous task ended."},
+		{Role: RoleUser, Content: "Keep this current request exactly."},
+	}}
+	got, summary, err := CompactContext(context.Background(), model, request)
+	if err != nil || summary == "" || len(probe.requests) < 2 {
+		t.Fatal("large older item could not be compacted in fragments", err, len(probe.requests))
+	}
+	if got.ArchivedMessages[0].Content != source || got.Messages[len(got.Messages)-1].Content != request.Messages[2].Content {
+		t.Fatal("source or current task changed")
+	}
+	for _, turn := range probe.requests {
+		if ContextFor(model).RequestTokens(turn) > ContextFor(model).InputLimit() || len(turn.Tools) != 0 {
+			t.Fatal("summary exceeded its bounds")
+		}
+		for _, message := range turn.Messages {
+			if !utf8.ValidString(message.Content) {
+				t.Fatal("summary split a UTF-8 glyph")
+			}
+		}
+	}
+}
