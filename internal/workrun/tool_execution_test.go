@@ -1,17 +1,21 @@
 package workrun
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/gongahkia/hot-cross-buns/internal/action"
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
+	"github.com/gongahkia/hot-cross-buns/internal/attachment"
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
@@ -26,6 +30,93 @@ func TestWorkHarnessDeferredDiscoveryAndPrivateCheckpoint(t *testing.T) {
 	t.Run("32K context with conservative counting", func(t *testing.T) {
 		testWorkHarnessDeferredDiscovery(t, 32768)
 	})
+}
+
+func TestCompactWorkExposesTaskToolsAcrossFamilies(t *testing.T) {
+	for _, check := range []struct {
+		name, objective string
+		outputs         []string
+		wants           []string
+	}{
+		{"documents", "Summarize the policy.pdf and write a Word brief", []string{"brief.docx"}, []string{"extract_document", "work_write_document"}},
+		{"data", "Compare north.csv and ledger.xlsx", []string{"exceptions.xlsx", "summary.md"}, []string{"inspect_table", "work_write_workbook"}},
+		{"extraction", "Extract owners and produce JSON and CSV", []string{"owners.json", "owners.csv"}, []string{"write_json_artifact", "write_table_artifact"}},
+		{"presentation", "Build a slide deck", []string{"deck.pptx"}, []string{"work_write_presentation"}},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			policy := agent.ContextPolicy{Window: 16384}
+			request := Request{Mode: action.Draft, Contract: artifact.DefaultContract(check.outputs...), Objective: check.objective}
+			backend := agent.WithContextPolicy(guidedDraftModel(func(turn agent.TurnRequest) (agent.Turn, error) {
+				if len(turn.Messages) > 1 {
+					return agent.Turn{Text: "Done inspecting the tools."}, nil
+				}
+				for _, name := range check.wants {
+					if !slices.ContainsFunc(turn.Tools, func(tool agent.ToolDefinition) bool { return tool.Name == name }) {
+						t.Errorf("%s unavailable on the first turn", name)
+					}
+				}
+				if !slices.ContainsFunc(turn.Tools, func(tool agent.ToolDefinition) bool { return tool.Name == "discover_tools" }) {
+					t.Error("remaining tools cannot be discovered")
+				}
+				if policy.RequestTokens(turn) >= policy.InputLimit() {
+					t.Error("startup request exceeded the profile")
+				}
+				return agent.Turn{Text: "Done inspecting the tools."}, nil
+			}), policy)
+			request.StateDir, request.SourcePath, request.RunID, request.MaxSteps = t.TempDir(), t.TempDir(), "compact-family", 1
+			// Output requirements still apply to a model that skips all its writers.
+			out, err := (Executor{DeferredTools: true, Model: backend}).Execute(context.Background(), request)
+			if err == nil || out.Manifest.Status != artifact.Failed {
+				t.Fatalf("required artifacts were not enforced: %s, %v", out.Manifest.Status, err)
+			}
+		})
+	}
+}
+
+func TestCompactWorkReadsLargeSelectedTextOnDemand(t *testing.T) {
+	const reference = "input/1/project notes.txt"
+	content := []byte("Decision: Monday pilot.\n" + strings.Repeat("Unrelated earlier discussion.\n", 750))
+	for _, window := range []int{8192, 131072} {
+		t.Run(fmt.Sprint(window), func(t *testing.T) {
+			policy := agent.ContextPolicy{Window: window}
+			var calls int
+			var firstRequestTokens int
+			backend := agent.WithContextPolicy(guidedDraftModel(func(turn agent.TurnRequest) (agent.Turn, error) {
+				calls++
+				if calls == 1 {
+					firstRequestTokens = policy.RequestTokens(turn)
+					message := turn.Messages[len(turn.Messages)-1]
+					if window > 8192 {
+						if len(message.Attachments) != 1 || !bytes.Equal(message.Attachments[0].Data, content) {
+							t.Fatal("large profile lost its native attachment")
+						}
+						return agent.Turn{Text: "Monday pilot."}, nil
+					}
+					if len(message.Attachments) != 0 || !strings.Contains(message.Content, reference) || strings.Contains(message.Content, "Unrelated earlier") {
+						t.Fatal("large attachment still occupied the initial compact prompt")
+					}
+					if !slices.ContainsFunc(turn.Tools, func(tool agent.ToolDefinition) bool { return tool.Name == "extract_document" }) {
+						t.Fatalf("the selected input reader was not exposed (%d/%d tokens, %v)", policy.RequestTokens(turn), policy.InputLimit(), turn.Tools)
+					}
+					return dynamicCall("extract_document", map[string]any{"path": reference}), nil
+				}
+				last := turn.Messages[len(turn.Messages)-1].Content
+				if !strings.Contains(last, "Monday pilot") || !strings.Contains(last, `"next_offset_bytes"`) || !strings.Contains(last, "extraction/"+reference) {
+					t.Fatalf("selected evidence did not return an exact first page: %s", last)
+				}
+				return agent.Turn{Text: "Monday pilot."}, nil
+			}), policy)
+			out, err := (Executor{DeferredTools: true, Model: backend}).Execute(context.Background(), Request{
+				StateDir: t.TempDir(), SourcePath: t.TempDir(), RunID: "on-demand", Mode: action.Inspect,
+				Objective: "What decision did the selected notes record?", Contract: artifact.InspectionContract(),
+				Attachments:   []agent.Attachment{{Name: "project notes.txt", MediaType: "text/plain", Data: content}},
+				OriginalFiles: []attachment.Original{{Name: "project notes.txt", Data: content}},
+			})
+			if err != nil || out.Result.FinalText != "Monday pilot." || (window == 8192 && calls != 2) {
+				t.Fatalf("read status=%s calls=%d first request tokens=%d error=%v", out.Manifest.Status, calls, firstRequestTokens, err)
+			}
+		})
+	}
 }
 
 func testWorkHarnessDeferredDiscovery(t *testing.T, window int) {

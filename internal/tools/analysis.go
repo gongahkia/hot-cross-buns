@@ -28,9 +28,13 @@ type TableSource struct {
 	Sheet string `json:"sheet,omitempty"`
 }
 type Table struct {
-	Source TableSource `json:"source"`
-	SHA256 string      `json:"sha256"`
-	Rows   [][]string  `json:"rows"`
+	Source    TableSource `json:"source"`
+	SHA256    string      `json:"sha256"`
+	Rows      [][]string  `json:"rows"`
+	Header    []string    `json:"header,omitempty"`
+	StartRow  int         `json:"start_row,omitempty"`
+	EndRow    int         `json:"end_row,omitempty"`
+	TotalRows int         `json:"total_rows,omitempty"`
 }
 
 func ReadTable(root workspace.Root, source TableSource) (Table, error) {
@@ -71,7 +75,7 @@ func decodeTable(source TableSource, data []byte) (Table, error) {
 		if sheet == "" {
 			sheets := file.GetSheetList()
 			if len(sheets) != 1 {
-				return table, errors.New("select a sheet explicitly for multi-sheet input")
+				return table, fmt.Errorf("select a sheet explicitly for multi-sheet input; available sheets: %q", sheets[:min(20, len(sheets))])
 			}
 			sheet = sheets[0]
 		}
@@ -122,43 +126,81 @@ func decodeTable(source TableSource, data []byte) (Table, error) {
 type InspectTable struct {
 	Root       workspace.Root
 	NamedRoots []workspace.NamedRoot
+	InputFiles attachment.Selection
 }
 
 func (t InspectTable) Definition() agent.ToolDefinition {
-	return agent.ToolDefinition{Name: "inspect_table", Description: "Read a bounded CSV or selected XLSX sheet with exact row/cell coordinates and a content digest. Missing cells remain empty.", Parameters: schema(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"sheet":{"type":"string"}}}`)}
+	return agent.ToolDefinition{Name: "inspect_table", Description: "Read CSV or XLSX. Use exact selected input/... references for attachments. Optional start_row and end_row are inclusive spreadsheet rows, including header row 1.", Parameters: schema(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"},"sheet":{"type":"string"},"start_row":{"type":"integer","minimum":1},"end_row":{"type":"integer","minimum":1}}}`)}
 }
 func (t InspectTable) Execute(_ context.Context, raw json.RawMessage) (agent.ToolResult, error) {
-	var source TableSource
-	if err := decodeArguments(raw, &source); err != nil {
+	var input struct {
+		TableSource
+		StartRow int `json:"start_row"`
+		EndRow   int `json:"end_row"`
+	}
+	if err := decodeArguments(raw, &input); err != nil {
 		return agent.ToolResult{}, err
+	}
+	if input.StartRow < 0 || input.EndRow < 0 || input.EndRow > 0 && input.EndRow < input.StartRow {
+		return agent.ToolResult{}, errors.New("invalid table row range")
+	}
+	table, err := t.read(input.TableSource)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	if input.StartRow > 0 || input.EndRow > 0 {
+		table.TotalRows = len(table.Rows)
+		table.StartRow, table.EndRow = max(1, input.StartRow), table.TotalRows
+		if input.EndRow > 0 {
+			table.EndRow = min(input.EndRow, table.TotalRows)
+		}
+		if table.StartRow > table.EndRow {
+			return agent.ToolResult{}, errors.New("start row exceeds the table's total rows")
+		}
+		table.Header = table.Rows[0]
+		table.Rows = table.Rows[table.StartRow-1 : table.EndRow]
+	}
+	data, err := json.Marshal(table)
+	if len(data) > 512*1024 {
+		return agent.ToolResult{}, errors.New("table result too large; choose a narrower start_row and end_row range")
+	}
+	return agent.ToolResult{Content: string(data)}, err
+}
+
+func (t InspectTable) read(source TableSource) (Table, error) {
+	if strings.HasPrefix(source.Path, "input/") {
+		return readSelectedTable(t.InputFiles, source)
 	}
 	roots, err := workspace.NewNamedRootSet(t.Root, nil, t.NamedRoots)
 	if err != nil {
-		return agent.ToolResult{}, err
+		return Table{}, err
 	}
 	if len(t.NamedRoots) == 0 {
 		source.Path = strings.TrimPrefix(source.Path, "source/")
 	}
 	payload, display, err := roots.ReadRegularFile(source.Path, 4*1024*1024)
 	if err != nil {
-		return agent.ToolResult{}, err
+		return Table{}, err
 	}
 	source.Path = display
-	table, err := decodeTable(source, payload)
-	if err != nil {
-		return agent.ToolResult{}, err
-	}
-	data, err := json.Marshal(table)
-	if len(data) > 512*1024 {
-		return agent.ToolResult{}, errors.New("table result too large; select a smaller source")
-	}
-	return agent.ToolResult{Content: string(data)}, err
+	return decodeTable(source, payload)
 }
 
-type ExtractDocument struct{ Root workspace.Root }
+func readSelectedTable(inputs attachment.Selection, source TableSource) (Table, error) {
+	payload, err := inputs.Read(source.Path, 4*1024*1024)
+	if err != nil {
+		return Table{}, err
+	}
+	return decodeTable(source, payload)
+}
+
+type ExtractDocument struct {
+	Root       workspace.Root
+	InputFiles attachment.Selection
+}
 
 func (t ExtractDocument) Definition() agent.ToolDefinition {
-	return agent.ToolDefinition{Name: "extract_document", Description: "Extract supported frozen source documents on demand. PDF text is page-addressable and reports image-only or degraded pages that require OCR/review. Unsupported extraction is an error.", Parameters: schema(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"}}}`)}
+	return agent.ToolDefinition{Name: "extract_document", Description: "Extract frozen source documents or exact selected input/... references. PDF text preserves page numbers and flags pages needing OCR or review.", Parameters: schema(`{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string"}}}`)}
 }
 func (t ExtractDocument) Execute(ctx context.Context, raw json.RawMessage) (agent.ToolResult, error) {
 	var input struct {
@@ -168,15 +210,26 @@ func (t ExtractDocument) Execute(ctx context.Context, raw json.RawMessage) (agen
 		return agent.ToolResult{}, err
 	}
 	path := strings.TrimPrefix(input.Path, "source/")
-	if strings.EqualFold(filepath.Ext(path), ".pdf") {
+	selected := strings.HasPrefix(input.Path, "input/")
+	if !selected && strings.EqualFold(filepath.Ext(path), ".pdf") {
 		return t.ReadPDF(ctx, path, 0, 0)
 	}
-	document, supported, err := attachment.Load(t.Root, path, attachment.MaxDocumentBytes)
+	var document agent.Attachment
+	var supported bool
+	var err error
+	if selected {
+		document, supported, err = attachment.LoadSelected(t.InputFiles, path, attachment.MaxDocumentBytes)
+	} else {
+		document, supported, err = attachment.Load(t.Root, path, attachment.MaxDocumentBytes)
+	}
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
 	if !supported {
 		return agent.ToolResult{}, errors.New("unsupported document extraction format")
+	}
+	if document.MediaType == attachment.PDFMediaType {
+		return readPDF(ctx, path, document.Data, 0, 0)
 	}
 	sum := sha256.Sum256(document.Data)
 	data, err := json.Marshal(map[string]any{"path": path, "locator_precision": "path", "extraction_sha256": hex.EncodeToString(sum[:]), "text": string(document.Data)})
@@ -186,12 +239,16 @@ func (t ExtractDocument) Execute(ctx context.Context, raw json.RawMessage) (agen
 // ReadPDF shares extraction with read_file. A line range addresses the
 // extracted text in page order and leaves original page numbers intact.
 func (t ExtractDocument) ReadPDF(ctx context.Context, path string, start, end int) (agent.ToolResult, error) {
-	if start < 0 || end < 0 || end > 0 && end < start {
-		return agent.ToolResult{}, errors.New("invalid extracted PDF line range")
-	}
 	payload, err := t.Root.ReadRegularFile(path, attachment.MaxDocumentBytes)
 	if err != nil {
 		return agent.ToolResult{}, err
+	}
+	return readPDF(ctx, path, payload, start, end)
+}
+
+func readPDF(ctx context.Context, path string, payload []byte, start, end int) (agent.ToolResult, error) {
+	if start < 0 || end < 0 || end > 0 && end < start {
+		return agent.ToolResult{}, errors.New("invalid extracted PDF line range")
 	}
 	extraction, err := attachment.ExtractPDFText(ctx, payload, attachment.MaxPDFExtractedBytes)
 	if err != nil {
@@ -240,6 +297,16 @@ func (t ExtractDocument) ReadPDF(ctx context.Context, path string, start, end in
 type ReconcileTables struct {
 	Source, Output workspace.Root
 	Contract       artifact.Contract
+	InputFiles     attachment.Selection
+}
+
+func (t ReconcileTables) read(source TableSource) (Table, error) {
+	if strings.HasPrefix(source.Path, "input/") {
+		return readSelectedTable(t.InputFiles, source)
+	}
+	table, err := ReadTable(t.Source, source)
+	table.Source.Path = "source/" + table.Source.Path
+	return table, err
 }
 
 func (t ReconcileTables) uniqueOutput(extension string) string {
@@ -256,7 +323,7 @@ func (t ReconcileTables) uniqueOutput(extension string) string {
 }
 
 func (t ReconcileTables) Definition() agent.ToolDefinition {
-	const table = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","description":"Path to the CSV or XLSX file in the frozen source"},"sheet":{"type":"string","description":"Optional worksheet name for an XLSX file"}}}`
+	const table = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","description":"Frozen source path or exact selected input/... reference"},"sheet":{"type":"string","description":"Worksheet name for a multi-sheet XLSX"}}}`
 	required := `"left","right","key","amount"`
 	if t.uniqueOutput(".xlsx") == "" {
 		required += `,"workbook"`
@@ -288,13 +355,16 @@ func (t ReconcileTables) Execute(_ context.Context, raw json.RawMessage) (agent.
 	if input.Workbook == "" || input.Memo == "" {
 		return agent.ToolResult{}, errors.New("provide the exact output filenames for the workbook and memo")
 	}
-	left, err := ReadTable(t.Source, input.Left)
+	left, err := t.read(input.Left)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	right, err := ReadTable(t.Source, input.Right)
+	right, err := t.read(input.Right)
 	if err != nil {
 		return agent.ToolResult{}, err
+	}
+	if left.Source == right.Source {
+		return agent.ToolResult{}, errors.New("select two distinct tables")
 	}
 	type item struct {
 		total   *big.Rat
@@ -318,7 +388,7 @@ func (t ReconcileTables) Execute(_ context.Context, raw json.RawMessage) (agent.
 			return agent.ToolResult{}, errors.New("required key or amount column missing")
 		}
 		for i, row := range table.Rows[1:] {
-			locator := fmt.Sprintf("source/%s", table.Source.Path)
+			locator := table.Source.Path
 			if table.Source.Sheet != "" {
 				locator += "#" + table.Source.Sheet
 			}
@@ -403,7 +473,7 @@ func (t ReconcileTables) Execute(_ context.Context, raw json.RawMessage) (agent.
 	if err := artifact.WriteBinary(t.Output, t.Contract, input.Workbook, data); err != nil {
 		return agent.ToolResult{}, err
 	}
-	memo := fmt.Sprintf("# Reconciliation\n\nLeft: source/%s (SHA-256 %s).\nRight: source/%s (SHA-256 %s).\n\nExact totals: left %s; right %s; difference %s.\nEach row difference was checked against independently accumulated source totals. Values use exact rational notation to avoid rounding.\n\nMissing and invalid amounts are excluded from totals and flagged; duplicate keys are aggregated and flagged. Source rows appear in the workbook.\n\n%s\n", left.Source.Path, left.SHA256, right.Source.Path, right.SHA256, totals[0].RatString(), totals[1].RatString(), expected.RatString(), strings.Join(issues, "\n"))
+	memo := fmt.Sprintf("# Reconciliation\n\nLeft: %s (SHA-256 %s).\nRight: %s (SHA-256 %s).\n\nExact totals: left %s; right %s; difference %s.\nEach row difference was checked against independently accumulated source totals. Values use exact rational notation to avoid rounding.\n\nMissing and invalid amounts are excluded from totals and flagged; duplicate keys are aggregated and flagged. Source rows appear in the workbook.\n\n%s\n", left.Source.Path, left.SHA256, right.Source.Path, right.SHA256, totals[0].RatString(), totals[1].RatString(), expected.RatString(), strings.Join(issues, "\n"))
 	if err := artifact.WriteText(t.Output, t.Contract, input.Memo, memo); err != nil {
 		return agent.ToolResult{}, err
 	}

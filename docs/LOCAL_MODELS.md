@@ -98,6 +98,13 @@ longer than the remaining time. Verify the selection against the original,
 especially for omissions or conflicting sources.
 Image-only PDFs and files outside the bounded text path need separate handling.
 
+For other Work requests, compact model profiles start with tools selected for
+the inputs and required outputs. A large selected text document can be read
+in evidence pages. Use the chat attachment picker for CSV or XLSX originals.
+HCB can inspect row ranges and reconcile selected or workspace tables while
+keeping row references in verified staged output. Models can discover other
+tools within the task's existing permissions.
+
 ### Local recall and specialist teams
 
 With the app-owned runtime running, choose **Review recall download** under

@@ -396,10 +396,13 @@ func (t cataloguedTool) Execute(ctx context.Context, raw json.RawMessage) (agent
 	if input.Path == "" || strings.HasPrefix(input.Path, "output/") || strings.HasPrefix(input.Path, "previous/") {
 		return result, nil
 	}
+	name := t.Tool.Definition().Name
+	if (name == "extract_document" || name == "inspect_table") && strings.HasPrefix(input.Path, "input/") {
+		return t.selectedInputResult(input.Path, result)
+	}
 	locator := "source/" + strings.TrimPrefix(input.Path, "source/")
 	// An unqualified text read can refer to staging. Its returned mount, or
 	// the tool's source-only root, determines what can count as evidence.
-	name := t.Tool.Definition().Name
 	if name == "read_file" && !strings.HasPrefix(input.Path, "source/") {
 		if read, ok := t.Tool.(tools.ReadFile); !ok || read.Root.Path() != t.catalog.work.Source.Path() {
 			return t.pageResult(input.Path, result)
@@ -430,6 +433,25 @@ func (t cataloguedTool) Execute(ctx context.Context, raw json.RawMessage) (agent
 		break
 	}
 	return t.sourceResult(locator, result)
+}
+
+func (t cataloguedTool) selectedInputResult(locator string, result agent.ToolResult) (agent.ToolResult, error) {
+	if t.catalog.pageBytes > 0 && len(result.Content) > t.catalog.pageBytes {
+		return t.pageResult(locator, result)
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(result.Content), &envelope); err != nil || envelope == nil {
+		return result, nil
+	}
+	entry, err := t.catalog.retain("extraction/"+locator, []byte(result.Content), time.Now().UTC())
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	envelope["evidence"], _ = json.Marshal(entry)
+	envelope["evidence_references"], _ = json.Marshal(evidenceReferences(entry))
+	data, err := json.Marshal(envelope)
+	result.Content = string(data)
+	return result, err
 }
 
 func (t cataloguedTool) execute(ctx context.Context, raw json.RawMessage, file string) (agent.ToolResult, error) {

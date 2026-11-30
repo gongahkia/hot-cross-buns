@@ -13,7 +13,7 @@ import (
 type ListInputFiles struct{ Files []attachment.OriginalMetadata }
 
 func (t ListInputFiles) Definition() agent.ToolDefinition {
-	return agent.ToolDefinition{Name: "list_input_files", Description: "List this task's selected original files with exact references, byte sizes and hashes. Use input/... references for reviewed connector attachments, including original Office documents. These references expose no other upload and are not read_file paths. Original binary bytes are never returned by this tool.", Parameters: schema(`{"type":"object","properties":{},"additionalProperties":false}`)}
+	return agent.ToolDefinition{Name: "list_input_files", Description: "List selected originals and exact input/... references for extract_document, inspect_table, supported artifact tools or reviewed connector attachments. Does not return original bytes.", Parameters: schema(`{"type":"object","properties":{},"additionalProperties":false}`)}
 }
 
 func (t ListInputFiles) Execute(_ context.Context, raw json.RawMessage) (agent.ToolResult, error) {

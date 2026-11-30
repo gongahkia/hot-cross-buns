@@ -31,7 +31,7 @@ func (t *iconFixtureTool) Execute(_ context.Context, raw json.RawMessage) (agent
 
 func TestActivityIconIsOptionalPresentationWithoutWeakeningToolValidation(t *testing.T) {
 	base := &iconFixtureTool{}
-	tool := withActivityIcon(base)
+	tool := withActivityIcon(base, false)
 	var definition struct {
 		Properties map[string]any `json:"properties"`
 		Required   []string       `json:"required"`
@@ -95,7 +95,7 @@ func (brandedIconFixtureTool) DisplayBrand(raw json.RawMessage) string {
 }
 func TestActivityAndSearchWrappersPreserveAdapterBrandWithoutExecuting(t *testing.T) {
 	original := &iconFixtureTool{}
-	tool := withActivityIcon(scopedWebSearch{tool: brandedIconFixtureTool{original}})
+	tool := withActivityIcon(scopedWebSearch{tool: brandedIconFixtureTool{original}}, false)
 	if got := agent.ToolBrand(tool, json.RawMessage(`{"path":"note.md","display_icon":"brain"}`)); got != "slack" {
 		t.Fatalf("wrapped brand=%q", got)
 	}

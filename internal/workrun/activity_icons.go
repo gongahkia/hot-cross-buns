@@ -16,8 +16,12 @@ type activityIconTool struct {
 	definition agent.ToolDefinition
 }
 
-func withActivityIcon(tool agent.Tool) agent.Tool {
+func withActivityIcon(tool agent.Tool, compact bool) agent.Tool {
 	definition := tool.Definition()
+	if compact {
+		// Compact profiles use the host's existing default activity icons.
+		return activityIconTool{Tool: tool, definition: definition}
+	}
 	var schema map[string]json.RawMessage
 	var properties map[string]json.RawMessage
 	if json.Unmarshal(definition.Parameters, &schema) != nil || string(schema["type"]) != `"object"` {

@@ -2,11 +2,13 @@ package workrun
 
 import (
 	"encoding/json"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/attachment"
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
 )
 
@@ -31,34 +33,111 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 			return turn.System, names
 		}
 	}
-	var names []string
-	if deferred {
-		names = initialWorkTools(surface, true)
-		objective := strings.ToLower(request.Objective)
-		for _, tool := range surface {
-			name := tool.Definition().Name
-			switch name {
-			case "extract_document":
-				if strings.Contains(objective, ".pdf") {
-					names = append(names, name)
-				}
-			case "reconcile_tables":
-				if request.catalog != nil {
-					if _, matched := parseReconciliationDraft(request, request.catalog); matched {
-						names = append(names, name)
-					}
-				}
-			case "work_write_document":
-				for _, output := range request.Contract.Artifacts {
-					if ext := strings.ToLower(path.Ext(output.Path)); ext == ".docx" || ext == ".pdf" {
-						names = append(names, name)
-						break
-					}
-				}
+	system := systemPrompt(request, true) + knowledge
+	if !deferred {
+		return system, nil
+	}
+	turn := agent.TurnRequest{System: system, Messages: initial}
+	definitions := make(map[string]agent.ToolDefinition, len(surface))
+	for _, tool := range surface {
+		definition := tool.Definition()
+		definitions[definition.Name] = definition
+	}
+	names := []string{}
+	// The next turn includes the discovery schema, the tool call and a JSON
+	// evidence page. Escaping can make that page larger than its raw bytes.
+	startupLimit := limit - max(2048, limit/6)
+	for _, name := range append(taskWorkTools(request), initialWorkTools(surface, true)...) {
+		if definition, available := definitions[name]; available && !slices.Contains(names, name) {
+			turn.Tools = append(turn.Tools, definition)
+			if policy.RequestTokens(turn) > startupLimit {
+				turn.Tools = turn.Tools[:len(turn.Tools)-1]
+				continue
 			}
+			names = append(names, name)
 		}
 	}
-	return systemPrompt(request, true) + knowledge, names
+	return system, names
+}
+
+func taskWorkTools(request Request) []string {
+	var names []string
+	objective := strings.ToLower(request.Objective)
+	document := strings.Contains(objective, ".pdf") || strings.Contains(objective, ".docx") || strings.Contains(objective, ".odt") || strings.Contains(objective, ".pptx")
+	table := strings.Contains(objective, ".csv") || strings.Contains(objective, ".xlsx")
+	tables := 0
+	for _, file := range request.OriginalFiles {
+		switch strings.ToLower(path.Ext(file.Name)) {
+		case ".csv", ".xlsx":
+			table = true
+			tables++
+		default:
+			document = document || attachment.IsSupported(file.Name)
+		}
+	}
+	if document {
+		names = append(names, "extract_document")
+	}
+	if table {
+		names = append(names, "inspect_table")
+	}
+	if (tables >= 2 || strings.Contains(objective, "reconcil")) && len(request.Contract.Artifacts) != 0 {
+		names = append(names, "reconcile_tables")
+	}
+	for _, output := range request.Contract.Artifacts {
+		if name := artifactWriter(output.Path); name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(request.OriginalFiles) != 0 {
+		names = append(names, "read_evidence", "list_input_files")
+	}
+	if request.RequireCode {
+		names = append(names, "list_agents", "delegate_agents")
+	} else if request.codeEnabled() {
+		names = append(names, "code_open", "code_read_file", "code_list_files")
+	}
+	if len(request.WebOrigins) != 0 {
+		names = append(names, "web_access", "http_fetch")
+	}
+	return names
+}
+
+// Large text inputs can be read from the same explicitly selected originals.
+// Keep small inputs and provider-native visual material on the ordinary path.
+func onDemandInputs(message *agent.Message, files []attachment.OriginalMetadata, policy agent.ContextPolicy, model agent.Model) {
+	limit := policy.InputLimit()
+	if limit > compactWorkInputLimit {
+		return
+	}
+	visual, described := model.(agent.VisualInputModel)
+	textOnly := described && !visual.SupportsVisualInput()
+	byName := make(map[string][]string, len(files))
+	references := make([]string, 0, len(files))
+	for _, file := range files {
+		if attachment.IsSupported(file.Filename) {
+			byName[file.Filename] = append(byName[file.Filename], file.Source)
+			references = append(references, file.Source)
+		}
+	}
+	if len(references) == 0 {
+		return
+	}
+	var textSize int
+	keep := make([]agent.Attachment, 0, len(message.Attachments))
+	for _, file := range message.Attachments {
+		ref := byName[file.Name]
+		if len(ref) == 1 && (file.MediaType == "text/plain" || textOnly && file.MediaType == attachment.PDFMediaType) {
+			textSize += policy.Count(string(file.Data))
+		} else {
+			keep = append(keep, file)
+		}
+	}
+	if textSize > max(1024, limit/8) {
+		message.Attachments = keep
+	}
+	refs, _ := json.Marshal(references)
+	message.Content += fmt.Sprintf("\n\nSelected files (exact references): %s. Use extract_document or inspect_table as needed.", refs)
 }
 
 func initialWorkTools(surface []agent.Tool, compact bool) []string {

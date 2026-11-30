@@ -3,13 +3,15 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"github.com/gongahkia/hot-cross-buns/internal/artifact"
-	"github.com/gongahkia/hot-cross-buns/internal/document"
-	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gongahkia/hot-cross-buns/internal/artifact"
+	"github.com/gongahkia/hot-cross-buns/internal/attachment"
+	"github.com/gongahkia/hot-cross-buns/internal/document"
+	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
 
 func TestExtractDocumentReturnsPDFPageEvidence(t *testing.T) {
@@ -74,5 +76,46 @@ func TestReconcileExactDecimalTotalsAndSourceRows(t *testing.T) {
 	tool.Contract = artifact.DefaultContract("summary.md", "second.md", "reconciled.xlsx")
 	if _, err := tool.Execute(context.Background(), args); err == nil || !strings.Contains(err.Error(), "exact output filenames") {
 		t.Fatalf("ambiguous output error = %v", err)
+	}
+}
+
+func TestAttachedTableRangeAndReconciliationUseExactReferences(t *testing.T) {
+	inputs, err := attachment.SelectOriginals([]attachment.Original{
+		{Name: "ledger.csv", Data: []byte("id,amount\na,0.10\na,0.20\nmissing,5\n")},
+		{Name: "ledger.csv", Data: []byte("id,amount\na,0.30\nonly-right,2\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	inspect := InspectTable{InputFiles: inputs}
+	result, err := inspect.Execute(ctx, json.RawMessage(`{"path":"input/1/ledger.csv","start_row":3,"end_row":3}`))
+	var table Table
+	if err != nil || json.Unmarshal([]byte(result.Content), &table) != nil || table.StartRow != 3 || table.EndRow != 3 ||
+		table.TotalRows != 4 || len(table.Header) != 2 || len(table.Rows) != 1 || table.Rows[0][1] != "0.20" || table.Source.Path != "input/1/ledger.csv" {
+		t.Fatalf("input table range = %s, %v", result.Content, err)
+	}
+	for _, args := range []string{`{"path":"input/3/ledger.csv"}`, `{"path":"input/1/ledger.csv","start_row":5}`} {
+		if _, err := inspect.Execute(ctx, json.RawMessage(args)); err == nil {
+			t.Fatalf("accepted %s", args)
+		}
+	}
+	output, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconcile := ReconcileTables{InputFiles: inputs, Output: output, Contract: artifact.DefaultContract("exceptions.md", "checked.xlsx")}
+	args := json.RawMessage(`{"left":{"path":"input/1/ledger.csv"},"right":{"path":"input/2/ledger.csv"},"key":"id","amount":"amount"}`)
+	result, err = reconcile.Execute(ctx, args)
+	if err != nil || !strings.Contains(result.Content, `"difference":"3"`) {
+		t.Fatalf("reconciliation = %s, %v", result.Content, err)
+	}
+	workbook, err := ReadTable(output, TableSource{Path: "checked.xlsx", Sheet: "Reconciliation"})
+	if err != nil || len(workbook.Rows) != 4 || !strings.Contains(workbook.Rows[1][4], "duplicate key") ||
+		!strings.Contains(workbook.Rows[1][5], "input/1/ledger.csv:row:3") || workbook.Rows[2][4] != "missing right" || workbook.Rows[3][4] != "missing left" {
+		t.Fatalf("reopened workbook = %+v, %v", workbook.Rows, err)
+	}
+	if _, err := reconcile.Execute(ctx, json.RawMessage(strings.ReplaceAll(string(args), "input/2/", "input/1/"))); err == nil {
+		t.Fatal("accepted the same table on both sides")
 	}
 }

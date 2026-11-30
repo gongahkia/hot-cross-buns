@@ -331,6 +331,7 @@ The memo is extractive and retains spacing artifacts from the PDF extractor.
 | LocalAI Qwen3 4B, Vulkan | QBR memo reached its 65 s deadline on the first response. |
 | Managed Ollama Qwen3 1.7B, CPU | Exact sourced identifier passed in 37.19 s. |
 | Managed Ollama Qwen3 4B, CPU | Exact sourced identifier passed in 50.18 s with reasoning disabled for native structured requests. The QBR memo still reached its 60 s deadline. A prior memo request hit the output limit without visible text. |
+| Ollama Qwen2.5 Coder 1.5B, CPU | Basic Python Q&A passed through the browser gateway in 45.31 s. The verified file-edit fixture timed out at both 60 s and its original 120 s limit. The source stayed unchanged and the candidate grader failed. |
 | Ollama Granite 4 350M Hybrid, CPU | Exact sourced identifier passed in 26.06 s on the follow-up, using four requests. An earlier run reached its 45 s deadline, and a separate chat smoke test returned the wrong answer. |
 | Ollama LFM2.5 1.2B Instruct, CPU | The short PDF-to-DOCX brief passed in 9.92 s with native JSON schema enabled. The two prompt-only attempts failed validation, and the larger memo trial with prompt-only output also failed. |
 | Ollama EmbeddingGemma, CPU | Semantic recall returned the expected entry first in 9 of 10 paraphrase queries, versus zero with lexical recall alone. The forgotten entry was excluded and none of the three unrelated queries returned a vector hit. |
@@ -338,6 +339,13 @@ The memo is extractive and retains spacing artifacts from the PDF extractor.
 
 For the LFM2.5 profile, **Connect a local server** uses the **Use server JSON
 schema support** setting. Keep it enabled when importing the tested Ollama
-endpoint for grounded briefs. Use the measured laptop results to pick an
-eligible profile for a task. The remaining coding, memo and team failures
-still require live qualification before offering automatic routing for them.
+endpoint for grounded briefs. The live OpenVINO specialist-team follow-up
+assigned the Iris Xe profile to both a source reader and a table analyst.
+Both workers were still running when the 100-second limit expired. The
+passed single-document and extraction cases provide evidence for those roles.
+Larger Work and specialist teams need separate qualification before automatic
+routing.
+
+The full Go suite and vet passed. Race checks passed for Work, its evaluator
+and the Chat Completions adapter. The Work journey and model settings suites
+passed all 22 gateway tests, including grounded DOCX checkpoint recovery.

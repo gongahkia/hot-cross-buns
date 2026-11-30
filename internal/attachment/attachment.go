@@ -272,6 +272,18 @@ func Load(root workspace.Root, path string, maxBytes int) (agent.Attachment, boo
 	return loadDocumentBytes(path, contents, maxBytes)
 }
 
+// LoadSelected converts one exact task-local original to its document representation.
+func LoadSelected(selection Selection, ref string, maxBytes int) (agent.Attachment, bool, error) {
+	if !IsSupported(ref) {
+		return agent.Attachment{}, false, nil
+	}
+	contents, err := selection.Read(ref, int64(maxBytes))
+	if err != nil {
+		return agent.Attachment{}, true, err
+	}
+	return loadDocumentBytes(ref, contents, maxBytes)
+}
+
 func loadDocumentBytes(path string, contents []byte, maxBytes int) (agent.Attachment, bool, error) {
 	if maxBytes < 1 || len(contents) > maxBytes {
 		return agent.Attachment{}, true, fmt.Errorf("attachment @%s exceeds its size limit", path)

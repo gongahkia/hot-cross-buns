@@ -126,6 +126,72 @@ test('foreground Work stages a source-grounded JSON extraction',{timeout:45000},
   }
 });
 
+test('ordinary chat reconciles selected exports through the compact Work surface',{timeout:45000},async () => {
+  const app = await fixture({
+    inlineWork:true,
+    chatCount:1,
+    introductionStatus:'skipped',
+    contextWindow:16384,
+    settings:{inference_mode:'local_only'},
+    respond(request) {
+      if (!request.tools?.length) return undefined;
+      const names = request.tools.map(tool => tool.function.name);
+      assert.ok(names.includes('inspect_table'));
+      assert.ok(names.includes('reconcile_tables'), JSON.stringify({names,max:request.max_tokens,sizes:request.messages.map(m=>[m.role,m.content?.length]),tools:JSON.stringify(request.tools).length}));
+      const steps = [
+        ['left','inspect_table',{path:'input/1/export-a.csv',end_row:2}],
+        ['right','inspect_table',{path:'input/2/export-b.csv',end_row:2}],
+        ['compare','reconcile_tables',{
+          left:{path:'input/1/export-a.csv'},right:{path:'input/2/export-b.csv'},key:'reference',amount:'amount',
+        }],
+      ];
+      const results = new Map(request.messages.filter(message => message.role==='tool').map(message => [message.tool_call_id,message.content]));
+      const next = steps.find(([id]) => !results.has(id));
+      if (next) {
+        const [id,name,args] = next;
+        return {role:'assistant',tool_calls:[{id,type:'function',function:{name,arguments:JSON.stringify(args)}}]};
+      }
+      for (const side of ['left','right']) assert.match(results.get(side), /"header":\["reference","amount"\]/);
+      assert.match(results.get('compare'), /"difference":"3"/);
+      return {role:'assistant',content:'Both exports reconciled. Prepared the checked workbook and exceptions note.'};
+    },
+  });
+  let live;
+  try {
+    live = await events(app);
+    const { context } = await live.until(s => s.state?.primary,'initial chat');
+    let uploads;
+    for (const [name, body] of [
+      ['export-a.csv','reference,amount\na,0.10\na,0.20\nmissing,5\n'],
+      ['export-b.csv','reference,amount\na,0.30\nonly-right,2\n'],
+    ]) {
+      const response = await fetch(app.url+'/api/attachment?'+new URLSearchParams({context,name}),{
+        method:'POST', headers:{Origin:app.url,'Content-Type':'application/octet-stream'},body,
+      });
+      assert.equal(response.status,200);
+      ({ uploads } = await response.json());
+    }
+    assert.equal(uploads.length,2);
+    await action(app,{op:'send',context,id:randomUUID(),files:uploads.map(file=>file.id),
+      text:'Reconcile these exports by reference and amount. Produce checked.xlsx and exceptions.md.'});
+    const done = await live.until(s => !s.state?.running && s.state?.messages.some(m =>
+      m.activity?.state==='failed' || m.text?.startsWith('Both exports reconciled.') && (m.bundle || s.state.latestBundle)?.Artifacts?.length===2), 'reconciled exports');
+    const message = done.state.messages.find(m => m.text?.startsWith('Both exports reconciled.'));
+    assert.ok(message,JSON.stringify(done.state.messages.slice(-3).map(m=>m.text)));
+    const bundle = message.bundle || done.state.latestBundle;
+    const ref = path => ({kind:'output',bundle:bundle.Path,path});
+    const view = await (await action(app,{op:'file-view',context:done.context,ref:ref('checked.xlsx')})).json();
+    assert.match(JSON.stringify(view), /duplicate key.*input\/1\/export-a\.csv:row:3/s);
+    const memo = await (await action(app,{op:'download',context:done.context,ref:ref('exceptions.md')})).text();
+    assert.match(memo, /input\/2\/export-b\.csv/);
+    assert.match(memo, /difference 3/);
+    assert.ok(app.payloads.every(payload => !payload.messages.some(message => message.tool_calls?.some(call=>call.function.name==='discover_tools'))));
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
 for (const [journey, result, filename] of [
   ['understanding','Page 2 says'],
   ['diagnostics','Read the correct PDF after the failed lookup.'],
