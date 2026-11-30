@@ -9,7 +9,7 @@ import { editAttachment } from '../app-host/src/attachment-edit.mjs';
 import { taskSummaries, delegatedSummaries, agentSummaries } from "./task-summaries.mjs";
 import { activeRunControl } from './run-control.mjs';
 import { localServers } from './local-servers.mjs';
-import { localAppStatus } from './local-app-status.mjs';
+import { listLocalApps, localAppStatus } from './local-app-status.mjs';
 import { agentChanges, artifactReplaySelection } from './agent-changes.mjs';
 import { taskDetails } from './task-details.mjs';
 import { fileIconNames } from "./public/file-types.mjs";
@@ -61,6 +61,7 @@ const assets = new Map([
   ["/reviews.mjs", ["reviews.mjs", "text/javascript; charset=utf-8"]],
   ["/views.mjs", ["views.mjs", "text/javascript; charset=utf-8"]],
   ["/local-models.mjs", ["local-models.mjs", "text/javascript; charset=utf-8"]],
+  ["/local-endpoint.mjs", ["local-endpoint.mjs", "text/javascript; charset=utf-8"]],
   ["/model-picker.mjs", ["model-picker.mjs", "text/javascript; charset=utf-8"]],
   ["/models-view.mjs", ["models-view.mjs", "text/javascript; charset=utf-8"]],
   ["/agent-activity.mjs", ["agent-activity.mjs", "text/javascript; charset=utf-8"]],
@@ -74,6 +75,8 @@ const assets = new Map([
  ["/memory-sync.mjs",["memory-sync.mjs","text/javascript; charset=utf-8"]],
   ["/icons.mjs", ["icons.mjs", "text/javascript; charset=utf-8"]],
   ["/attachments.mjs", ["attachments.mjs", "text/javascript; charset=utf-8"]],
+  ["/diff-review.mjs", ["diff-review.mjs", "text/javascript; charset=utf-8"]],
+  ["/unified-diff.mjs", ["unified-diff.mjs", "text/javascript; charset=utf-8"]],
   ["/attachment-editor.mjs", ["attachment-editor.mjs", "text/javascript; charset=utf-8"]],
   ["/caret.mjs", ["caret.mjs", "text/javascript; charset=utf-8"]],
   ["/activity.mjs", ["activity.mjs", "text/javascript; charset=utf-8"]],
@@ -164,6 +167,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
   const hooks = eventHooks(host);
   const inspection = taskDetails(host);
   const discoverServers = localServers({ roots: () => [host.scheduler?.pid, ...[...host.sessions.workers].filter(owner => !owner.closed).map(owner => owner.processId)] });
+  let checkingLocalApps;
   const corrections = correctionDrafts(host, reviewFor);
   const streams = new Set();
   let tail = Promise.resolve(), closing = false;
@@ -202,7 +206,25 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     host.mutable();
     const owner = host.backend;
     const action = { action: body.action, request_id: randomUUID() };
-    if (["specialist_review","specialist_save"].includes(body.action)) {
+    if (body.action === "inference_mode") {
+      if (!["local_only", "allow_cloud"].includes(body.mode)) throw new RequestError(400, "Choose an inference mode.");
+      if (host.sessions.busy) throw new RequestError(409, "Wait for active work to finish before changing inference mode.");
+      action.inference_mode = body.mode;
+    } else if (body.action === "endpoint_review") {
+      if (typeof body.provider !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(body.provider) ||
+          typeof body.endpoint !== "string" || body.endpoint.length > 2048 ||
+          body.structuredOutput !== undefined && typeof body.structuredOutput !== "boolean") {
+        throw new RequestError(400, "Enter a provider ID and local server address.");
+      }
+      Object.assign(action, {provider: body.provider, input: {endpoint: body.endpoint}});
+      if (body.structuredOutput !== undefined) action.input.options = {native_structured: String(body.structuredOutput)};
+      if (body.selfHosted === true) action.input.endpoint_mode = "self_hosted";
+    } else if (body.action === "endpoint_save") {
+      if (typeof body.reviewId !== "string" || !/^[a-f0-9]{48}$/.test(body.reviewId)) {
+        throw new RequestError(400, "Review the discovered models before importing.");
+      }
+      action.review_id = body.reviewId;
+    } else if (["specialist_review","specialist_save"].includes(body.action)) {
       if(body.action==="specialist_review"){if(typeof body.role!=="string"||body.role.length>64||typeof body.provider!=="string"||body.provider.length>128||typeof body.model!=="string"||body.model.length>512||!Number.isInteger(body.max_steps)||body.max_steps<1||body.max_steps>32||typeof body.inherit!=="boolean")throw new RequestError(400,"Choose a specialist, model and step limit.");Object.assign(action,{role:body.role,provider:body.provider,model_id:body.model,max_steps:body.max_steps,inherit:body.inherit});}
       else {if(typeof body.reviewId!=="string"||!/^[a-f0-9]{48}$/.test(body.reviewId))throw new RequestError(400,"Review the exact specialist assignment first.");action.review_id=body.reviewId;}
     } else if (["review", "save"].includes(body.action)) {
@@ -339,10 +361,11 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
         return result;
       }
       case 'technical-activity': {
-        const result = await discoverServers();
+        checkingLocalApps ??= listLocalApps('http://127.0.0.1:' + server.address().port, discoverServers)
+          .finally(() => { checkingLocalApps = undefined; });
+        const result = await checkingLocalApps;
         requireContext(context);
-        const internal = new Set([host.scheduler?.pid, ...[...host.sessions.workers].map(owner => owner.processId)]);
-        return { ...result, servers: result.servers.map(server => ({ ...server, internal: internal.has(server.pid) || server.process === 'hot-cross-buns-runtime', application: server.pid === process.pid ? 'Hot Cross Buns' : '' })) };
+        return result;
       }
       case 'memory-sync': {
         const {op:ignored,context:owner,...request}=body;
@@ -692,7 +715,10 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
         let body;
         try { body = JSON.parse(await readBody(req, 256 * 1024)); }
         catch (error) { if (error.status) throw error; throw new RequestError(400, "Invalid JSON."); }
-        const result = body?.op === 'agent-changes' ? await action(body) : await serialized(() => action(body));
+        // Network probes are read-only and must not delay composer or task actions.
+        const result = ['technical-activity', 'local-app-status', 'agent-changes'].includes(body?.op)
+          ? await action(body)
+          : await serialized(() => action(body));
         if (body.op === "download") {
           res.writeHead(200, { ...headers, "Content-Type": "application/octet-stream",
             "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(result.name).replaceAll("'", "%27") });

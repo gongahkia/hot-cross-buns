@@ -55,6 +55,7 @@ const (
 	NonEmpty       ValidationKind = "non_empty"
 	UTF8           ValidationKind = "utf8"
 	JSON           ValidationKind = "json"
+	JSONFields     ValidationKind = "json_fields"
 	CSV            ValidationKind = "csv"
 	Contains       ValidationKind = "contains"
 	MediaType      ValidationKind = "media_type"
@@ -65,11 +66,11 @@ const (
 )
 
 var validationKinds = map[ValidationKind]struct{}{
-	ArtifactExists: {}, NonEmpty: {}, UTF8: {}, JSON: {}, CSV: {}, Contains: {}, MediaType: {}, DOCX: {}, XLSX: {}, PPTX: {}, PDF: {},
+	ArtifactExists: {}, NonEmpty: {}, UTF8: {}, JSON: {}, JSONFields: {}, CSV: {}, Contains: {}, MediaType: {}, DOCX: {}, XLSX: {}, PPTX: {}, PDF: {},
 }
 
-// Validation configures one deterministic check. Value is accepted only by
-// validators that require an argument, currently Contains.
+// Validation configures one deterministic check. JSONFields takes a JSON array
+// of required top-level keys.
 type Validation struct {
 	Kind  ValidationKind `json:"kind"`
 	Value string         `json:"value,omitempty"`
@@ -247,6 +248,20 @@ func validateValidation(validation Validation) error {
 	if validation.Kind == Contains {
 		if validation.Value == "" || len(validation.Value) > 4*1024 || strings.ContainsRune(validation.Value, 0) {
 			return errors.New("contains validation requires a bounded non-empty value")
+		}
+		return nil
+	}
+	if validation.Kind == JSONFields {
+		var fields []string
+		if len(validation.Value) > 4096 || json.Unmarshal([]byte(validation.Value), &fields) != nil || len(fields) == 0 || len(fields) > 64 {
+			return errors.New("json_fields requires a bounded non-empty array of keys")
+		}
+		seen := make(map[string]bool, len(fields))
+		for _, key := range fields {
+			if strings.TrimSpace(key) == "" || strings.ContainsRune(key, 0) || seen[key] {
+				return errors.New("json_fields keys must be non-empty and unique")
+			}
+			seen[key] = true
 		}
 		return nil
 	}

@@ -8,11 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/action"
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
+	"github.com/gongahkia/hot-cross-buns/internal/document"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
+	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
 
 func TestWorkExperimentRejectsInvalidAblationsBeforeExecution(t *testing.T) {
@@ -28,6 +31,30 @@ func TestWorkExperimentRejectsInvalidAblationsBeforeExecution(t *testing.T) {
 		if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("invalid ablation created an experiment: %v", err)
 		}
+	}
+}
+
+func TestWorkReportExplainsContextRejectionBeforeInference(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "source"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	caseFixture := WorkCase{ID: "context-limit", Split: WorkSplitDevelopment, Source: "source", Objective: "Write a report from the selected source.",
+		Contract: artifact.DefaultContract("report.md"), Mode: action.Draft, MaxSteps: 2,
+		Graders: []WorkGrader{{Version: 1, Kind: "file_contains", Path: "report.md", Expected: "ready"}}}
+	dataset := WorkDataset{Version: 1, ID: "context-limit", Target: "work.v1", Cases: []WorkCase{caseFixture}}
+	dir := filepath.Join(root, "report")
+	report, err := RunWorkExperiment(context.Background(), filepath.Join(root, "dataset.json"), dataset,
+		WorkEvalOptions{ID: "context-limit", Attempts: 1, ReportDir: dir}, func(_ WorkCase, state string) (workrun.Service, error) {
+			model := agent.WithContextPolicy(&ScriptedModel{}, agent.ContextPolicy{Window: 2048, OutputReserve: 256})
+			return workrun.Service{Executor: workrun.Executor{Model: model, StateDir: state}}, nil
+		})
+	if err != nil || len(report.Trials) != 1 || report.Trials[0].Usage.ModelRequests != 0 {
+		t.Fatalf("work report = %+v, error = %v", report, err)
+	}
+	text, err := os.ReadFile(filepath.Join(dir, "report.txt"))
+	if err != nil || !strings.Contains(string(text), "Failure diagnostics") || !strings.Contains(string(text), "context limit during context rejected") || !strings.Contains(string(text), "1536 available") {
+		t.Fatalf("report = %q, error = %v", text, err)
 	}
 }
 
@@ -308,7 +335,7 @@ func TestUserWorkV4DocumentAndWorkbookGradersRejectWrongContent(t *testing.T) {
 			continue
 		}
 		t.Run(c.ID, func(t *testing.T) {
-			outcome, err := (workrun.Service{Executor: workrun.Executor{Model: &ScriptedModel{Turns: c.Turns}, StateDir: t.TempDir()}}).Execute(context.Background(), workrun.Request{SourcePath: filepath.Join(filepath.Dir(path), c.Source), Objective: c.Objective, Contract: c.Contract, Mode: c.Mode})
+			outcome, err := (workrun.Service{Executor: workrun.Executor{Model: &ScriptedModel{Turns: c.Turns}, StateDir: t.TempDir(), DisableGuidedDrafts: true}}).Execute(context.Background(), workrun.Request{SourcePath: filepath.Join(filepath.Dir(path), c.Source), Objective: c.Objective, Contract: c.Contract, Mode: c.Mode})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -336,6 +363,34 @@ func TestUserWorkV2ReviewRubricValid(t *testing.T) {
 	}
 	if err := rubric.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDocumentRegexChecksTheOpenTicketCount(t *testing.T) {
+	contract := artifact.DefaultContract("memo.docx")
+	work, err := workspace.CreateWork(t.TempDir(), t.TempDir(), "document-regex-test", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	grader := WorkGrader{Kind: "document_text_regex", Path: "memo.docx", Expected: `(?i)\b(?:3|three)\s+remain\s+open\b`}
+	for _, test := range []struct {
+		text string
+		pass bool
+	}{
+		{"3 remain open.", true}, {"Three remain open.", true},
+		{"13 remain open.", false}, {"Three were closed.", false},
+	} {
+		data, _, err := document.RenderDOCX(document.Spec{Title: "Status", Blocks: []document.Block{{Kind: "paragraph", Text: test.text}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := work.Output.WriteRegularFileAtomic("memo.docx", data, 64<<10); err != nil {
+			t.Fatal(err)
+		}
+		grade := gradeWork(grader, workrun.Outcome{Work: work}, nil, contract)
+		if grade.Error != "" || grade.Passed != test.pass {
+			t.Fatalf("%q graded %+v", test.text, grade)
+		}
 	}
 }
 

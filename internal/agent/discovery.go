@@ -44,7 +44,8 @@ func (c *toolCatalog) Execute(_ context.Context, raw json.RawMessage) (ToolResul
 	if err != nil || len(input.Query) > 256 || strings.TrimSpace(input.Query) == "" {
 		return ToolResult{}, errors.New("provide a bounded tool capability query")
 	}
-	words := strings.Fields(strings.ToLower(input.Query))
+	queryText := strings.TrimSpace(input.Query)
+	words := strings.Fields(strings.ToLower(queryText))
 	type scored struct {
 		d     ToolDefinition
 		score int
@@ -54,14 +55,15 @@ func (c *toolCatalog) Execute(_ context.Context, raw json.RawMessage) (ToolResul
 		if c.disabled[d.Name] {
 			continue
 		}
+		if strings.EqualFold(queryText, d.Name) {
+			matches = []scored{{d, 1}}
+			break
+		}
 		score := 0
 		for _, word := range words {
 			if strings.Contains(strings.ToLower(d.Name+" "+d.Description), word) {
 				score++
 			}
-		}
-		if strings.EqualFold(input.Query, d.Name) {
-			score += 100
 		}
 		if score > 0 {
 			matches = append(matches, scored{d, score})

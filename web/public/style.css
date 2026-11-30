@@ -282,12 +282,47 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .file-preview img { display: block; max-width: 100%; max-height: 65dvh; object-fit: contain; margin: auto; }
 .file-preview > svg { width: 2rem; height: 2rem; }
 .file-preview .document-text { white-space: pre-wrap; }
+.diff-review { --diff-insert: #eaf4eb; --diff-delete: #f9ebea; --diff-match: #f4f3ef; }
+.diff-view-controls { display: flex; justify-content: space-between; align-items: center; gap: .4rem; margin-block: .3rem .7rem; }
+.diff-view-choices { display: flex; gap: .15rem; padding: .15rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--wash); }
+.diff-view-choices button { padding: .18rem .55rem; font-size: .78rem; white-space: nowrap; }
+.diff-view-choices button[aria-pressed="true"] { background: var(--paper); color: #37352f; box-shadow: inset 0 0 0 1px var(--line); }
+.diff-files { display: grid; gap: .65rem; min-width: 0; }
+.diff-file { min-width: 0; border: 1px solid var(--line); border-radius: .55rem; }
+.diff-file-summary { display: flex; align-items: center; gap: .45rem; padding: .52rem .65rem; cursor: pointer; list-style: none; }
+.diff-file-summary::-webkit-details-marker { display: none; }
+.diff-file-summary svg { width: .85rem; height: .85rem; flex: 0 0 .85rem; color: var(--muted); }
+.diff-file[open] > summary svg { transform: rotate(90deg); }
+.diff-file-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 .8rem ui-monospace, monospace; }
+.diff-file-stats { display: flex; gap: .45rem; color: var(--muted); font-size: .72rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.diff-add-count { color: #346447; }
+.diff-remove-count { color: #9b4647; }
+.diff-file-note { margin: 0; padding: .28rem .7rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .73rem; }
+.diff-hunk-title { display: flex; align-items: baseline; gap: .65rem; margin: 0; padding: .35rem .65rem; border-block: 1px solid var(--line); background: var(--wash); color: #65635d; font: 500 .73rem/1.5 ui-monospace, monospace; }
+.diff-hunk-title > span { white-space: nowrap; }
+.diff-hunk-title code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; padding: 0; }
+.diff-hunk-scroll { overflow-x: auto; }
+.diff-hunk-scroll:focus-visible { outline-offset: -2px; }
+.diff-lines { width: 100%; border-spacing: 0; font: .78rem/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.diff-lines td { padding-block: .04rem; vertical-align: top; }
+.diff-number { min-width: 2.25rem; padding-inline: .33rem; border-inline-end: 1px solid rgb(67 65 56 / 8%); color: #696861; text-align: right; user-select: none; }
+.diff-sign { width: 1.5rem; padding-inline: .35rem; text-align: center; user-select: none; }
+.diff-line-source { width: 100%; padding-inline: .25rem .65rem; white-space: pre; tab-size: 4; }
+.diff-lines .diff-line-source code { padding: 0; border-radius: 0; background: transparent; font: inherit; }
+.diff-added { background: var(--diff-insert); }
+.diff-removed { background: var(--diff-delete); }
+.diff-added .diff-sign { color: #346447; box-shadow: inset 2px 0 #73a282; }
+.diff-removed .diff-sign { color: #9b4647; box-shadow: inset 2px 0 #c7807e; }
+.diff-reused { background: var(--diff-match); }
+.diff-reused .diff-sign { color: #696861; box-shadow: inset 2px 0 #aca99d; }
+.diff-block-label { display: inline-block; margin-inline-start: 1rem; color: #67645b; font: .67rem/1.4 system-ui, sans-serif; user-select: none; }
 .file-table-wrap { overflow: auto; max-width: 100%; }
 .file-table-wrap table { border-collapse: collapse; font-size: .8rem; }
 .file-table-wrap td { border: 1px solid var(--line); padding: .4rem .65rem; white-space: pre-wrap; min-width: 5rem; max-width: 20rem; overflow-wrap: anywhere; }
 .attachment-thumbnail .file-table-wrap { pointer-events: none; }
 .attachment-thumbnail td { font-size: .5rem; padding: .15rem .25rem; min-width: 2rem; }
 .preview-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .65rem; }
+.workbook-sheet-picker { max-width: 100%; color: var(--accent); font-size: .85rem; }
 .composer.drag-over { border-color: var(--accent); background: var(--wash); }
 @keyframes attachment-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .attachment-loading { animation: none; } .composer { transition: none; } }

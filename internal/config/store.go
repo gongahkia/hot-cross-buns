@@ -36,6 +36,7 @@ type WorkRole struct {
 }
 
 type Settings struct {
+	InferenceMode  string             `json:"inference_mode,omitempty"`
 	FileNavigation filenav.Settings   `json:"file_navigation,omitzero"`
 	MemorySync     MemorySyncSettings `json:"memory_sync,omitzero"`
 	Search         SearchSettings     `json:"search,omitzero"`
@@ -151,12 +152,14 @@ type ExtensionTrust struct {
 // contains the key itself. An empty APIKeyEnv is the intended keyless route for
 // local servers such as Ollama, LM Studio, and vLLM when configured that way.
 type CustomProvider struct {
-	ModelDigests map[string]string `json:"model_digests,omitempty"`
-	ID           string            `json:"id"`
-	BaseURL      string            `json:"base_url"`
-	APIKeyEnv    string            `json:"api_key_env,omitempty"`
-	Models       []string          `json:"models"`
-	DefaultModel string            `json:"default_model"`
+	SelfHosted       bool              `json:"self_hosted,omitempty"`
+	NativeStructured bool              `json:"native_structured,omitempty"`
+	ModelDigests     map[string]string `json:"model_digests,omitempty"`
+	ID               string            `json:"id"`
+	BaseURL          string            `json:"base_url"`
+	APIKeyEnv        string            `json:"api_key_env,omitempty"`
+	Models           []string          `json:"models"`
+	DefaultModel     string            `json:"default_model"`
 }
 
 // ModelAliasKey identifies a model display alias. Provider IDs cannot contain
@@ -177,8 +180,10 @@ type Store struct {
 // Default returns usable settings without requiring a file on disk.
 func Default() Settings {
 	limits := snapshot.DefaultLimits()
-	return Settings{Version: version, Embeddings: EmbeddingSettings{Provider: "ollama"}, Execution: sandbox.DefaultPolicy(), Snapshots: SnapshotSettings{MaxFiles: limits.MaxFiles, MaxTotalBytes: limits.MaxTotal, MaxFileBytes: limits.MaxFileBytes}, Notifications: NotificationSettings{Desktop: true}, JobDefaults: JobDefaults{Timezone: "Local", Missed: "run_once"}}
+	return Settings{Version: version, InferenceMode: "local_only", Embeddings: EmbeddingSettings{Provider: "ollama"}, Execution: sandbox.DefaultPolicy(), Snapshots: SnapshotSettings{MaxFiles: limits.MaxFiles, MaxTotalBytes: limits.MaxTotal, MaxFileBytes: limits.MaxFileBytes}, Notifications: NotificationSettings{Desktop: true}, JobDefaults: JobDefaults{Timezone: "Local", Missed: "run_once"}}
 }
+
+func (s Settings) LocalOnly() bool { return s.InferenceMode == "local_only" }
 
 // ProviderEndpoint returns a persisted non-secret endpoint override for one
 // built-in provider. Callers may still supply an explicit one-run override.
@@ -283,6 +288,8 @@ func (s Store) Load() (Settings, error) {
 		return Settings{}, fmt.Errorf("read configuration file: %w", err)
 	}
 	settings := Default()
+	// Existing configuration files can retain their selected providers.
+	settings.InferenceMode = ""
 	if err := json.Unmarshal(contents, &settings); err != nil {
 		return Settings{}, fmt.Errorf("decode configuration file: %w", err)
 	}
@@ -339,6 +346,11 @@ func (s Store) Save(settings Settings) error {
 }
 
 func validate(settings Settings) error {
+	switch settings.InferenceMode {
+	case "", "local_only", "allow_cloud":
+	default:
+		return errors.New("invalid inference mode")
+	}
 	if err := settings.MemorySync.Validate(); err != nil {
 		return err
 	}

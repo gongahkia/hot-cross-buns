@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -26,11 +28,13 @@ type evidenceCatalog struct {
 	mu        sync.Mutex
 	work      workspace.Work
 	entries   map[string]artifact.Evidence
+	sources   []snapshot.Entry
+	used      map[string]string
 	pageBytes int
 }
 
 func newCatalog(work workspace.Work, source snapshot.Manifest) *evidenceCatalog {
-	c := &evidenceCatalog{work: work, entries: map[string]artifact.Evidence{}}
+	c := &evidenceCatalog{work: work, entries: map[string]artifact.Evidence{}, sources: source.Entries, used: map[string]string{}}
 	for _, entry := range source.Entries {
 		if entry.Bytes <= 512*1024 {
 			id := "local-" + entry.SHA256[:16] + "-" + fmt.Sprint(len(c.entries))
@@ -38,6 +42,61 @@ func newCatalog(work workspace.Work, source snapshot.Manifest) *evidenceCatalog 
 		}
 	}
 	return c
+}
+
+// Exact paths win. A bare basename can resolve inside the frozen snapshot
+// only when there is a single match.
+func (c *evidenceCatalog) resolveSource(value string) (snapshot.Entry, error) {
+	relative := strings.TrimPrefix(value, "source/")
+	if artifact.ValidateOutputPath(relative) != nil || strings.HasPrefix(value, "output/") || strings.HasPrefix(value, "previous/") || strings.HasPrefix(value, "input/") {
+		return snapshot.Entry{}, nil
+	}
+	var match snapshot.Entry
+	count := 0
+	for _, entry := range c.sources {
+		if entry.Path == relative {
+			return entry, nil
+		}
+		if relative == value && path.Base(entry.Path) == relative {
+			match = entry
+			count++
+		}
+	}
+	if count > 1 {
+		return snapshot.Entry{}, fmt.Errorf("source name %q is ambiguous; list source files and choose an exact path", value)
+	}
+	return match, nil
+}
+
+func (c *evidenceCatalog) markUsed(locator, digest string) {
+	if !strings.HasPrefix(locator, "source/") {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.used[locator] = digest
+}
+
+func (c *evidenceCatalog) usedSource(entry snapshot.Entry) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.used["source/"+entry.Path] == entry.SHA256
+}
+
+func (c *evidenceCatalog) retainGuidedExtraction(entry snapshot.Entry, data []byte, unit string, values map[string]draftCitation, now time.Time) error {
+	retained, err := c.retain("source/"+entry.Path, data, now)
+	if err != nil {
+		return err
+	}
+	receipt, err := json.Marshal(map[string]any{"source": retained.Locator, "evidence_id": retained.ID, "source_sha256": retained.SHA256, "unit": unit, "fields": values})
+	if err != nil {
+		return err
+	}
+	if _, err := c.retain("extraction/"+retained.Locator, receipt, now); err != nil {
+		return err
+	}
+	c.markUsed(retained.Locator, retained.SHA256)
+	return nil
 }
 func (c *evidenceCatalog) retain(locator string, data []byte, at time.Time) (artifact.Evidence, error) {
 	if len(data) > 512*1024 {
@@ -111,13 +170,16 @@ type evidenceTool struct {
 
 func (t evidenceTool) Definition() agent.ToolDefinition {
 	schema := `{"type":"object","additionalProperties":false,"properties":{"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":100}}}`
+	description := "List retained evidence and its IDs for this task."
 	if t.name == "read_evidence" {
-		schema = `{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string"},"offset_bytes":{"type":"integer","minimum":0},"limit_bytes":{"type":"integer","minimum":1,"maximum":32768}}}`
+		description = "Read a page of retained evidence using the exact ID returned by a prior tool. Use read_file or extract_document for a filename. Follow next_offset_bytes for the next page."
+		schema = `{"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string","description":"Exact evidence ID returned by a tool"},"offset_bytes":{"type":"integer","minimum":0},"limit_bytes":{"type":"integer","minimum":1,"maximum":32768}}}`
 	}
 	if t.name == "check_claims" {
+		description = "Check exact quotation matches against retained evidence IDs. A match verifies citation integrity. Report conflicting claims or missing semantic support separately."
 		schema = `{"type":"object","additionalProperties":false,"required":["claims"],"properties":{"claims":{"type":"array","maxItems":64,"items":{"type":"object","required":["claim","evidence_id","quote"],"properties":{"claim":{"type":"string"},"evidence_id":{"type":"string"},"quote":{"type":"string"}}}}}}`
 	}
-	return agent.ToolDefinition{Name: t.name, Description: "Inspect the selected-source evidence catalog or check exact claim quotations. Web evidence reads default to bounded raw-byte pages; use next_offset_bytes to continue. A quotation match verifies citation integrity, not semantic entailment; report conflicting or unsupported claims separately.", Parameters: json.RawMessage(schema)}
+	return agent.ToolDefinition{Name: t.name, Description: description, Parameters: json.RawMessage(schema)}
 }
 func (t evidenceTool) Execute(_ context.Context, raw json.RawMessage) (agent.ToolResult, error) {
 	var value any
@@ -176,6 +238,9 @@ func (t evidenceTool) Execute(_ context.Context, raw json.RawMessage) (agent.Too
 		text, cut := boundedEvidenceText(string(data), input.Offset, limit)
 		if len(text) == 0 && input.Offset < len(data) {
 			return agent.ToolResult{}, errors.New("evidence byte limit cannot fit the next UTF-8 character")
+		}
+		if text != "" {
+			t.catalog.markUsed(retained.Locator, retained.SHA256)
 		}
 		value = map[string]any{"evidence": retained, "evidence_references": evidenceReferences(retained), "text": text, "truncated": cut, "offset_bytes": input.Offset, "next_offset_bytes": input.Offset + len(text), "retained_bytes": len(data)}
 	case "check_claims":
@@ -297,30 +362,54 @@ type cataloguedTool struct {
 
 func (t cataloguedTool) Definition() agent.ToolDefinition {
 	d := t.Tool.Definition()
+	if _, ok := t.Tool.(tools.ReadFile); ok {
+		d.Description += " A frozen source PDF returns extracted text with physical page numbers. Optional line bounds apply to the extracted text in page order. Use extract_document for other supported documents."
+	}
 	d.Description += " Copy exact evidence_references into citations when available. Large results are paged with read_evidence using the returned id and next_offset_bytes."
 	return d
 }
 
 func (t cataloguedTool) Execute(ctx context.Context, raw json.RawMessage) (agent.ToolResult, error) {
-	result, err := t.Tool.Execute(ctx, raw)
-	if err != nil {
-		return result, err
-	}
 	var input struct {
 		Path string `json:"path"`
 	}
-	if json.Unmarshal(raw, &input) != nil {
-		return result, nil
+	_ = json.Unmarshal(raw, &input)
+	result, err := t.execute(ctx, raw, input.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		entry, aliasErr := t.catalog.resolveSource(input.Path)
+		if aliasErr != nil {
+			return result, aliasErr
+		}
+		if entry.Path != "" && input.Path != "source/"+entry.Path {
+			var arguments map[string]json.RawMessage
+			if json.Unmarshal(raw, &arguments) == nil && arguments != nil {
+				input.Path = "source/" + entry.Path
+				arguments["path"], _ = json.Marshal(input.Path)
+				canonical, _ := json.Marshal(arguments)
+				result, err = t.execute(ctx, canonical, input.Path)
+			}
+		}
+	}
+	if err != nil {
+		return result, err
 	}
 	if input.Path == "" || strings.HasPrefix(input.Path, "output/") || strings.HasPrefix(input.Path, "previous/") {
 		return result, nil
 	}
 	locator := "source/" + strings.TrimPrefix(input.Path, "source/")
+	// An unqualified text read can refer to staging. Its returned mount, or
+	// the tool's source-only root, determines what can count as evidence.
+	name := t.Tool.Definition().Name
+	if name == "read_file" && !strings.HasPrefix(input.Path, "source/") {
+		if read, ok := t.Tool.(tools.ReadFile); !ok || read.Root.Path() != t.catalog.work.Source.Path() {
+			return t.pageResult(input.Path, result)
+		}
+	}
 	// A refreshed source and historical evidence may share a locator. Bind the
 	// current file read to the current frozen bytes, never the first old entry.
 	data, readErr := t.catalog.work.Source.ReadRegularFile(strings.TrimPrefix(input.Path, "source/"), 512*1024)
 	if readErr != nil {
-		return t.pageResult(locator, result)
+		return t.sourceResult(locator, result)
 	}
 	digest := sha256.Sum256(data)
 	for _, entry := range t.catalog.list() {
@@ -340,7 +429,39 @@ func (t cataloguedTool) Execute(ctx context.Context, raw json.RawMessage) (agent
 		}
 		break
 	}
-	return t.pageResult(locator, result)
+	return t.sourceResult(locator, result)
+}
+
+func (t cataloguedTool) execute(ctx context.Context, raw json.RawMessage, file string) (agent.ToolResult, error) {
+	read, isRead := t.Tool.(tools.ReadFile)
+	if isRead && strings.EqualFold(path.Ext(file), ".pdf") &&
+		(strings.HasPrefix(file, "source/") || read.Root.Path() == t.catalog.work.Source.Path()) {
+		var arguments struct {
+			Path      string `json:"path"`
+			StartLine int    `json:"start_line"`
+			EndLine   int    `json:"end_line"`
+		}
+		decoder := json.NewDecoder(strings.NewReader(string(raw)))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&arguments) == nil && arguments.Path == file {
+			if source, err := t.catalog.resolveSource(file); err != nil {
+				return agent.ToolResult{}, err
+			} else if source.Path != "" {
+				return (tools.ExtractDocument{Root: t.catalog.work.Source}).ReadPDF(ctx, source.Path, arguments.StartLine, arguments.EndLine)
+			}
+		}
+	}
+	return t.Tool.Execute(ctx, raw)
+}
+
+func (t cataloguedTool) sourceResult(locator string, result agent.ToolResult) (agent.ToolResult, error) {
+	result, err := t.pageResult(locator, result)
+	if err == nil && result.Content != "" {
+		if entry, _ := t.catalog.resolveSource(locator); entry.Path != "" {
+			t.catalog.markUsed(locator, entry.SHA256)
+		}
+	}
+	return result, err
 }
 
 func (t cataloguedTool) pageResult(locator string, result agent.ToolResult) (agent.ToolResult, error) {

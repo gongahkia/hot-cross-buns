@@ -169,27 +169,7 @@ func (t ExtractDocument) Execute(ctx context.Context, raw json.RawMessage) (agen
 	}
 	path := strings.TrimPrefix(input.Path, "source/")
 	if strings.EqualFold(filepath.Ext(path), ".pdf") {
-		payload, err := t.Root.ReadRegularFile(path, attachment.MaxDocumentBytes)
-		if err != nil {
-			return agent.ToolResult{}, err
-		}
-		extraction, err := attachment.ExtractPDFText(ctx, payload, attachment.MaxPDFExtractedBytes)
-		if err != nil {
-			return agent.ToolResult{}, err
-		}
-		sourceSum := sha256.Sum256(payload)
-		extracted, err := json.Marshal(extraction)
-		if err != nil {
-			return agent.ToolResult{}, err
-		}
-		extractionSum := sha256.Sum256(extracted)
-		data, err := json.Marshal(map[string]any{
-			"path": path, "locator_precision": "page",
-			"source_sha256":     hex.EncodeToString(sourceSum[:]),
-			"extraction_sha256": hex.EncodeToString(extractionSum[:]),
-			"document":          extraction,
-		})
-		return agent.ToolResult{Content: string(data)}, err
+		return t.ReadPDF(ctx, path, 0, 0)
 	}
 	document, supported, err := attachment.Load(t.Root, path, attachment.MaxDocumentBytes)
 	if err != nil {
@@ -203,13 +183,93 @@ func (t ExtractDocument) Execute(ctx context.Context, raw json.RawMessage) (agen
 	return agent.ToolResult{Content: string(data)}, err
 }
 
+// ReadPDF shares extraction with read_file. A line range addresses the
+// extracted text in page order and leaves original page numbers intact.
+func (t ExtractDocument) ReadPDF(ctx context.Context, path string, start, end int) (agent.ToolResult, error) {
+	if start < 0 || end < 0 || end > 0 && end < start {
+		return agent.ToolResult{}, errors.New("invalid extracted PDF line range")
+	}
+	payload, err := t.Root.ReadRegularFile(path, attachment.MaxDocumentBytes)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	extraction, err := attachment.ExtractPDFText(ctx, payload, attachment.MaxPDFExtractedBytes)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	sourceSum := sha256.Sum256(payload)
+	result := map[string]any{"path": path, "locator_precision": "page", "source_sha256": hex.EncodeToString(sourceSum[:])}
+	if start > 0 || end > 0 {
+		start = max(start, 1)
+		total := 0
+		pages := make([]attachment.PDFPage, 0, len(extraction.Pages))
+		for _, page := range extraction.Pages {
+			if page.Text == "" {
+				continue
+			}
+			lines := strings.Split(strings.TrimSuffix(page.Text, "\n"), "\n")
+			first, last := max(0, start-total-1), len(lines)
+			if end > 0 {
+				last = min(last, end-total)
+			}
+			if first < last {
+				page.Text = strings.Join(lines[first:last], "\n")
+				pages = append(pages, page)
+			}
+			total += len(lines)
+		}
+		if total > 0 && start > total {
+			return agent.ToolResult{}, errors.New("start line exceeds the extracted PDF text")
+		}
+		extraction.Pages = pages
+		if end == 0 {
+			end = total
+		}
+		result["extracted_line_range"] = map[string]int{"start": start, "end": min(end, total), "total": total}
+	}
+	extracted, err := json.Marshal(extraction)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	extractionSum := sha256.Sum256(extracted)
+	result["extraction_sha256"], result["document"] = hex.EncodeToString(extractionSum[:]), json.RawMessage(extracted)
+	data, err := json.Marshal(result)
+	return agent.ToolResult{Content: string(data)}, err
+}
+
 type ReconcileTables struct {
 	Source, Output workspace.Root
 	Contract       artifact.Contract
 }
 
+func (t ReconcileTables) uniqueOutput(extension string) string {
+	var output string
+	for _, item := range t.Contract.Artifacts {
+		if strings.EqualFold(filepath.Ext(item.Path), extension) {
+			if output != "" {
+				return ""
+			}
+			output = item.Path
+		}
+	}
+	return output
+}
+
 func (t ReconcileTables) Definition() agent.ToolDefinition {
-	return agent.ToolDefinition{Name: "reconcile_tables", Description: "Reconcile CSV/XLSX rows by an exact key and decimal amount. Writes a checked XLSX plus explanatory memo with source row references, duplicates, missing values and discrepancies. Decimal values are retained exactly as text.", Parameters: schema(`{"type":"object","additionalProperties":false,"required":["left","right","key","amount","workbook","memo"],"properties":{"left":{"type":"object"},"right":{"type":"object"},"key":{"type":"string"},"amount":{"type":"string"},"workbook":{"type":"string"},"memo":{"type":"string"}}}`)}
+	const table = `{"type":"object","additionalProperties":false,"required":["path"],"properties":{"path":{"type":"string","description":"Path to the CSV or XLSX file in the frozen source"},"sheet":{"type":"string","description":"Optional worksheet name for an XLSX file"}}}`
+	required := `"left","right","key","amount"`
+	if t.uniqueOutput(".xlsx") == "" {
+		required += `,"workbook"`
+	}
+	if t.uniqueOutput(".md") == "" {
+		required += `,"memo"`
+	}
+	return agent.ToolDefinition{
+		Name:        "reconcile_tables",
+		Description: "Reconcile two CSV/XLSX files by exact column names. Use file paths for left.path and right.path, and column headers for key and amount. A uniquely required workbook or memo filename can be inferred from the task contract. Retains exact decimal totals, duplicate keys, missing rows and source row references.",
+		Parameters: schema(`{"type":"object","additionalProperties":false,"required":[` + required + `],"properties":{` +
+			`"left":` + table + `,"right":` + table + `,"key":{"type":"string","description":"Identifier column header shared by both files"},"amount":{"type":"string","description":"Decimal amount column header shared by both files"},"workbook":{"type":"string","description":"Relative output filename ending in .xlsx"},"memo":{"type":"string","description":"Relative output filename ending in .md"}}}`),
+	}
 }
 func (t ReconcileTables) Execute(_ context.Context, raw json.RawMessage) (agent.ToolResult, error) {
 	var input struct {
@@ -218,6 +278,15 @@ func (t ReconcileTables) Execute(_ context.Context, raw json.RawMessage) (agent.
 	}
 	if err := decodeArguments(raw, &input); err != nil {
 		return agent.ToolResult{}, err
+	}
+	if input.Workbook == "" {
+		input.Workbook = t.uniqueOutput(".xlsx")
+	}
+	if input.Memo == "" {
+		input.Memo = t.uniqueOutput(".md")
+	}
+	if input.Workbook == "" || input.Memo == "" {
+		return agent.ToolResult{}, errors.New("provide the exact output filenames for the workbook and memo")
 	}
 	left, err := ReadTable(t.Source, input.Left)
 	if err != nil {

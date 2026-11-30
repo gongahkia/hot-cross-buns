@@ -59,23 +59,25 @@ export class Application extends EventEmitter {
   get context() { return uploadContext(this.backend?.state); }
   snapshot() {
     return { state: this.backend?.state, error: this.backend?.closed ? this.backend.failure : undefined,
-      connection: this.backend?.closed ? "disconnected" : this.backend?.state ? "connected" : "starting",
+      connection: this.sessions.reconnecting ? "reconnecting" : this.backend?.closed ? "disconnected" : this.backend?.state ? "connected" : "starting",
       sessionSwitching: this.sessions.switching, sessionIssue: this.sessions.issue,
       chatActivity: this.sessions.activity(), allChatsBusy: this.sessions.busy,
       allChatsQueued: this.sessions.pending, terminalBusy: this.terminalBusy };
   }
   async start(request = {}) {
     await mkdir(this.workspace, { recursive: true, mode: 0o700 });
+    const running = new Set();
     // Malformed journals defer cleanup rather than deleting potentially admitted inputs.
     try {
 		await withProfileMaintenance(this.binary, { ...this.env, HOT_CROSS_BUNS_STATE_DIR: this.backendStateRoot }, async assertOwned => {
-      const retained = await retainedRequestUploads(join(this.backendStateRoot, "hot-cross-buns", "conversations"));
+      const retained = await retainedRequestUploads(join(this.backendStateRoot, "hot-cross-buns", "conversations"), id => running.add(id));
       const saved = await this.drafts.request({ action: "list" });
       for (const draft of saved.drafts) for (const file of draft.uploads ?? []) retained.add(file.id);
       assertOwned(); await this.uploads.prune(Date.now(), retained, assertOwned);
 		});
-    } catch (error) { this.cleanupIssue = error.message; }
+    } catch (error) { this.cleanupIssue = error.message; running.clear(); }
     await this.sessions.open(request);
+    this.sessions.restoreBackground(running);
     if (this.startScheduler && !this.scheduler) {
       // The Go supervisor owns its profile lock and claims; an existing login
       // service wins ownership. Only this child is stopped with this browser host.

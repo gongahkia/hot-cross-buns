@@ -18,13 +18,14 @@ import (
 func synthesisIdentity(settings config.Settings) string {
 	data, _ := json.Marshal(struct {
 		Mode              string
+		InferenceMode     string
 		History, Learning bool
 		Defaults          config.Defaults
 		Windows           map[string]int
 		Endpoints         map[string]string
 		Options           map[string]map[string]string
 		Custom            []config.CustomProvider
-	}{settings.Desktop.SynthesisMode(), settings.Desktop.RefersToChats(), settings.Desktop.LearnsFromChats(), settings.Defaults, settings.ContextWindows, settings.ProviderEndpoints, settings.ProviderOptions, settings.CustomProviders})
+	}{settings.Desktop.SynthesisMode(), settings.InferenceMode, settings.Desktop.RefersToChats(), settings.Desktop.LearnsFromChats(), settings.Defaults, settings.ContextWindows, settings.ProviderEndpoints, settings.ProviderOptions, settings.CustomProviders})
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 func runDueMemorySynthesis(ctx context.Context, stateDir string, now time.Time) error {

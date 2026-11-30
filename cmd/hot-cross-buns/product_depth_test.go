@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/gongahkia/hot-cross-buns/internal/action"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
@@ -30,6 +31,16 @@ func TestWorkBackendForwardsOptionalInterfaces(t *testing.T) {
 	}
 	if _, ok := model.(agent.VisualInputModel); !ok {
 		t.Fatal("missing visual support interface")
+	}
+}
+
+func TestWorkBackendReservesClockContext(t *testing.T) {
+	model := &nativeWorkBackend{Model: agent.WithContextPolicy(auditStreamingModel{}, agent.ContextPolicy{Window: 32768})}
+	profile := agent.ContextFor(model)
+	body := strings.Repeat("x", profile.InputLimit()-profile.RequestTokens(agent.TurnRequest{}))
+	request := agent.TurnRequest{System: body}
+	if _, err := model.CompleteStream(context.Background(), request, func(string) {}); err != nil {
+		t.Fatalf("advertised context budget did not leave room for the clock: %v", err)
 	}
 }
 

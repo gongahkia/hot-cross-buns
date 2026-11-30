@@ -32,6 +32,7 @@ func TestCatalogIncludesPublishedReviewedModelMetadata(t *testing.T) {
 		tag      string
 		bytes    uint64
 	}{
+		{category: "General Work", id: "qwen3-1.7b", tag: "qwen3:1.7b", bytes: 1_400_000_000},
 		{category: "General Work", id: "qwen3-4b", tag: "qwen3:4b", bytes: 2_500_000_000},
 		{category: "General Work", id: "qwen3-8b", tag: "qwen3:8b", bytes: 5_200_000_000},
 		{category: "General Work", id: "llama3.1-8b", tag: "llama3.1:8b", bytes: 4_900_000_000},
@@ -166,7 +167,7 @@ func TestRunningReportsAllocatedContextWithoutLoadingAModel(t *testing.T) {
 		if r.Method != "GET" || r.URL.Path != "/api/ps" {
 			t.Errorf("unexpected model action: %s %s", r.Method, r.URL.Path)
 		}
-		io.WriteString(w, `{"models":[{"name":"small:latest","digest":"sha256:fixture","context_length":8192}]}`)
+		io.WriteString(w, `{"models":[{"name":"small:latest","digest":"sha256:fixture","context_length":8192,"size":3072,"size_vram":1024}]}`)
 	}))
 	defer server.Close()
 	client, err := NewClient(server.URL)
@@ -174,7 +175,7 @@ func TestRunningReportsAllocatedContextWithoutLoadingAModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	models, err := client.Running(context.Background())
-	if err != nil || len(models) != 1 || models[0].ContextLength != 8192 || calls != 1 {
+	if err != nil || len(models) != 1 || models[0].ContextLength != 8192 || models[0].ResidentRAM != 2048 || calls != 1 {
 		t.Fatal(models, calls, err)
 	}
 }

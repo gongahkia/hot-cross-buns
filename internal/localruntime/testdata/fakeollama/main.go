@@ -21,7 +21,7 @@ func main() {
 		os.Exit(2)
 	}
 	_ = os.MkdirAll(directory, 0700)
-	_ = os.WriteFile(filepath.Join(directory, "launched.json"), []byte(fmt.Sprintf(`{"pid":%d,"cloud":%q,"secret":%q}`, os.Getpid(), os.Getenv("OLLAMA_NO_CLOUD"), os.Getenv("HCB_TEST_SECRET"))), 0600)
+	_ = os.WriteFile(filepath.Join(directory, "launched.json"), []byte(fmt.Sprintf(`{"pid":%d,"cloud":%q,"secret":%q,"context":%q}`, os.Getpid(), os.Getenv("OLLAMA_NO_CLOUD"), os.Getenv("HCB_TEST_SECRET"), os.Getenv("OLLAMA_CONTEXT_LENGTH"))), 0600)
 	var mu sync.Mutex
 	installed := map[string]bool{}
 	hold := func(r *http.Request, name string) bool {
@@ -51,6 +51,24 @@ func main() {
 			_ = json.NewEncoder(w).Encode(map[string]any{"models": models})
 		case "/api/ps":
 			fmt.Fprint(w, `{"models":[]}`)
+		case "/api/embed":
+			var input struct {
+				Model string   `json:"model"`
+				Input []string `json:"input"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&input)
+			mu.Lock()
+			available := installed[input.Model]
+			mu.Unlock()
+			if !available {
+				http.NotFound(w, r)
+				return
+			}
+			vectors := make([][]float32, len(input.Input))
+			for index := range vectors {
+				vectors[index] = []float32{1, 0}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"embeddings": vectors})
 		case "/api/pull":
 			var input struct {
 				Model string `json:"model"`

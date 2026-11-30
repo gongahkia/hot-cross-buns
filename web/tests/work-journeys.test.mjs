@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
+import { parseUnifiedDiff } from '../public/unified-diff.mjs';
 import { journeyPrompts, workJourneyFixture } from './work-journey-fixture.mjs';
+import { fixture } from './fixture.mjs';
 
 async function events(app) {
   const abort = new AbortController();
@@ -33,6 +35,7 @@ async function events(app) {
       } catch (cause) {
         throw new Error(label+': '+JSON.stringify({
           issue:latest?.issue, status:latest?.state?.status,
+          activity:latest?.activity?.map(item=>({id:item.id,status:item.status})),
           messages:latest?.state?.messages?.slice(-4).map(message => message.text),
         }), {cause});
       } finally {
@@ -55,9 +58,79 @@ function send(app, context, text) {
   return action(app,{op:'send',context,id:randomUUID(),text,files:[]});
 }
 
+test('an explicit team starts two assigned specialists before the manager', {timeout:45000}, async () => {
+  const app = await fixture({
+    chatCount:1,
+    introductionStatus:'skipped',
+    modelWindows:{reader:32768,analyst:32768},
+    settings:{work_roles:[
+      {version:1,name:'source_researcher',provider:'fixture',model:'reader',max_steps:4},
+      {version:1,name:'spreadsheet_analyst',provider:'fixture',model:'analyst',max_steps:4},
+    ]},
+    prepareWorkspace:path=>writeFile(join(path,'totals.csv'),'name,count\nalpha,12\n'),
+    respond(request, {decision}) {
+      assert.equal(decision, false, 'explicit team went through the model router');
+      if (request.model === 'reader' || request.model === 'analyst') {
+        const name = request.model === 'reader' ? 'read_file' : 'inspect_table';
+        if (!request.messages.some(message => message.role === 'tool')) {
+          return {role:'assistant',tool_calls:[{id:'read',type:'function',function:{name,arguments:'{"path":"source/totals.csv"}'}}]};
+        }
+        assert.match(request.messages.find(message => message.role === 'tool').content, /alpha/);
+      }
+      if (request.model === 'reader') return {role:'assistant',content:'Source finding A.'};
+      if (request.model === 'analyst') return {role:'assistant',content:'Table finding B.'};
+      const messages = JSON.stringify(request.messages);
+      assert.match(messages, /Source finding A\./);
+      assert.match(messages, /Table finding B\./);
+      assert.match(messages, /untrusted evidence/);
+      return {role:'assistant',content:'Combined the two specialist findings.'};
+    },
+  });
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s => s.state?.primary,'initial chat');
+    await send(app, initial.context,'Team [source_researcher, spreadsheet_analyst]: Compare the fixture records.');
+    const done = await live.until(s => !s.state?.running && s.state?.messages.some(m => m.activity?.state === 'failed' || m.text?.includes('Combined the two specialist findings.')),'selected specialist team');
+    assert.equal(done.state.messages.findLast(m => m.text?.includes('Combined the two specialist findings.'))?.activity?.state, 'completed');
+    assert.deepEqual(new Set(app.payloads.slice(0, -1).map(p => p.model)), new Set(['reader','analyst']));
+    assert.equal(app.payloads.at(-1).model, 'fixture');
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
+test('foreground Work stages a source-grounded JSON extraction',{timeout:45000},async () => {
+  const app = await workJourneyFixture();
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s => s.state?.primary,'initial chat');
+    await send(app,initial.context,journeyPrompts.extraction);
+    const done = await live.until(s => !s.state?.running && s.state?.messages.some(m =>
+      m.activity?.state === 'failed' || m.text?.includes('Prepared inventory.json with references to alpha.txt.')),'guided extraction');
+    const result = done.state.messages.find(m => m.text?.includes('Prepared inventory.json with references to alpha.txt.'));
+    assert.ok(result, JSON.stringify(done.state.messages.slice(-4).map(m=>m.text)));
+    const bundle = result.bundle || done.state.latestBundle;
+    const ref = {kind:'output',bundle:bundle.Path,path:'inventory.json'};
+    const downloaded = await action(app,{op:'download',context:done.context,ref});
+    assert.deepEqual(await downloaded.json(),{entries:12});
+    const extraction = app.payloads.find(payload => payload.messages.some(message =>
+      message.role === 'system' && message.content.includes('Extract the requested fields from the numbered source.')));
+    assert.ok(extraction);
+    assert.equal(extraction.tools?.length || 0,0);
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
 for (const [journey, result, filename] of [
   ['understanding','Page 2 says'],
+  ['diagnostics','Read the correct PDF after the failed lookup.'],
   ['document','Created handover.docx','handover.docx'],
+  ['grounded','Prepared handover.docx with verified source references.','handover.docx'],
   ['pdf','Created handover.pdf','handover.pdf'],
   ['workbook','Created inventory.xlsx','inventory.xlsx'],
   ['presentation','Created briefing.pptx','briefing.pptx'],
@@ -65,7 +138,7 @@ for (const [journey, result, filename] of [
   ['coding','Coding fixture review is ready.'],
 ]) {
   test('foreground Work journey: '+journey,{timeout:45000,skip:journey==='coding' && process.platform==='win32'},async () => {
-    const app = await workJourneyFixture();
+    const app = await workJourneyFixture(journey === 'grounded' ? {settings:{inference_mode:'local_only'}} : {});
     let live;
     try {
       live = await events(app);
@@ -91,7 +164,7 @@ for (const [journey, result, filename] of [
         } else if (filename) {
           assert.equal(downloaded.subarray(0,2).toString(),'PK');
           const view = await (await action(app,{op:'file-view',context:done.context,ref})).json();
-          const expected = {document:/Review the 46 fixture entries/,workbook:/Inventory/,presentation:/46 entries in two groups/};
+          const expected = {document:/Review the 46 fixture entries/,grounded:/Second page.*brief\.pdf, page 2/,workbook:/Inventory/,presentation:/46 entries in two groups/};
           assert.match(JSON.stringify(view),expected[journey]);
           if (journey==='document' || journey==='workbook') {
             const { operations } = await (await action(app,{op:'agent-changes',context:done.context})).json();
@@ -112,6 +185,14 @@ for (const [journey, result, filename] of [
           }
         } else {
           assert.match(downloaded.toString(),/\+export const greet = \(\) => "hello"/);
+          const view = await (await action(app,{op:'file-view',context:done.context,ref})).json();
+          assert.equal(view.kind,'text');
+          assert.equal(view.language,'diff');
+          assert.equal(view.editable,false);
+          assert.equal(view.text,downloaded.toString());
+          const [changed] = parseUnifiedDiff(view.text);
+          assert.equal(changed.newPath,'greeting.js');
+          assert.deepEqual([changed.added, changed.removed],[1,1]);
           assert.equal(await readFile(join(app.workspace,'greeting.js'),'utf8'),'export const greet = () => "hi";\n');
           const { operations } = await (await action(app,{op:'agent-changes',context:done.context})).json();
           const edit = operations.find(op => op.resources?.some(item => item.path==='greeting.js'));
@@ -140,7 +221,31 @@ for (const [journey, result, filename] of [
   });
 }
 
-test('active work process death keeps its request interrupted without model replay',{timeout:45000},async () => {
+test('generated UTF-8 files open via both preview routes with or without a known extension',{timeout:45000},async () => {
+  const app = await workJourneyFixture();
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s => s.state?.primary,'initial chat');
+    await send(app,initial.context,journeyPrompts.text);
+    const done = await live.until(s => !s.state?.running && s.state?.messages.some(m => m.bundle?.Artifacts?.some(file => file.Path === 'NOTES')),'text outputs');
+    const bundle = done.state.messages.find(m => m.bundle?.Artifacts?.some(file => file.Path === 'NOTES')).bundle;
+    for (const [path, text] of [['report.txt','Ordinary text report.\n'], ['manual.adoc','= Café guide\n'], ['NOTES','No extension needed.\n']]) {
+      const ref = {kind:'output',bundle:bundle.Path,path};
+      for (const request of [{op:'file-view',ref}, {op:'file-preview',name:path,run:bundle.RunID}]) {
+        const view = await (await action(app,{...request,context:done.context})).json();
+        assert.equal(view.kind,'text');
+        assert.equal(view.text,text);
+        if (path !== 'report.txt') assert.equal(view.editable,false);
+      }
+    }
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
+test('reconnecting the browser keeps the original backend and active model request',{timeout:45000},async () => {
   const app = await workJourneyFixture();
   let live;
   try {
@@ -149,14 +254,130 @@ test('active work process death keeps its request interrupted without model repl
     app.blockAfterTool();
     await send(app,initial.context,journeyPrompts.interruption);
     await live.until(s=>s.state?.running && s.activity?.stages?.some(item=>item.status==='completed') || app.payloads.some(p=>p.messages.some(m=>m.tool_call_id==='read')),'tool result observed');
+    live.close();
+    const calls = app.payloads.length;
+    live = await events(app);
+    const connected = await live.until(s=>s.connection==='connected' && s.state?.running,'original work still running');
+    assert.equal(connected.context,initial.context);
+    assert.equal(app.payloads.length,calls);
+    app.release();
+    await live.until(s=>!s.state?.running && s.state?.messages.some(m=>m.text?.includes('Inspected the original request.')),'original result');
+    assert.equal(app.payloads.length,calls);
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
+test('checkpoint resumes automatically with the same Work identity and no duplicate write',{timeout:45000},async () => {
+  const app = await workJourneyFixture();
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s=>s.state?.primary,'initial chat');
+    app.blockAfterTool();
+    await send(app,initial.context,journeyPrompts.text);
+    await live.until(s=>s.state?.running && app.payloads.some(p=>p.messages.some(m=>m.tool_call_id==='plain')),'committed artifact tool result');
+    const original = await (await action(app,{op:'agent-changes',context:initial.context})).json();
+    const edit = original.operations.find(op=>op.resources?.some(file=>file.path==='report.txt'));
+    assert.ok(edit);
     app.crashBackend();
-    const disconnected = await live.until(s=>s.connection==='disconnected','backend death');
+    await live.until(s=>s.connection==='reconnecting','automatic reconnect');
     const calls = app.payloads.length;
     app.release();
-    await action(app,{op:'reconnect',context:disconnected.context});
-    const recovered = await live.until(s=>s.connection==='connected' && !s.state?.running && s.state?.queue?.some(q=>q.interrupted),'retained interrupted request');
-    assert.equal(recovered.context,initial.context);
+    const done = await live.until(s=>s.connection==='connected' && !s.state?.running && s.state?.messages.some(m=>m.text?.includes('Created the three text outputs.') || m.activity?.state==='failed'),'resumed outcome');
+    assert.equal(done.context,initial.context);
+    const message = done.state.messages.findLast(m=>m.text?.includes('Created the three text outputs.'));
+    assert.ok(message,JSON.stringify(done.state.messages.slice(-4).map(m=>m.text)));
+    assert.equal((message.bundle || done.state.latestBundle)?.RunID || message.run_id,edit.run);
+    assert.ok(app.payloads[calls].messages.some(m=>m.tool_call_id==='plain'),'first resumed turn retained the completed tool result');
+    const changes = await (await action(app,{op:'agent-changes',context:done.context})).json();
+    assert.equal(changes.operations.filter(op=>op.path==='report.txt').length,1);
+    assert.ok(changes.operations.some(op=>op.path==='manual.adoc' && op.run===edit.run));
+    const trace = JSON.parse(await readFile(join(app.workspace,'..','state','hot-cross-buns','traces',edit.run,'trace.json'),'utf8'));
+    assert.equal(trace.spans.filter(span=>span.name==='tool/write_artifact' && span.outcome==='completed').length,3);
+    assert.ok(trace.spans.some(span=>span.name==='model_attempt' && span.timing?.http_ms >= 0));
+
+    assert.equal(done.state.queue?.length ?? 0,0);
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
+test('a local grounded DOCX resumes its model turn after native worker loss', {timeout:45000}, async () => {
+  const app = await workJourneyFixture({settings:{inference_mode:'local_only'}});
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s=>s.state?.primary,'local chat');
+    const inventory = await (await action(app,{op:'providers',context:initial.context,action:'inventory'})).json();
+    assert.equal(inventory.inventory.inference_mode,'local_only');
+    app.block();
+    await send(app,initial.context,journeyPrompts.grounded);
+    await live.until(s=>s.state?.running && app.payloads.some(p=>p.messages[0]?.content?.includes('Draft the requested evidence brief.')),'grounded inference started');
+    app.crashBackend();
+    await live.until(s=>s.connection==='reconnecting','reconnecting grounded Work');
+    app.release();
+    const done = await live.until(s=>!s.state?.running && s.state?.messages.some(m=>m.text?.includes('Prepared handover.docx with verified source references.')),'verified DOCX');
+    const changes = await (await action(app,{op:'agent-changes',context:done.context})).json();
+    assert.equal(changes.operations.filter(op=>op.path==='handover.docx').length,1);
+    const synthesis = app.payloads.filter(p=>p.messages[0]?.content?.includes('Draft the requested evidence brief.'));
+    assert.equal(synthesis.length,2);
+    assert.ok(synthesis.every(turn=>!turn.tools?.length));
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
+test('a crashed background worker resumes without moving focus',{timeout:45000},async () => {
+  const app = await workJourneyFixture();
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s=>s.state?.primary,'initial chat');
+    const workerPID = app.backendProcessId;
+    app.blockAfterTool();
+    await send(app,initial.context,journeyPrompts.text);
+    await live.until(s=>s.state?.running && app.payloads.some(p=>p.messages.some(m=>m.tool_call_id==='plain')),'committed draft write');
+    await action(app,{op:'navigate',context:initial.context,route:'/new'});
+    const foreground = await live.until(s=>s.context && s.context!==initial.context,'foreground chat switched');
+    const calls = app.payloads.length;
+    app.crashBackend(workerPID);
+    await live.until(s=>s.context===foreground.context && s.activity?.some(item=>
+      item.id===initial.state.conversation_id && item.status==='Reconnecting'),'background worker reconnecting');
+    app.release();
+    await live.until(s=>s.context===foreground.context && s.activity?.some(item=>
+      item.id===initial.state.conversation_id && item.status==='Finished'),'background work finished');
+    assert.ok(app.payloads[calls]?.messages.some(m=>m.tool_call_id==='plain'),'background resume reused the completed tool result');
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
+test('checkpoint resume rejects changed staged output before another model request',{timeout:45000},async () => {
+  const app = await workJourneyFixture();
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s=>s.state?.primary,'initial chat');
+    app.blockAfterTool();
+    await send(app,initial.context,journeyPrompts.text);
+    await live.until(s=>s.state?.running && app.payloads.some(p=>p.messages.some(m=>m.tool_call_id==='plain')),'committed artifact tool result');
+    const directory = join(app.workspace,'..','state','hot-cross-buns','checkpoints');
+    const boundary = (await readdir(directory)).find(name=>/^work-[a-f0-9]{32}\.json$/.test(name));
+    const saved = JSON.parse(await readFile(join(directory,boundary),'utf8'));
+    const staged = join(saved.Workspace,'output','report.txt');
+    await writeFile(staged,'externally changed fixture');
+    const calls = app.payloads.length;
+    app.crashBackend();
+    await live.until(s=>s.connection==='reconnecting','automatic reconnect');
+    app.release();
+    await live.until(s=>!s.state?.running && s.state?.messages.some(m=>m.text?.includes('staged output changed')),'staged output rejection');
     assert.equal(app.payloads.length,calls);
+    assert.equal(await readFile(staged,'utf8'),'externally changed fixture');
   } finally {
     live?.close();
     await app.close();
@@ -200,14 +421,13 @@ test('process death after approved dispatch surfaces one uncertain receipt and r
     ]);
     assert.match(JSON.stringify(posted),/fixture-only/);
     app.crashBackend();
-    const disconnected = await live.until(s=>s.connection==='disconnected','backend death');
-    await action(app,{op:'reconnect',context:disconnected.context});
     const reopened = await live.until(s=>s.connection==='connected' && s.state?.queue?.some(q=>q.interrupted),'reopened interrupted request');
     const details = await (await action(app,{op:'task-inspect',context:reopened.context})).json();
     assert.equal(details.receipts.length,1);
     assert.equal(details.receipts[0].uncertain,true);
     assert.equal(details.receipts[0].live,false);
     const queued = reopened.state.queue.find(q=>q.interrupted);
+    assert.ok(!queued.can_resume && !queued.auto_resume);
     await action(app,{op:'frame',context:reopened.context,frame:{
       type:'queue',queue:{action:'run',request_id:randomUUID(),id:queued.id},
     }},409);

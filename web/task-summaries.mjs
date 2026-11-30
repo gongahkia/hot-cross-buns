@@ -59,6 +59,14 @@ export function delegatedSummaries(host) {
   return result.slice(0, 64);
 }
 
+function agentModelLabel(card, models = []) {
+  if (card.name.startsWith('cli_')) return 'Local CLI';
+  if (card.engine?.startsWith('hot-cross-buns-local/')) return 'Local model';
+  const model = models.find(model => model.provider + '/' + model.model === card.engine);
+  if (['local', 'local_endpoint'].includes(model?.processing)) return 'Local model';
+  return model?.processing === 'cloud' ? 'Cloud model' : 'Model';
+}
+
 export function agentSummaries(host) {
   const names = { cli_codex: 'Codex', cli_pi: 'Pi', cli_copilot: 'GitHub Copilot', cli_gemini: 'Gemini CLI', cli_claude: 'Claude Code', cli_opencode: 'OpenCode' };
   const tasks = [];
@@ -67,7 +75,7 @@ export function agentSummaries(host) {
     if (!state?.conversation_id || owner !== host.backend && !host.sessions.canOpen(state.conversation_id)) continue;
     for (const card of state.agent_activity || state.specialists || []) tasks.push({
       id: state.conversation_id + ':' + card.id, conversation: state.conversation_id,
-      title: card.name, engine: names[card.name] || 'Hot Cross Buns', model: (card.name.startsWith('cli_') ? 'Local CLI' : card.engine?.startsWith('hot-cross-buns-local') ? 'Local model' : 'Cloud model') + (card.engine ? ' · ' + card.engine : ''),
+      title: card.name, engine: names[card.name] || 'Hot Cross Buns', model: agentModelLabel(card, state.composer?.models) + (card.engine ? ' · ' + card.engine : ''),
       state: owner.closed ? 'disconnected' : ({awaiting_input:'waiting', answering:'running', cancelled:'stopped'}[card.status] || card.status),
       active: !owner.closed && ['running','queued','answering','awaiting_input'].includes(card.status),
       assignment: card.assignment, output: card.output, error: card.error,

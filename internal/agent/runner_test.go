@@ -205,6 +205,36 @@ func TestRunnerRetriesTransientProviderErrorsWithoutMutatingHistory(t *testing.T
 	}
 }
 
+func TestRunnerRetriesEmptyModelOutputOnceAndKeepsToolSurface(t *testing.T) {
+	for _, tc := range []struct {
+		first, next error
+		calls       int
+	}{
+		{first: EmptyModelOutput{Reason: "stop"}, calls: 2},
+		{first: EmptyModelOutput{Reason: "stop"}, next: EmptyModelOutput{}, calls: 2},
+		{first: EmptyModelOutput{Reason: "length"}, calls: 1},
+		{first: EmptyModelOutput{Reason: "content_filter"}, calls: 1},
+	} {
+		failures := []error{tc.first}
+		if tc.next != nil {
+			failures = append(failures, tc.next)
+		}
+		model := &scriptedModel{failures: failures, turns: []Turn{{Text: "Recovered."}}}
+		result, err := (Runner{Model: model}).Run(context.Background(), RunOptions{Task: "inspect", MaxSteps: 1})
+		expectSuccess := tc.calls == 2 && tc.next == nil
+		if len(model.requests) != tc.calls || (err == nil) != expectSuccess {
+			t.Fatalf("first = %v, next = %v, calls = %d, error = %v", tc.first, tc.next, len(model.requests), err)
+		}
+		if tc.calls == 2 && (len(model.requests[0].Messages) != len(model.requests[1].Messages) ||
+			!strings.Contains(model.requests[1].System, "previous response contained no visible text")) {
+			t.Fatalf("retry requests = %+v", model.requests)
+		}
+		if expectSuccess && result.FinalText != "Recovered." {
+			t.Fatalf("result = %+v", result)
+		}
+	}
+}
+
 func TestRunnerReducesOptionalToolsAfterMalformedFunctionCall(t *testing.T) {
 	model := &scriptedModel{
 		failures: []error{TransientError{Err: MalformedToolCallError{Err: errors.New("MALFORMED_FUNCTION_CALL")}}},

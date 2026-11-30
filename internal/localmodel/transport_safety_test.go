@@ -51,6 +51,21 @@ func TestLocalTransportRedirectsAndProxyIsolation(t *testing.T) {
 		t.Fatal("proxy escape")
 	}
 }
+
+func TestLocalChatAllowsCPUInferenceTimeWithoutExtendingStatusWaits(t *testing.T) {
+	for _, test := range []struct {
+		path string
+		want time.Duration
+	}{{"", 5 * time.Second}, {"/v1/chat/completions", 5 * time.Minute}} {
+		client, err := HTTPClient(DefaultBaseURL + test.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := client.Transport.(localTransport).transport.ResponseHeaderTimeout; got != test.want {
+			t.Errorf("response header timeout for %q = %v, want %v", test.path, got, test.want)
+		}
+	}
+}
 func TestLocalTransportURLAndRequestBoundary(t *testing.T) {
 	for _, url := range []string{"http://localhost.evil:80", "http://2130706433", "http://127.1", "http://[::1%25lo0]:80", "http://secret@127.0.0.1", "http://127.0.0.1?api_key=secret", "http://127.0.0.1#secret", "http://127.0.0.1:0", "https://127.0.0.1", "http://0.0.0.0"} {
 		if _, err := NewClient(url); err == nil {

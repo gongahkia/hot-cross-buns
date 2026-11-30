@@ -164,7 +164,7 @@ func (m *contextModel) prepare(r TurnRequest) (TurnRequest, error) {
 	}
 	count := m.policy.RequestTokens(r)
 	if r.MaxOutputTokens < 1 || r.MaxOutputTokens > m.policy.Window/2 || count > limit {
-		return r, fmt.Errorf("selected model context is too small: estimated %d input tokens, %d available in its %d-token window (%s); shorten the current input or choose a larger configured model", count, max(0, limit), m.policy.Window, m.policy.Source)
+		return r, contextLimitError{message: fmt.Sprintf("selected model context is too small: estimated %d input tokens, %d available in its %d-token window (%s); shorten the current input or choose a larger configured model", count, max(0, limit), m.policy.Window, m.policy.Source), bounds: ContextBounds{count, max(0, limit)}}
 	}
 	return r, nil
 }
@@ -206,7 +206,8 @@ const compactedContextPrefix = "Hot Cross Buns compacted context from earlier tu
 // results cannot straddle the summary boundary. The current user turn is kept.
 func CompactContext(ctx context.Context, model Model, r TurnRequest, task ...string) (TurnRequest, string, error) {
 	p := ContextFor(model)
-	if p.RequestTokens(r) <= p.InputLimit() {
+	count, limit := p.RequestTokens(r), p.InputLimit()
+	if count <= limit {
 		return r, "", nil
 	}
 	var starts []int
@@ -227,7 +228,8 @@ func CompactContext(ctx context.Context, model Model, r TurnRequest, task ...str
 		}
 	}
 	if len(pending) > 0 || len(starts) < 2 || anchor < 0 {
-		return r, "", fmt.Errorf("selected model input needs an estimated %d tokens but %d are available; no completed older interaction can be compacted. Shorten the input or use a larger context window", p.RequestTokens(r), p.InputLimit())
+		message := fmt.Sprintf("selected model input needs an estimated %d tokens but %d are available; no completed older interaction can be compacted. Shorten the input or use a larger context window", count, limit)
+		return r, "", contextLimitError{message, ContextBounds{count, limit}}
 	}
 	recentFor := func(split int) []Message {
 		var recent []Message
@@ -248,8 +250,9 @@ func CompactContext(ctx context.Context, model Model, r TurnRequest, task ...str
 	split := starts[len(starts)-1]
 	mandatory := r
 	mandatory.Messages = recentFor(split)
-	if p.RequestTokens(mandatory) > p.InputLimit() {
-		return r, "", fmt.Errorf("current task, latest tool results and system/tool definitions exceed the selected model's %d-token input budget; shorten the input or choose a larger model", p.InputLimit())
+	if required := p.RequestTokens(mandatory); required > limit {
+		message := fmt.Sprintf("current task, latest tool results and system/tool definitions exceed the selected model's %d-token input budget; shorten the input or choose a larger model", limit)
+		return r, "", contextLimitError{message, ContextBounds{required, limit}}
 	}
 	shell := r
 	shell.Messages = nil
@@ -262,7 +265,7 @@ func CompactContext(ctx context.Context, model Model, r TurnRequest, task ...str
 		split = starts[i]
 	}
 	if split == 0 {
-		return r, "", fmt.Errorf("selected model context cannot be compacted without losing the current task")
+		return r, "", contextLimitError{"selected model context cannot be compacted without losing the current task", ContextBounds{count, limit}}
 	}
 	// Bound each summary call to this deployment's input/output capacity.
 	summaryLimit := min(4096, max(128, (p.InputLimit()-p.RequestTokens(mandatory))/3))
@@ -348,8 +351,8 @@ func CompactContext(ctx context.Context, model Model, r TurnRequest, task ...str
 	next := r
 	next.ArchivedMessages = cloneMessages(r.Messages[:split])
 	next.Messages = append([]Message{{Role: RoleUser, Content: compactedContextPrefix + summary}}, recentFor(split)...)
-	if p.RequestTokens(next) > p.InputLimit() {
-		return r, "", fmt.Errorf("summarized context still exceeds the selected model input budget; original context retained")
+	if required := p.RequestTokens(next); required > limit {
+		return r, "", contextLimitError{"summarized context still exceeds the selected model input budget; original context retained", ContextBounds{required, limit}}
 	}
 	return next, summary, nil
 }

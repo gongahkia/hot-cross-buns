@@ -3,6 +3,7 @@ package chatcompletions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,14 @@ import (
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 )
+
+func TestEmptyModelOutputKeepsUsageWithoutReasoning(t *testing.T) {
+	turn, err := decodeResponse([]byte(`{"usage":{"prompt_tokens":10,"completion_tokens":24},"choices":[{"finish_reason":"length","message":{"content":null,"reasoning_content":"private"}}]}`), "fixture")
+	var empty agent.EmptyModelOutput
+	if !errors.As(err, &empty) || empty.Reason != "length" || !turn.Usage.Reported || turn.Usage.OutputTokens != 24 || len(turn.ProviderData) != 0 {
+		t.Fatalf("turn = %+v, error = %v", turn, err)
+	}
+}
 
 func TestModelConvertsToolCallsAndReplaysResults(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {

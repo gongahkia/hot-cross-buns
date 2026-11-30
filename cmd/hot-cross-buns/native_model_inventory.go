@@ -18,7 +18,7 @@ func (b *nativeProviderBackend) modelInventory() (*modelcatalog.NativeModelInven
 	if err != nil {
 		return nil, err
 	}
-	result := &modelcatalog.NativeModelInventory{Agents: []modelcatalog.NativeAgentModel{}}
+	result := &modelcatalog.NativeModelInventory{Agents: []modelcatalog.NativeAgentModel{}, InferenceMode: settings.InferenceMode}
 	result.Providers, err = b.rows()
 	if err != nil {
 		return nil, err

@@ -32,6 +32,7 @@ type Request struct {
 	Text              string           `json:"text"`
 	Options           json.RawMessage  `json:"options"`
 	State             string           `json:"state"`
+	StopRequested     bool             `json:"stop_requested,omitempty"`
 	WorkID            string           `json:"work_id,omitempty"`
 	RevisionID        string           `json:"revision_id,omitempty"`
 	Issue             string           `json:"issue,omitempty"`

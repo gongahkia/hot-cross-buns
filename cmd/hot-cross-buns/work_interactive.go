@@ -188,7 +188,11 @@ func workInteractiveConversationForGoal(startConversationID, goalID string) erro
 		MaintainHistory:          func(ctx context.Context) error { return runSummaryMaintenance(ctx, stateDir) },
 		CaptureConversationInput: captureConversationAdmission,
 		ReviewRequestAccess:      reviewRequestAccess,
-		RouteConversation:        routeInteractiveConversation(stateDir),
+		CanResumeWork: func(source, conversation, id, text string) bool {
+			saved, _, err := workrun.ReadSavedWork(stateDir, conversation, id)
+			return err == nil && saved.Source == source && saved.Objective == strings.TrimSpace(text)
+		},
+		RouteConversation: routeInteractiveConversation(stateDir),
 		BindConversationTask: func(parent, turn, source string, revision uint64) (worksession.DialogueTurn, worksession.Conversation, bool, error) {
 			release, err := state.Guard(stateDir, false)
 			if err != nil {
@@ -404,7 +408,9 @@ func workInteractiveConversationForGoal(startConversationID, goalID string) erro
 		ConfigureChatHistory: func(enabled bool) error {
 			return settingsStore.Update(func(settings *config.Settings) error { settings.Desktop.ReferToChats = &enabled; return nil })
 		},
-		InstallRecall: installWorkRecall,
+		InstallRecall: func(ctx context.Context, progress func(string)) error {
+			return installWorkRecall(ctx, stateDir, progress)
+		},
 		ReadContext: func(workID, activeGoal string) (workapp.ContextState, error) {
 			return readWorkContext(stateDir, workID, activeGoal)
 		},
@@ -791,13 +797,26 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 	if dialogue != nil {
 		currentGoal = dialogueGoal
 	}
-	mode, paths, decisionOrigin, decisionReason, err := resolveInteractiveWork(ctx, prompt, options)
-	if err != nil {
-		return workapp.RunResult{Error: err.Error()}
-	}
-	contract, err := interactiveWorkContract(mode, paths)
-	if err != nil {
-		return workapp.RunResult{Error: err.Error()}
+	var mode action.Mode
+	var contract artifact.Contract
+	var decisionOrigin, decisionReason, resumeID string
+	if options.ResumeCheckpoint {
+		saved, _, err := workrun.ReadSavedWork(stateDir, conversationID, options.RuntimeRequestID)
+		if err != nil || saved.Source != source || saved.Objective != strings.TrimSpace(prompt) {
+			return workapp.RunResult{ResumeRejected: true, Error: "The saved checkpoint is unavailable or the original scope changed."}
+		}
+		mode, contract, decisionOrigin, decisionReason, resumeID = saved.Mode, saved.Contract, saved.DecisionOrigin, saved.DecisionReason, saved.Run
+		requestedAt = saved.RequestedAt
+	} else {
+		var paths []string
+		mode, paths, decisionOrigin, decisionReason, err = resolveInteractiveWork(ctx, prompt, options)
+		if err != nil {
+			return workapp.RunResult{Error: err.Error()}
+		}
+		contract, err = interactiveWorkContract(mode, paths)
+		if err != nil {
+			return workapp.RunResult{Error: err.Error()}
+		}
 	}
 
 	var appChanges []workrun.AppChange
@@ -828,7 +847,8 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 			defer appChangesMu.Unlock()
 			appChanges = append(appChanges, change)
 		},
-		ForegroundApp:      true,
+		ForegroundApp: true,
+		RunID:         resumeID, Resume: options.ResumeCheckpoint,
 		UserRequestID:      options.RuntimeRequestID,
 		EnableCode:         mode != action.Inspect,
 		RequestedAt:        requestedAt,
@@ -893,6 +913,10 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 		if err != nil {
 			return workapp.RunResult{Error: err.Error()}
 		}
+		// Bind the observation time to the request and keep transient archive
+		// notices out of the replay prompt; the prompt already marks it as bounded.
+		context.AsOf = requestedAt.UTC()
+		context.Notices = nil
 		data, err := json.Marshal(context)
 		if err != nil {
 			return workapp.RunResult{Error: err.Error()}
@@ -900,6 +924,9 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 		request.ConversationContext = string(data)
 	}
 	recoveryScope, recoveryScopeErr := captureConversationInput(workapp.ConversationInput{Version: 1, Source: source, RunOptions: options})
+	if recoveryScopeErr == nil {
+		request.ResumeScope = recoveryScope.ScopeDigest
+	}
 	var outcome workrun.Outcome
 	if options.OnOperation != nil {
 		operation := service.Start(ctx, request)
@@ -948,7 +975,7 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 			outcome.Recovery.Repair = "Original account and processing scope could not be verified. Inspect this task before preparing further work."
 		}
 	}
-	result := workapp.RunResult{Recovery: outcome.Recovery, AppScreen: appScreen, AppScreenFamily: appScreenFamily, AppScreenAction: appScreenAction, AppChanges: changes, Activity: outcome.Activity, WorkID: outcome.Manifest.RunID, ConversationID: outcome.ConversationID, RevisionID: outcome.RevisionID, SnapshotID: outcome.SnapshotID, FinalText: outcome.Result.FinalText}
+	result := workapp.RunResult{ResumeRejected: options.ResumeCheckpoint && errors.Is(err, agent.ErrCheckpoint), Recovery: outcome.Recovery, AppScreen: appScreen, AppScreenFamily: appScreenFamily, AppScreenAction: appScreenAction, AppChanges: changes, Activity: outcome.Activity, WorkID: outcome.Manifest.RunID, ConversationID: outcome.ConversationID, RevisionID: outcome.RevisionID, SnapshotID: outcome.SnapshotID, FinalText: outcome.Result.FinalText}
 	if outcome.Work.Path != "" {
 		result.OutputPath = outcome.Work.Output.Path()
 		if summary, summaryErr := summarizeWorkBundle(outcome.Work.Path); summaryErr == nil {
@@ -987,6 +1014,15 @@ func interactiveWorkContract(mode action.Mode, paths []string) (artifact.Contrac
 // and clear language leave the desired output uncertain. A failed classifier
 // degrades to inspection; it cannot select act or connected capabilities.
 func resolveInteractiveWork(ctx context.Context, prompt string, options workapp.RunOptions) (action.Mode, []string, string, string, error) {
+	if team, _, err := workrun.ParseTeamRequest(prompt); len(team) > 0 || err != nil {
+		if err != nil {
+			return "", nil, "", "", err
+		}
+		if options.PlanFirst || len(options.Artifacts) > 0 || options.Mode != "" && options.Mode != "auto" && options.Mode != string(action.Inspect) {
+			return "", nil, "", "", errors.New("use Auto or Inspect mode without required artifacts or Plan first for a specialist team")
+		}
+		return action.Inspect, nil, "explicit", "User-selected read-only specialists.", nil
+	}
 	mode, paths, err := inferInteractiveWork(prompt, options)
 	if err != nil {
 		return "", nil, "", "", err
@@ -1035,9 +1071,12 @@ func resolveInteractiveWork(ctx context.Context, prompt string, options workapp.
 	if route.Mode != "draft" {
 		return action.Inspect, nil, "model", "Ambiguous request classified as a question.", nil
 	}
+	if named := namedArtifactPaths(prompt); len(named) > 0 {
+		return action.Draft, named, "model", "Ambiguous request classified as a deliverable.", nil
+	}
 	path := strings.TrimSpace(route.Artifact)
 	if path == "" || filepath.Base(path) != path || artifact.ValidateOutputPath(path) != nil {
-		path = inferArtifactPaths(strings.ToLower(prompt))[0]
+		return action.Draft, inferArtifactPaths(prompt), "model", "Ambiguous request classified as a deliverable.", nil
 	}
 	return action.Draft, []string{path}, "model", "Ambiguous request classified as a deliverable.", nil
 }
@@ -1094,7 +1133,9 @@ func inferInteractiveWork(prompt string, options workapp.RunOptions) (action.Mod
 		return action.Draft, append([]string(nil), options.PreviousArtifacts...), nil
 	}
 	codeWork := codingFileRequest(lower) || containsAny(lower, "implement ", "fix ", "refactor ", "repair ", "add a test", "create a test", "write code", "write a script", "add a feature", "add support", "change the code", "update the code", "patch ")
-	createWork := containsAny(lower, "write ", "create ", "draft ", "produce ", "generate ", "prepare ", "build ", "reconcile ", "turn this into", "make a ")
+	named := namedArtifactPaths(prompt)
+	createWork := containsAny(lower, "write ", "create ", "draft ", "produce ", "generate ", "prepare ", "build ", "reconcile ", "turn this into", "make a ") ||
+		len(named) > 0
 	// A question or a connection choice can mention "Reports", JSON, or a
 	// retained filename without asking for a new deliverable.
 	readOnlyPrompt := strings.Fields(strings.TrimSpace(lower))
@@ -1106,6 +1147,9 @@ func inferInteractiveWork(prompt string, options workapp.RunOptions) (action.Mod
 	if !codeWork && !createWork && !documentWork {
 		return action.Inspect, nil, nil
 	}
+	if len(named) > 0 {
+		return action.Draft, named, nil
+	}
 	if codeWork {
 		// Mentioning a source SPEC.md, CSV importer or JSON parser does not
 		// request an output document. Preserve explicitly requested companion files.
@@ -1116,7 +1160,7 @@ func inferInteractiveWork(prompt string, options workapp.RunOptions) (action.Mod
 		}
 		return action.Draft, nil, nil
 	}
-	return action.Draft, inferArtifactPaths(lower), nil
+	return action.Draft, inferArtifactPaths(prompt), nil
 }
 
 func codingContinuation(prompt string, previous []string) bool {
@@ -1150,17 +1194,63 @@ func containsAny(value string, needles ...string) bool {
 	return false
 }
 
-func inferArtifactPaths(prompt string) []string {
+// An explicit output name follows a creation verb or a destination marker in
+// a transformation. After a name, commas and "and" can introduce more files.
+func namedArtifactPaths(prompt string) []string {
+	var paths []string
+	var seeking, source, afterName, list, destination bool
 	for _, field := range strings.Fields(prompt) {
 		candidate := strings.Trim(field, "`'\".,:;()[]{}")
-		switch strings.ToLower(filepath.Ext(candidate)) {
+		word := strings.ToLower(candidate)
+		switch word {
+		case "write", "create", "draft", "produce", "generate", "prepare", "build", "save", "export", "update", "edit", "design", "make", "add":
+			seeking, source, afterName, list = true, false, false, false
+		case "analyze", "analyse", "synthesize", "summarize", "turn", "convert", "extract":
+			seeking, source, afterName, list = true, true, false, false
+		case "from", "use", "using", "existing", "input", "source", "about", "of", "based":
+			source, afterName, list = true, false, false
+		case "cite", "read", "reference", "inspect", "compare", "mention", "explain", "check", "see", "tell", "verify", "review", "attach", "include", "optional", "optionally":
+			seeking, afterName, list = false, false, false
+		}
+		switch strings.ToLower(filepath.Ext(word)) {
 		case ".md", ".txt", ".json", ".csv", ".yaml", ".yml", ".docx", ".xlsx", ".pdf", ".pptx", ".svg", ".html", ".htm":
-			candidate = filepath.ToSlash(filepath.Base(candidate))
-			if artifact.ValidateOutputPath(candidate) == nil {
-				return []string{candidate}
+			candidate = strings.TrimPrefix(candidate, "output/")
+			protected := strings.HasPrefix(candidate, "source/") || strings.HasPrefix(candidate, "input/") || strings.HasPrefix(candidate, "previous/")
+			if (seeking && (!source || destination) || list) && !protected && artifact.ValidateOutputPath(candidate) == nil {
+				if !slices.Contains(paths, candidate) {
+					paths = append(paths, candidate)
+				}
+				seeking, afterName, list = false, true, strings.HasSuffix(field, ",")
+				break
+			}
+			afterName = false
+		default:
+			if afterName {
+				list = list || word == "and"
+				afterName = false
 			}
 		}
+		if strings.HasSuffix(field, ":") && seeking {
+			source = false
+		}
+		if strings.HasSuffix(field, ".") || strings.HasSuffix(field, ";") || strings.HasSuffix(field, "?") || strings.HasSuffix(field, "!") {
+			seeking, afterName, list = false, false, false
+		}
+		destination = slices.Contains([]string{"as", "in", "to", "into", "called", "named"}, word)
 	}
+	return paths
+}
+
+func inferArtifactPaths(prompt string) []string {
+	if paths := namedArtifactPaths(prompt); len(paths) > 0 {
+		return paths
+	}
+	// Names in read clauses do not decide the format of an unnamed output.
+	words := strings.Fields(strings.ToLower(prompt))
+	words = slices.DeleteFunc(words, func(word string) bool {
+		return filepath.Ext(strings.Trim(word, "`'\".,:;()[]{}")) != ""
+	})
+	prompt = strings.Join(words, " ")
 	switch {
 	case containsAny(prompt, "presentation", "slide deck", "slides", "pptx", "deck"):
 		return []string{"deck.pptx"}

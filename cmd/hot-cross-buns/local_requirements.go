@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/localmodel"
 )
@@ -12,16 +14,40 @@ import (
 // memory pressure.
 var inspectLocalModelHost = localmodel.DetectHost
 
-func localModelEligibility(model localmodel.Model) localmodel.Eligibility {
-	return localmodel.Assess(model, inspectLocalModelHost())
-}
-
-func requireLocalModelEligibility(model localmodel.Model) error {
-	eligibility := localModelEligibility(model)
+func requireLocalInferenceEligibility(model localmodel.Model, client localmodel.Client, digest string) error {
+	host := inspectLocalModelHost()
+	eligibility := localmodel.Assess(model, host)
+	if !eligibility.Allowed && host.AvailableMemoryKnown && host.AvailableMemoryBytes < eligibility.RequiredMemoryBytes {
+		window := localmodel.ManagedContext(client.BaseURL())
+		expected, digestErr := localmodel.ModelDigest(digest)
+		if window > 0 && digestErr == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			loaded, err := client.Running(ctx)
+			cancel()
+			if err == nil {
+				host = creditResidentModelMemory(host, model, loaded, window, expected)
+				eligibility = localmodel.Assess(model, host)
+			}
+		}
+	}
 	if eligibility.Allowed {
 		return nil
 	}
 	return fmt.Errorf("%s is disabled on this host: %s; run 'hot-cross-buns doctor' for the detected requirements", model.Name, eligibility.Reason)
+}
+
+func creditResidentModelMemory(host localmodel.Host, model localmodel.Model, loaded []localmodel.InstalledModel, window int, expected string) localmodel.Host {
+	for _, entry := range loaded {
+		digest, err := localmodel.ModelDigest(entry.Digest)
+		if entry.Name == model.OllamaModel && entry.ContextLength == window && err == nil && digest == expected {
+			// Available RAM already excludes the model resident on this host.
+			// Credit at most its package size and retain the remaining headroom check.
+			credit := min(entry.ResidentRAM, model.DownloadBytes)
+			host.AvailableMemoryBytes = min(host.TotalMemoryBytes, host.AvailableMemoryBytes+credit)
+			break
+		}
+	}
+	return host
 }
 
 func writeLocalModelDoctor(out io.Writer, host localmodel.Host) error {

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { localServers, parseListeners, parseSocketListeners, parseProcessTable, ownedProcesses } from '../local-servers.mjs';
+import { listLocalApps, localAppStatus } from '../local-app-status.mjs';
 
 const started = 'Fri Nov 27 10:00:00 2026';
 const table = entries => entries.map(([pid,parent,time=started]) => `${pid} ${parent} ${time}`).join('\n');
@@ -48,6 +49,7 @@ test('listener observation coalesces requests, expires cache and bounds subproce
   await observe(); assert.equal(calls, 2);
   time = 5001; await observe(); assert.equal(calls, 4);
   await observe({fresh:true});assert.equal(calls,6);
+  await Promise.all([observe({fresh:true}), observe({fresh:true})]); assert.equal(calls,8);
 });
 
 test('observation failures retire stale servers and do not expose diagnostics', async () => {
@@ -74,8 +76,13 @@ test('unknown ownership fails closed and newly started runtimes invalidate cache
 });
 
 
-test('real observed descendants remain attributable after their launcher exits', {skip:process.platform==='win32',timeout:15000}, async t => {
-  const serverCode='const s=require("node:http").createServer((q,r)=>r.end("owned fixture"));s.listen(0,"127.0.0.1",()=>console.log(JSON.stringify({pid:process.pid,port:s.address().port})));';
+test('a descendant HTML app is previewable and remains attributable after its launcher exits', {skip:process.platform==='win32',timeout:15000}, async t => {
+  const serverCode=`const {createServer}=require("node:http");
+    const http=type=>new Promise(resolve=>{
+      const server=createServer((q,r)=>{r.setHeader("Content-Type",type);r.end("owned fixture");});
+      server.listen(0,"127.0.0.1",()=>resolve(server.address().port));
+    });
+    Promise.all([http("text/html"),http("application/json")]).then(([port,api])=>console.log(JSON.stringify({pid:process.pid,port,api})));`;
   const launcher=spawn(process.execPath,['-e',`require('node:child_process').spawn(process.execPath,['-e',${JSON.stringify(serverCode)}],{stdio:['ignore','inherit','inherit']});setInterval(()=>{},1000);`],{stdio:['ignore','pipe','pipe']});
   let child;
   t.after(()=>{launcher.kill();if(child)try{process.kill(child.pid);}catch{}});
@@ -85,6 +92,9 @@ test('real observed descendants remain attributable after their launcher exits',
   const first=await observe();
   assert.ok(first.servers.some(server=>server.pid===child.pid&&server.port===child.port),first.issue);
   assert.ok(first.servers.every(server=>server.pid===child.pid));
+  const parent = 'http://127.0.0.1:4317';
+  assert.deepEqual((await listLocalApps(parent,observe)).servers.map(({port})=>port),[child.port]);
+  assert.equal((await localAppStatus('http://127.0.0.1:'+child.port,parent,observe)).state,'ready');
   const exited=once(launcher,'exit');launcher.kill();await exited;roots=[];
   assert.ok((await observe({fresh:true})).servers.some(server=>server.pid===child.pid));
 });

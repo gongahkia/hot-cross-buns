@@ -48,7 +48,7 @@ type Responses struct {
 }
 
 // Complete implements agent.Model.
-func (r Responses) Complete(ctx context.Context, turn agent.TurnRequest) (agent.Turn, error) {
+func (r Responses) Complete(ctx context.Context, turn agent.TurnRequest) (result agent.Turn, finalErr error) {
 	if strings.TrimSpace(r.APIKey) == "" {
 		return agent.Turn{}, errors.New(r.apiKeyEnv() + " is required")
 	}
@@ -67,10 +67,13 @@ func (r Responses) Complete(ctx context.Context, turn agent.TurnRequest) (agent.
 	}
 	r.setHeaders(request, false)
 	started := time.Now()
+	var headers time.Time
+	defer func() { result.ObserveHTTP(started, headers) }()
 	response, err := r.client().Do(request)
 	if err != nil {
 		return agent.Turn{}, fmt.Errorf("request OpenAI response: %w", err)
 	}
+	headers = time.Now()
 	defer response.Body.Close()
 
 	contents, err := io.ReadAll(io.LimitReader(response.Body, 2*1024*1024))
@@ -80,14 +83,14 @@ func (r Responses) Complete(ctx context.Context, turn agent.TurnRequest) (agent.
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return agent.Turn{}, agent.HTTPStatusError(response.StatusCode, providerhttp.NewError(cmp.Or(r.ProviderID, "openai"), "OpenAI Responses API", modelOrDefault(r.Model), r.CredentialSource, request, response, contents, started, r.APIKey))
 	}
-	result, err := decodeResponse(contents)
+	result, err = decodeResponse(contents)
 	return result, r.withResponseDiagnostic(err, request, response, started)
 }
 
 // CompleteStream implements agent.StreamingModel. It forwards output-text
 // deltas as they arrive, then returns the completed typed response used by the
 // core tool loop.
-func (r Responses) CompleteStream(ctx context.Context, turn agent.TurnRequest, onDelta func(string)) (agent.Turn, error) {
+func (r Responses) CompleteStream(ctx context.Context, turn agent.TurnRequest, onDelta func(string)) (result agent.Turn, finalErr error) {
 	if strings.TrimSpace(r.APIKey) == "" {
 		return agent.Turn{}, errors.New(r.apiKeyEnv() + " is required")
 	}
@@ -106,10 +109,13 @@ func (r Responses) CompleteStream(ctx context.Context, turn agent.TurnRequest, o
 	}
 	r.setHeaders(request, true)
 	started := time.Now()
+	var headers time.Time
+	defer func() { result.ObserveHTTP(started, headers) }()
 	response, err := r.client().Do(request)
 	if err != nil {
 		return agent.Turn{}, fmt.Errorf("request OpenAI stream: %w", err)
 	}
+	headers = time.Now()
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		contents, readErr := io.ReadAll(io.LimitReader(response.Body, 2*1024*1024))
@@ -118,7 +124,7 @@ func (r Responses) CompleteStream(ctx context.Context, turn agent.TurnRequest, o
 		}
 		return agent.Turn{}, agent.HTTPStatusError(response.StatusCode, providerhttp.NewError(cmp.Or(r.ProviderID, "openai"), "OpenAI Responses API", modelOrDefault(r.Model), r.CredentialSource, request, response, contents, started, r.APIKey))
 	}
-	result, err := decodeSSE(response.Body, onDelta)
+	result, err = decodeSSE(response.Body, onDelta)
 	return result, r.withResponseDiagnostic(err, request, response, started)
 }
 

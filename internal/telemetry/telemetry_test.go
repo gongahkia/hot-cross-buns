@@ -78,6 +78,29 @@ func TestCLIFailureMetadataPersistsInExistingPrivateTrace(t *testing.T) {
 	}
 }
 
+func TestWorkDiagnosticsUseOnlyBoundedHostObservations(t *testing.T) {
+	at := time.Now()
+	trace := New("diagnostic-test", at)
+	call := &agent.ToolCall{ID: "read", Name: "read_file", Arguments: json.RawMessage(`{"path":"private-report"}`)}
+	trace.Record(agent.Event{Kind: agent.EventModelAttemptStarted, At: at, Step: 1, Attempt: 1})
+	trace.Record(agent.Event{Kind: agent.EventModelAttemptFinished, At: at.Add(time.Second), Step: 1, Attempt: 1, Outcome: "completed",
+		Timing: &agent.ModelTiming{GenerationMS: agent.Milliseconds(250 * time.Millisecond)}})
+	trace.Record(agent.Event{Kind: agent.EventToolCalled, At: at.Add(time.Second), Step: 1, ToolCall: call})
+	trace.Record(agent.Event{Kind: agent.EventToolFinished, At: at.Add(time.Second), Step: 1, ToolCall: call, ToolError: "private error body"})
+	trace.Record(agent.Event{Kind: agent.EventTurnStarted, At: at.Add(time.Second), Step: 2})
+	restored := New("diagnostic-test", at)
+	restored.RestoreCheckpointSpans(trace.CheckpointSpans())
+	diagnostics := restored.WorkDiagnostics()
+	if feedback := diagnostics.Feedback(); !strings.Contains(feedback, "A source read failed") ||
+		!strings.Contains(feedback, "model attempt took 1s") || strings.Contains(feedback, "private") {
+		t.Fatalf("feedback = %q", feedback)
+	}
+	if summary := diagnostics.Summary(); !strings.Contains(summary, "generation 250ms") ||
+		!strings.Contains(summary, "1 tool failures") || strings.Contains(summary, "private") || strings.Contains(summary, "loading") {
+		t.Fatalf("summary = %q", summary)
+	}
+}
+
 func TestLinkedTraceExportsSafeUsageAndLifecycleMetadata(t *testing.T) {
 	workflow := "private-conversation\x00private-turn"
 	routing := NewLinked("route", workflow, "", time.Now())

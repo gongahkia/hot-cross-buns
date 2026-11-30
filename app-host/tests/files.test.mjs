@@ -60,6 +60,27 @@ test("CSV edits preserve quoting and CRLF, while invalid JSON cannot replace sav
   assert.throws(() => inspectContent("bad.png", Buffer.from("not an image")), /does not match/);
 });
 
+test("verified outputs can fall back to read-only UTF-8 without decoding binary files", () => {
+  const options = { retainedOutput: true };
+  const text = Buffer.from("Résumé\n");
+  for (const name of ["README", "report.adoc"]) {
+    assert.equal(inspectContent(name, text).kind, "unsupported");
+    assert.deepEqual(inspectContent(name, text, options), {
+      kind: "text", editable: false, text: "Résumé\n", language: "text",
+    });
+  }
+  for (const bytes of [Buffer.from([0xff]), Buffer.from("binary\0")]) {
+    assert.equal(inspectContent("archive.bin", bytes, options).kind, "unsupported");
+    assert.equal(inspectContent("changes.patch", bytes).kind, "unsupported");
+  }
+  const csv = "name\n" + "entry\n".repeat(10000);
+  const view = inspectContent("large.csv", Buffer.from(csv), options);
+  assert.equal(view.kind, "text");
+  assert.equal(view.text, csv);
+  assert.equal(view.editable, false);
+  assert.equal(inspectContent("small.csv", Buffer.from("name\nentry\n"), options).kind, "table");
+});
+
 test("a stale editor can discard its changes without deleting another editor's draft", async () => {
   const root = await mkdtemp(join(tmpdir(), "hot-cross-buns-file-conflict-"));
   try {

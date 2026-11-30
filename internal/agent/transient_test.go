@@ -38,3 +38,12 @@ func TestProviderStatusSurvivesErrorWrappingWithoutLosingDiagnostics(t *testing.
 		t.Fatal("nil failure was invented")
 	}
 }
+
+func TestQuotaDiagnosticTakesPrecedenceOverRetryableHTTPStatus(t *testing.T) {
+	diagnostic := ProviderRequestError{Diagnostic: ProviderDiagnostic{Status: 429, Type: "insufficient_quota"}}
+	err := HTTPStatusErrorWithRetry(429, diagnostic, 1)
+	var status ProviderHTTPError
+	if IsTransient(err) || !errors.As(err, &status) || status.Status != 429 || !ProviderDiagnosticFrom(err).QuotaExhausted() {
+		t.Fatalf("quota failure lost its classification: %v", err)
+	}
+}

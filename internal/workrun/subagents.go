@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,7 +33,7 @@ type SpecialistFallbackReview struct {
 	Assignment   string
 }
 
-func (e Executor) subagentTools(ctx context.Context, request Request, work workspace.Work, previous workspace.Root, onEvent agent.EventSink, onRecord func(orchestrator.Record)) ([]agent.Tool, func(), error) {
+func (e Executor) subagentTools(ctx context.Context, request Request, work workspace.Work, previous workspace.Root, team []string, onEvent agent.EventSink, onRecord func(orchestrator.Record)) ([]agent.Tool, func(), error) {
 	if request.DisableDelegation {
 		return nil, func() {}, nil
 	}
@@ -44,8 +45,10 @@ func (e Executor) subagentTools(ctx context.Context, request Request, work works
 	if steps <= 0 || steps > maxWorkSpecialistSteps {
 		steps = maxWorkSpecialistSteps
 	}
-	sourceTools := []agent.Tool{tools.ReadFile{Root: work.Source, NamedRoots: []workspace.NamedRoot{{Name: "source", Root: work.Source}}}, tools.ListFiles{Root: work.Source, NamedRoots: []workspace.NamedRoot{{Name: "source", Root: work.Source}}}, tools.SearchFiles{Root: work.Source, NamedRoots: []workspace.NamedRoot{{Name: "source", Root: work.Source}}}}
-	if request.files != nil {
+	sourceRoots := []workspace.NamedRoot{{Name: "source", Root: work.Source}}
+	sourceReader := tools.ReadFile{Root: work.Source, NamedRoots: sourceRoots}
+	sourceTools := []agent.Tool{sourceReader, tools.ListFiles{Root: work.Source, NamedRoots: sourceRoots}, tools.SearchFiles{Root: work.Source, NamedRoots: sourceRoots}}
+	if request.files != nil && !slices.Contains(team, "source_researcher") {
 		sourceTools = append(sourceTools, tools.Filesystem{Task: request.files, ReadOnly: true})
 	}
 	specialists := []orchestrator.Specialist{
@@ -72,7 +75,13 @@ func (e Executor) subagentTools(ctx context.Context, request Request, work works
 		}
 	}
 
-	specialists = append(specialists, orchestrator.LLMSpecialist("claim_verifier", "Independently review exact claim quotations and explicitly distinguish citation integrity from semantic support.", e.roleModel("claim_verifier"), request.catalog.tools(), "Verify claims against selected evidence. Use check_claims and read_evidence. Report unsupported and conflicting claims; quotation matching alone does not establish entailment.", e.roleSteps("claim_verifier", steps), e.Now, e.Policies...))
+	claimTools := request.catalog.tools()
+	claimInstructions := "Verify claims against selected evidence. Use check_claims and read_evidence. Report unsupported and conflicting claims; quotation matching alone does not establish entailment."
+	if slices.Contains(team, "claim_verifier") {
+		claimTools = append(claimTools, sourceReader)
+		claimInstructions += " Read the frozen source with read_file when the question lacks a retained evidence ID."
+	}
+	specialists = append(specialists, orchestrator.LLMSpecialist("claim_verifier", "Independently review exact claim quotations and explicitly distinguish citation integrity from semantic support.", e.roleModel("claim_verifier"), claimTools, claimInstructions, e.roleSteps("claim_verifier", steps), e.Now, e.Policies...))
 	specialists = append(specialists, orchestrator.LLMSpecialist("connected_researcher", "Read retained selected connected/web evidence without mutation authority.", e.roleModel("connected_researcher"), request.researchTools, "Research only selected evidence and permitted web origins; retain evidence IDs and disclose missing sources. No mutation or delegation.", e.roleSteps("connected_researcher", steps), e.Now, e.Policies...))
 	specialists = append(specialists, orchestrator.LLMSpecialist("spreadsheet_analyst", "Inspect frozen table cells and document extraction without writing or publishing.", e.roleModel("spreadsheet_analyst"), []agent.Tool{tools.InspectTable{Root: work.Source}, tools.ExtractDocument{Root: work.Source}}, "Inspect tables and return row/cell evidence. Delegate arithmetic to deterministic tools; report schema, duplicate and missing-value problems.", e.roleSteps("spreadsheet_analyst", steps), e.Now, e.Policies...))
 	if request.GoalID != "" {
@@ -105,6 +114,9 @@ func (e Executor) subagentTools(ctx context.Context, request Request, work works
 		specialists = append(specialists, e.externalCLISpecialist(request, work, cfg))
 	}
 	for i := range specialists {
+		if slices.Contains(team, specialists[i].Name) {
+			specialists[i] = requireTeamEvidence(specialists[i])
+		}
 		if specialists[i].Backend == orchestrator.BackendHosted {
 			specialists[i] = orchestrator.WithHostedPolicy(specialists[i], e.Policies)
 		}

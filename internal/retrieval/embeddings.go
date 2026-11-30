@@ -17,7 +17,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/localmodel"
 )
 
-const LocalModel = "embeddinggemma:latest"
+const LocalModel = localmodel.RecallTag
 const OpenAIModel = "text-embedding-3-small"
 const GeminiModel = "gemini-embedding-001"
 
@@ -26,11 +26,41 @@ type Embedder interface {
 	Embed(context.Context, []string) ([][]float32, error)
 }
 
-type ollamaEmbedder struct{ client localmodel.Client }
+type ollamaEmbedder struct {
+	client localmodel.Client
+	digest string
+}
 
-func (e ollamaEmbedder) ID() string { return "ollama/" + LocalModel }
+func (e ollamaEmbedder) ID() string {
+	id := "ollama/" + LocalModel + "/retrieval-v1"
+	if e.digest != "" {
+		id += "@" + e.digest
+	}
+	return id
+}
 func (e ollamaEmbedder) Embed(ctx context.Context, input []string) ([][]float32, error) {
-	return e.client.Embed(ctx, LocalModel, input)
+	documents := make([]string, len(input))
+	for i, text := range input {
+		documents[i] = "title: none | text: " + text
+	}
+	return e.client.Embed(ctx, LocalModel, documents)
+}
+
+func (e ollamaEmbedder) embedQuery(ctx context.Context, query string) ([][]float32, error) {
+	return e.client.Embed(ctx, LocalModel, []string{"task: search result | query: " + query})
+}
+
+func NewLocalEmbedder(client localmodel.Client, digest string) Embedder {
+	return ollamaEmbedder{client: client, digest: digest}
+}
+
+func searchEmbedding(ctx context.Context, e Embedder, query string) ([][]float32, error) {
+	if asymmetric, ok := e.(interface {
+		embedQuery(context.Context, string) ([][]float32, error)
+	}); ok {
+		return asymmetric.embedQuery(ctx, query)
+	}
+	return e.Embed(ctx, []string{query})
 }
 
 type cloudEmbedder struct {
@@ -49,7 +79,7 @@ func NewEmbedder(provider, key string) (Embedder, error) {
 		if err != nil {
 			return nil, err
 		}
-		return ollamaEmbedder{client}, nil
+		return NewLocalEmbedder(client, ""), nil
 	case "openai":
 		if strings.TrimSpace(key) == "" {
 			return nil, errors.New("OpenAI embeddings require an API key")

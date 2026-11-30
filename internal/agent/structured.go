@@ -20,24 +20,37 @@ type OutputContract struct {
 
 var ErrStructuredOutput = errors.New("model output failed its structured contract")
 
+type structuredOutputError struct{ reason string }
+
+func (structuredOutputError) Error() string { return ErrStructuredOutput.Error() }
+func (structuredOutputError) Unwrap() error { return ErrStructuredOutput }
+
+// StructuredSystem includes the schema instructions that count against input context.
+func StructuredSystem(system string, contract OutputContract) string {
+	return system + "\nReturn one JSON object, no Markdown or tool calls, matching this host-owned output schema:\n" + string(contract.Schema)
+}
+
 func DecodeStructured[T any](turn Turn, limit int, validate func(T) error) (T, error) {
 	var value T
-	if limit < 1 || bytes.Equal(bytes.TrimSpace([]byte(turn.Text)), []byte("null")) || len(turn.ToolCalls) > 0 || len(turn.Text) > limit || !utf8.ValidString(turn.Text) {
-		return value, ErrStructuredOutput
+	if len(turn.ToolCalls) > 0 {
+		return value, structuredOutputError{"unexpected_structured_tool_call"}
+	}
+	if limit < 1 || bytes.Equal(bytes.TrimSpace([]byte(turn.Text)), []byte("null")) || len(turn.Text) > limit || !utf8.ValidString(turn.Text) {
+		return value, structuredOutputError{"structured_format"}
 	}
 	dec := json.NewDecoder(bytes.NewBufferString(turn.Text))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&value) != nil || dec.Decode(new(any)) != io.EOF {
-		return value, ErrStructuredOutput
+		return value, structuredOutputError{"structured_format"}
 	}
 	// Duplicate keys are ambiguous even when encoding/json accepts the last one.
 	tokens := json.NewDecoder(bytes.NewBufferString(turn.Text))
 	tokens.UseNumber()
 	if uniqueJSON(tokens, 0) != nil {
-		return value, ErrStructuredOutput
+		return value, structuredOutputError{"structured_format"}
 	}
 	if validate != nil && validate(value) != nil {
-		return value, ErrStructuredOutput
+		return value, structuredOutputError{"structured_validation"}
 	}
 	return value, nil
 }
@@ -104,27 +117,37 @@ func CompleteStructured[T any](ctx context.Context, model Model, request TurnReq
 	if len(request.Tools) > 0 || request.Computer != nil {
 		return zero, ErrStructuredOutput
 	}
-	request.System += "\nReturn one JSON object, no Markdown or tool calls, matching this host-owned output schema:\n" + string(contract.Schema)
+	request.System = StructuredSystem(request.System, contract)
 	request.Output = &contract
 	request.Messages = cloneMessages(request.Messages)
+	lastErr := ErrStructuredOutput
 	for attempt := 0; attempt < attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return zero, err
 		}
+		trace, tracing := ctx.Value(structuredTraceKey{}).(structuredTrace)
+		if tracing {
+			trace.sink(Event{Kind: EventModelAttemptStarted, At: trace.now(), Step: trace.step, Attempt: attempt + 1})
+		}
 		turn, err := model.Complete(ctx, request)
-		if err != nil {
-			return zero, err
+		lastErr = err
+		var result T
+		if lastErr == nil {
+			lastErr = ctx.Err()
+			if lastErr == nil {
+				result, lastErr = DecodeStructured(turn, limit, validate)
+			}
 		}
-		if err := ctx.Err(); err != nil {
-			return zero, err
+		if tracing {
+			trace.sink(modelAttemptFinished(trace.now(), trace.step, attempt+1, turn, lastErr))
 		}
-		if len(turn.ToolCalls) > 0 {
-			return zero, ErrStructuredOutput
-		}
-		if result, err := DecodeStructured(turn, limit, validate); err == nil {
+		if lastErr == nil {
 			return result, nil
+		}
+		if err != nil || ctx.Err() != nil || len(turn.ToolCalls) > 0 {
+			return zero, lastErr
 		}
 		request.Messages = append(request.Messages, Message{Role: RoleUser, Content: "The previous response failed the output contract. Return only one JSON object matching the requested schema and original request. Do not call tools or claim authorization. This is the final repair attempt."})
 	}
-	return zero, ErrStructuredOutput
+	return zero, lastErr
 }

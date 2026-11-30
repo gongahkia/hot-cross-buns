@@ -16,7 +16,14 @@ test('Office previews use extracted content with explicit sheet and document lab
   const word = attachmentPreview({ kind: 'word', blocks: [{ type: 'paragraph', text: 'Title' }, { type: 'table', rows: [[[ { text: 'A' } ], [ { text: 'B' } ]]] }] });
   assert.match(word.text, /Title\n\nA\tB/);
   assert.equal(word.note, 'Extracted text preview');
-  const sheet = attachmentPreview({ kind: 'workbook', sheets: [{ name: 'Budget', maxRow: 2, maxCol: 2, cells: [{ row: 2, col: 2, value: '42' }] }] });
+  const workbook = { kind: 'workbook', sheets: [
+    { name: 'Budget', maxRow: 2, maxCol: 2, cells: [{ row: 2, col: 2, value: '42' }] },
+    { name: 'Projections', maxRow: 1, maxCol: 1, cells: [{ row: 1, col: 1, formula: 'Budget!B2*2' }] },
+  ] };
+  const sheet = attachmentPreview(workbook);
   assert.equal(sheet.rows[1][1], '42');
-  assert.equal(sheet.note, 'Budget · first sheet');
+  assert.deepEqual(sheet.sheets, ['Budget', 'Projections']);
+  assert.equal(sheet.truncated, false);
+  assert.deepEqual(attachmentPreview(workbook, 2).rows, [['=Budget!B2*2']]);
+  assert.throws(() => attachmentPreview(workbook, 3), /Choose a sheet/);
 });

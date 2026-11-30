@@ -48,6 +48,7 @@ func Serve(ctx context.Context, config Config) error {
 	}
 	binding.Generation = nonce()
 	binding.ChildPID = 0
+	binding.ContextWindow = 0
 	if binding.Generation == "" || binding.Token == "" {
 		return errors.New("runtime identity unavailable")
 	}

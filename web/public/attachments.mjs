@@ -1,5 +1,6 @@
 import { element, codeBlock } from './text.mjs';
 import { icon } from './icons.mjs';
+import { diffReview } from './diff-review.mjs';
 
 export function fileSize(bytes) {
   return bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB';
@@ -13,6 +14,7 @@ export function previewContent(view, compact = false) {
     node.append(image);
   } else if (view.kind === 'text') {
     if (compact) node.append(element('pre', view.text.slice(0, 1600), 'attachment-snippet'));
+    else if (view.language === 'diff') node.append(diffReview(view.text, view.truncated));
     else node.append(view.language ? codeBlock(view.text, view.language) : element('pre', view.text, 'document-text'));
   } else if (view.kind === 'table') {
     const wrap = element('div', undefined, 'file-table-wrap'), table = element('table');

@@ -166,7 +166,10 @@ func discoverModels(provider config.CustomProvider) ([]string, error) {
 		}
 		return models, nil
 	}
+	return discoverCompatibleModels(provider, modelCatalogClient())
+}
 
+func discoverCompatibleModels(provider config.CustomProvider, client *http.Client) ([]string, error) {
 	endpoint, err := modelsEndpoint(provider.BaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("discover %q models: %w", provider.ID, err)
@@ -182,7 +185,7 @@ func discoverModels(provider config.CustomProvider) ([]string, error) {
 			request.Header.Set("Authorization", "Bearer "+key)
 		}
 	}
-	response, err := modelCatalogClient().Do(request)
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("request %q model catalog: %w", provider.ID, err)
 	}
@@ -203,7 +206,7 @@ func discoverModels(provider config.CustomProvider) ([]string, error) {
 	seen := make(map[string]struct{}, len(payload.Data))
 	for _, item := range payload.Data {
 		id := strings.TrimSpace(item.ID)
-		if id == "" || len(id) > 512 || strings.ContainsAny(id, "\r\n") {
+		if id == "" || len(id) > 512 || strings.ContainsAny(id, "\x00\r\n") {
 			continue
 		}
 		if _, exists := seen[id]; exists {

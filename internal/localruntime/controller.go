@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -192,7 +193,7 @@ func (c *controller) action(a Action) Result {
 			if c.receipt != nil && c.receipt.Action == "runtime_download" && c.receipt.Phase == "uncertain" {
 				return finish("Stop and restart the owned runtime before reviewing this interrupted download again.")
 			}
-			model, ok := localmodel.Resolve(a.ModelID)
+			model, ok := downloadableModel(a.ModelID)
 			if !ok || model.ID != a.ModelID {
 				return finish("Choose a reviewed catalog model.")
 			}
@@ -302,7 +303,8 @@ func (c *controller) start(review Review) {
 			environment = append(environment, entry)
 		}
 	}
-	command.Env = append(environment, "OLLAMA_HOST="+address, "OLLAMA_MODELS="+c.config.ModelsDir, "OLLAMA_ORIGINS=", "OLLAMA_NO_CLOUD=1")
+	command.Env = append(environment, "OLLAMA_HOST="+address, "OLLAMA_MODELS="+c.config.ModelsDir, "OLLAMA_ORIGINS=", "OLLAMA_NO_CLOUD=1",
+		fmt.Sprintf("OLLAMA_CONTEXT_LENGTH=%d", localmodel.ManagedContextWindow))
 	command.Stdout = io.Discard
 	command.Stderr = io.Discard
 	if err = command.Start(); err != nil {
@@ -313,6 +315,7 @@ func (c *controller) start(review Review) {
 	c.mu.Lock()
 	c.child = owned
 	c.binding.ChildPID = command.Process.Pid
+	c.binding.ContextWindow = localmodel.ManagedContextWindow
 	err = c.store.write("binding.json", c.binding)
 	c.mu.Unlock()
 	go func() {
@@ -323,6 +326,7 @@ func (c *controller) start(review Review) {
 		if c.child == owned {
 			c.child = nil
 			c.binding.ChildPID = 0
+			c.binding.ContextWindow = 0
 			if c.state == "running" || c.state == "starting" {
 				c.state = "stopped"
 				c.issue = "The owned runtime exited. Inspect and review before restarting."
@@ -432,6 +436,7 @@ func (c *controller) stop() {
 	c.state = "stopped"
 	c.issue = ""
 	c.binding.ChildPID = 0
+	c.binding.ContextWindow = 0
 	if e := c.store.write("binding.json", c.binding); e != nil {
 		c.issue = "Runtime stopped; metadata finalization is uncertain."
 	}
@@ -460,7 +465,7 @@ func (c *controller) download(ctx context.Context, review Review) {
 			}
 		}
 		if err == nil {
-			model, _ := localmodel.Resolve(review.ModelID)
+			model, _ := downloadableModel(review.ModelID)
 			host := c.config.Host
 			if host == nil {
 				host = func() localmodel.Host { return localmodel.DetectHostAt(c.config.ModelsDir) }
@@ -499,6 +504,13 @@ func (c *controller) download(ctx context.Context, review Review) {
 		c.issue = "Download outcome could not be finalized. Inspect private receipt storage."
 	}
 }
+func downloadableModel(id string) (localmodel.Model, bool) {
+	if id == localmodel.RecallModelID {
+		return localmodel.RecallModel(), true
+	}
+	return localmodel.Resolve(id)
+}
+
 func (c *controller) proxy(w http.ResponseWriter, r *http.Request) {
 	read := r.Method == "GET" && (r.URL.Path == "/api/version" || r.URL.Path == "/api/tags" || r.URL.Path == "/api/ps" || r.URL.Path == "/v1/models")
 	inference := r.Method == "POST" && (r.URL.Path == "/v1/chat/completions" || r.URL.Path == "/v1/embeddings" || r.URL.Path == "/api/chat" || r.URL.Path == "/api/generate" || r.URL.Path == "/api/embed" || r.URL.Path == "/api/embeddings")
@@ -515,8 +527,9 @@ func (c *controller) proxy(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid local model request", http.StatusBadRequest)
 			return
 		}
-		model, ok := localmodel.Resolve(input.Model)
-		if !ok || model.OllamaModel != input.Model {
+		embedding := r.URL.Path == "/v1/embeddings" || r.URL.Path == "/api/embed" || r.URL.Path == "/api/embeddings"
+		model, curated := localmodel.Resolve(input.Model)
+		if embedding && input.Model != localmodel.RecallTag || !embedding && (!curated || model.OllamaModel != input.Model) {
 			http.Error(w, "Only installed curated local models are allowed", http.StatusForbidden)
 			return
 		}

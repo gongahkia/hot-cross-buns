@@ -25,14 +25,17 @@ const checkpointLimit = 16 * 1024 * 1024
 // pins, permissions, policy revisions and execution workspace. Resume is always
 // explicit and requires the host to revalidate current authority and resources.
 type CheckpointConfig struct {
-	Directory  string
-	ID         string
-	Scope      string
-	Resume     bool
-	Revalidate func(context.Context, RunCheckpoint) error
-	Sanitize   func([]Message) []Message
+	Directory          string
+	ID                 string
+	Scope              string
+	Resume             bool
+	ResumeModelPending bool
+	Capture            func() json.RawMessage
+	Revalidate         func(context.Context, RunCheckpoint) error
+	Sanitize           func([]Message) []Message
 }
 type RunCheckpoint struct {
+	HostState       json.RawMessage   `json:"host_state,omitempty"`
 	Version         int               `json:"version"`
 	Binding         string            `json:"binding"`
 	State           string            `json:"state"`
@@ -121,6 +124,9 @@ func checkpointBinding(options RunOptions, definitions []ToolDefinition, model M
 func (s *checkpointSession) save(ctx context.Context, snapshot RunCheckpoint) error {
 	snapshot.Version = 1
 	snapshot.Binding = s.binding
+	if s.config.Capture != nil && (snapshot.State == "ready" || snapshot.State == "model_pending") {
+		snapshot.HostState = s.config.Capture()
+	}
 	snapshot.Messages = cloneMessages(snapshot.Messages)
 	snapshot.Archived = cloneMessages(snapshot.Archived)
 	// Visual bytes and opaque visual continuations are ephemeral. Text-only
@@ -159,12 +165,23 @@ func (s *checkpointSession) save(ctx context.Context, snapshot RunCheckpoint) er
 	}
 	return s.root.WriteRegularFileAtomic(s.path, envelope, checkpointLimit)
 }
-func (s *checkpointSession) load(ctx context.Context, maxSteps int) (RunCheckpoint, error) {
+
+// ReadCheckpointCandidate checks a retained checkpoint for explicit host
+// review. The runner repeats validation under the checkpoint lock.
+func ReadCheckpointCandidate(directory, id string, modelPending bool) (RunCheckpoint, error) {
+	root, err := workspace.Open(directory)
+	if err != nil {
+		return RunCheckpoint{}, err
+	}
+	return readCheckpoint(root, checkpointHash([]byte(id))+".json", modelPending)
+}
+
+func readCheckpoint(root workspace.Root, path string, modelPending bool) (RunCheckpoint, error) {
 	var envelope struct {
 		Checksum string          `json:"checksum"`
 		Payload  json.RawMessage `json:"payload"`
 	}
-	raw, err := s.root.ReadRegularFile(s.path, checkpointLimit)
+	raw, err := root.ReadRegularFile(path, checkpointLimit)
 	if err != nil {
 		return RunCheckpoint{}, err
 	}
@@ -172,12 +189,35 @@ func (s *checkpointSession) load(ctx context.Context, maxSteps int) (RunCheckpoi
 		return RunCheckpoint{}, ErrCheckpoint
 	}
 	var snapshot RunCheckpoint
-	if json.Unmarshal(envelope.Payload, &snapshot) != nil || snapshot.Version != 1 || snapshot.Binding != s.binding || snapshot.State != "ready" || snapshot.NextStep < 1 || snapshot.NextStep > maxSteps || snapshot.PendingCall != nil || snapshot.MediaOmitted {
+	if json.Unmarshal(envelope.Payload, &snapshot) != nil || snapshot.Version != 1 || snapshot.NextStep < 1 ||
+		snapshot.PendingCall != nil || snapshot.MediaOmitted || !snapshot.Deadline.IsZero() && time.Now().After(snapshot.Deadline) {
 		return RunCheckpoint{}, ErrCheckpoint
+	}
+	if snapshot.State == "ready" {
+		return snapshot, nil
+	}
+	if !modelPending || snapshot.State != "model_pending" || snapshot.Budget == nil ||
+		snapshot.Budget.Limits.Tokens != 0 || snapshot.Budget.Usage.ModelRequests >= snapshot.Budget.Limits.ModelRequests-1 {
+		return RunCheckpoint{}, ErrCheckpoint
+	}
+	// The abandoned inference may have reached the provider. Reserve its
+	// request conservatively and leave its token cost unknown.
+	snapshot.Budget.Usage.ModelRequests++
+	snapshot.Budget.Usage.UnknownRequests++
+	return snapshot, nil
+}
+
+func (s *checkpointSession) load(ctx context.Context, maxSteps int) (RunCheckpoint, error) {
+	snapshot, err := readCheckpoint(s.root, s.path, s.config.ResumeModelPending)
+	if err != nil {
+		return RunCheckpoint{}, fmt.Errorf("%w: saved turn is unavailable", ErrCheckpoint)
+	}
+	if snapshot.Binding != s.binding || snapshot.NextStep > maxSteps {
+		return RunCheckpoint{}, fmt.Errorf("%w: the original context policy, instructions or tool surface changed", ErrCheckpoint)
 	}
 	if !snapshot.Deadline.IsZero() {
 		deadline, ok := ctx.Deadline()
-		if !ok || deadline.After(snapshot.Deadline) || time.Now().After(snapshot.Deadline) {
+		if !ok || deadline.After(snapshot.Deadline) {
 			return RunCheckpoint{}, fmt.Errorf("%w: original deadline exceeded or widened", ErrCheckpoint)
 		}
 	}
@@ -185,7 +225,7 @@ func (s *checkpointSession) load(ctx context.Context, maxSteps int) (RunCheckpoi
 		return RunCheckpoint{}, fmt.Errorf("%w: host revalidation required", ErrCheckpoint)
 	}
 	if err := s.config.Revalidate(ctx, snapshot); err != nil {
-		return RunCheckpoint{}, fmt.Errorf("%w: scope revalidation failed", ErrCheckpoint)
+		return RunCheckpoint{}, fmt.Errorf("%w: scope revalidation failed: %v", ErrCheckpoint, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return RunCheckpoint{}, err

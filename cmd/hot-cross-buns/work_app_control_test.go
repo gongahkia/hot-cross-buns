@@ -136,6 +136,9 @@ func TestHotCrossBunsAppModelAndThemeChangesStayWithinKnownSettings(t *testing.T
 
 func TestHotCrossBunsAppRetrievalChangesRequireUploadReviewAndPreserveChat(t *testing.T) {
 	c := appControllerForTest(t)
+	if err := c.settings.Update(func(settings *config.Settings) error { settings.InferenceMode = "allow_cloud"; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	before, _ := c.settings.Load()
 	mutation, err := c.Prepare(context.Background(), workrun.AppChange{Setting: "retrieval", Value: json.RawMessage(`{"provider":"gemini"}`)})
 	if err != nil {
@@ -203,6 +206,9 @@ func TestHotCrossBunsAppInspectionReadsUsageAndOmitsEndpointSecrets(t *testing.T
 
 func TestHotCrossBunsHistoryEmbeddingConsentIsIndependentAndProviderBound(t *testing.T) {
 	c := appControllerForTest(t)
+	if err := c.settings.Update(func(settings *config.Settings) error { settings.InferenceMode = "allow_cloud"; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	for _, provider := range []string{"openai", "gemini"} {
 		mutation, err := c.Prepare(ctx, workrun.AppChange{Setting: "retrieval", Value: json.RawMessage(`{"provider":"` + provider + `"}`)})

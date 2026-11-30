@@ -50,6 +50,14 @@ func workModelStatusForSettings(settings config.Settings, stateDir string) (stat
 		}
 		status.Access = customProviderAccess(custom, status.Model)
 		status.Processing = workModelProcessing(status.Provider, custom.BaseURL)
+		if custom.SelfHosted && localInferenceEndpoint(custom, custom.BaseURL) {
+			status.Processing.Kind = "local_endpoint"
+			status.Processing.Description = "Inference uses the self-hosted server you configured."
+		}
+		if settings.LocalOnly() && !localInferenceEndpoint(custom, custom.BaseURL) {
+			status.Issue = errLocalInference.Error()
+			return status, nil
+		}
 		if !customProviderSupportsModel(custom, status.Model) {
 			status.Issue = "The selected model is no longer configured for this provider. Choose a model in Models."
 		} else if custom.APIKeyEnv != "" && strings.TrimSpace(os.Getenv(custom.APIKeyEnv)) == "" {
@@ -68,6 +76,10 @@ func workModelStatusForSettings(settings config.Settings, stateDir string) (stat
 	}
 	status.Model = model.EffectiveModel(provider, status.Model)
 	status.Processing = workModelProcessing(status.Provider, settings.ProviderEndpoint(status.Provider))
+	if settings.LocalOnly() {
+		status.Issue = errLocalInference.Error()
+		return status, nil
+	}
 	credentials, err := auth.New(stateDir)
 	if err != nil {
 		return status, err

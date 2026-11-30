@@ -101,6 +101,9 @@ func NewError(provider, label, model, source string, request *http.Request, resp
 	case 500, 502, 503, 504:
 		summary = "provider unavailable"
 	}
+	if diagnostic.QuotaExhausted() {
+		summary = "API quota is exhausted or billing is disabled"
+	}
 	return agent.ProviderRequestError{Diagnostic: diagnostic, Summary: fmt.Sprintf("%s returned HTTP %d: %s", clean(label), response.StatusCode, summary)}
 }
 

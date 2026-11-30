@@ -116,7 +116,7 @@ export function localBrowser({ inspect } = {}) {
     frame.addEventListener('error', () => { if (entry.panel.contains(frame)) notice(entry, 'This app could not load in the preview. Try reloading, or open it in your browser.'); });
     frame.src = entry.url; entry.panel.replaceChildren(frame);
   }
-  async function load(entry) {
+  async function load(entry, focusSheet = false) {
     const generation = entry.generation = (entry.generation || 0) + 1;
     if (entry.kind === 'file') {
       entry.suspend?.();
@@ -133,7 +133,26 @@ export function localBrowser({ inspect } = {}) {
           previous.disabled = entry.page <= 1; next.disabled = entry.page >= view.pages;
           tools.append(previous, element('span', 'Page ' + entry.page + ' of ' + view.pages, 'hint'), next);
         }
-        if (entry.edit && view.kind === 'text' && !view.truncated) {
+        if (view.kind === 'table' && view.sheets?.length) {
+          entry.page = view.page;
+          const select = element('select', undefined, 'workbook-sheet-picker');
+          select.setAttribute('aria-label', 'Workbook sheet');
+          view.sheets.forEach((name, index) => {
+            const option = element('option', name);
+            option.value = String(index + 1);
+            select.append(option);
+          });
+          select.value = String(entry.page);
+          select.addEventListener('change', () => {
+            entry.page = Number(select.value);
+            void load(entry, true);
+          });
+          tools.append(select);
+          if (focusSheet) queueMicrotask(() => {
+            if (entry.id === selected) select.focus({ preventScroll: true });
+          });
+        }
+        if (entry.edit && view.kind === 'text' && view.editable !== false && !view.truncated) {
           const edit = element('button', 'Open in Canvas', 'quiet'); edit.type = 'button'; edit.onclick = () => entry.edit(view); tools.append(edit);
         }
         const original = entry.prepare ? entry.prepare(view) : previewContent(view);

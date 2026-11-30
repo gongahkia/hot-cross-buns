@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestStructuredContractRepairsOnceWithoutToolsOrAuthority(t *testing.T) {
@@ -30,6 +31,23 @@ func TestStructuredContractRepairsOnceWithoutToolsOrAuthority(t *testing.T) {
 	model = &scriptedModel{turns: []Turn{{Text: `not JSON`}, {Text: `not JSON`}}}
 	if _, err := CompleteStructured[decision](context.Background(), model, TurnRequest{}, contract, nil); !errors.Is(err, ErrStructuredOutput) {
 		t.Fatal(err)
+	}
+}
+
+func TestStructuredTraceRecordsValidationRejectionBeforeRetry(t *testing.T) {
+	var events []Event
+	ctx := WithStructuredTrace(context.Background(), func(event Event) { events = append(events, event) }, time.Now, 1)
+	model := &scriptedModel{turns: []Turn{{Text: `{"code":"unverified"}`}, {Text: `{"code":"expected"}`}}}
+	contract := OutputContract{Name: "fixture", Schema: json.RawMessage(`{"type":"object"}`)}
+	_, err := CompleteStructured(ctx, model, TurnRequest{}, contract, func(value map[string]string) error {
+		if value["code"] != "expected" {
+			return errors.New("private validation details")
+		}
+		return nil
+	})
+	if err != nil || len(events) != 4 || events[1].Outcome != "failed" || events[1].Failure == nil || events[1].Failure.Reason != "structured_validation" ||
+		events[2].Attempt != 2 || events[3].Outcome != "completed" || events[3].Failure != nil || events[1].Text != "" {
+		t.Fatalf("events = %+v, error = %v", events, err)
 	}
 }
 

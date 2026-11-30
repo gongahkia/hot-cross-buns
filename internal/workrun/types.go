@@ -73,8 +73,11 @@ func (p CodePolicy) HasCapability(name string) bool {
 
 // Request describes one bounded local work session.
 type Request struct {
-	changes       workchange.Recorder
-	UserRequestID string `json:"-"` // host-owned retained request identity for action receipts
+	resumeFilePolicy uint64
+	ResumeScope      string `json:"-"`
+	Resume           bool   `json:"-"`
+	changes          workchange.Recorder
+	UserRequestID    string `json:"-"` // host-owned retained request identity for action receipts
 	// OriginConversationID is supplied only after the application verifies an
 	// immutable dialogue task origin. Execution ownership remains ConversationID.
 	OriginConversationID  string `json:"-"`
@@ -296,7 +299,8 @@ type CodeDelegate func(context.Context, CodeRequest) (CodeResult, error)
 // Executor combines a provider-independent model with private workspace
 // allocation and artifact sealing.
 type Executor struct {
-	DeferredTools bool
+	DeferredTools       bool
+	DisableGuidedDrafts bool // isolate the open agent loop in evaluation
 	// PolicyRevision changes whenever trusted policy behavior changes.
 	PolicyRevision    string
 	Policies          []agent.PolicyRule

@@ -105,6 +105,7 @@ type TurnRequest struct {
 // Turn is a completed model response. Text may accompany tool calls; the loop
 // records it, invokes calls, then requests another turn.
 type Turn struct {
+	Timing       *ModelTiming    `json:"timing,omitempty"`
 	Usage        Usage           `json:"usage,omitempty"`
 	Text         string          `json:"text"`
 	ToolCalls    []ToolCall      `json:"tool_calls"`
@@ -177,6 +178,8 @@ const (
 	EventCompletionBlocked        EventKind = "completion_blocked"
 	EventSteeringApplied          EventKind = "steering_applied"
 	EventContextCompacted         EventKind = "context_compacted"
+	EventContextRejected          EventKind = "context_rejected"
+	EventGuidedFallback           EventKind = "guided_fallback"
 	EventToolSurfaceReduced       EventKind = "tool_surface_reduced"
 	EventCommandApprovalRequested EventKind = "command_approval_requested"
 	EventCommandApprovalResolved  EventKind = "command_approval_resolved"
@@ -193,6 +196,8 @@ const (
 // Event is intentionally structured so the UI, journal, and tests observe the
 // same behavior. Details is never used for unbounded raw model transcripts.
 type Event struct {
+	Timing             *ModelTiming        `json:"timing,omitempty"`
+	Failure            *FailureDiagnostic  `json:"failure,omitempty"`
 	Outcome            string              `json:"outcome,omitempty"`
 	ProviderDiagnostic *ProviderDiagnostic `json:"provider_diagnostic,omitempty"`
 	Attempt            int                 `json:"attempt,omitempty"`
@@ -233,6 +238,14 @@ type RunOptions struct {
 	InitialMessages  []Message
 	MaxSteps         int
 	OnEvent          EventSink
+	// WorkFeedback supplies bounded host observations without retaining them as
+	// user messages or granting any authority.
+	WorkFeedback func() string
+	// CompleteTurn lets a host workflow constrain model output while retaining
+	// the normal execution, budget and checkpoint lifecycle.
+	CompleteTurn func(context.Context, Model, TurnRequest) (Turn, error)
+	// FinalTurn can recognize a completed host workflow from committed results.
+	FinalTurn func([]Message) (Turn, error, bool)
 	// Steering receives developer instructions submitted while a native agent
 	// run is active. The runner consumes them only at model/tool boundaries.
 	Steering <-chan string

@@ -83,6 +83,8 @@ func NewScheduledTask(store *Store, jobID, policy string, check func() error) (*
 func ValidChoice(choice string) bool {
 	return choice == "once" || choice == "always" || choice == "full"
 }
+func (t *Task) PolicyRevision() uint64 { return t.epoch.Load() }
+
 func (t *Task) Check() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()

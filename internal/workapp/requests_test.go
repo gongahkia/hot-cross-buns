@@ -1,6 +1,7 @@
 package workapp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +14,42 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/actionlog"
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 )
+
+func TestStopIntentSurvivesProcessLossBeforeCancellationCompletes(t *testing.T) {
+	config, store := requestConfig(t, func(_, _, _ string, _ RunOptions) RunResult { return RunResult{} })
+	config.CanResumeWork = func(_, _, _, _ string) bool { return true }
+	config.Live = true
+	original := New(config)
+	now := time.Now()
+	options, _ := json.Marshal(RunOptions{Mode: "draft"})
+	retained, err := worksession.NewRequest("Prepare the draft", options, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boundary, err := store.ExecutionBoundary(original.conversation, retained)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retained.ExecutionBoundary = &boundary
+	retained.State = "running"
+	if err := original.saveRequests(worksession.RequestJournal{Version: 1, Requests: []worksession.Request{retained}}); err != nil {
+		t.Fatal(err)
+	}
+	original.activeRequest = retained.ID
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	original.cancel = cancel
+	original.interruptRun()
+	if ctx.Err() == nil {
+		t.Fatal("Stop did not cancel the live context")
+	}
+	config.StartConversationID = original.conversation
+	reopened := New(config)
+	queue := reopened.BridgeState().Queue
+	if len(queue) != 1 || !queue[0].Interrupted || queue[0].CanResume || queue[0].AutoResume {
+		t.Fatalf("stopped request offered resume: %+v", queue)
+	}
+}
 
 func TestInterruptedQueueCannotReplayUnconfirmedExternalAction(t *testing.T) {
 	runs := 0

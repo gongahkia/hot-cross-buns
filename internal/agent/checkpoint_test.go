@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCheckpointPauseResumeRetainsResultsWithoutReplayingEffects(t *testing.T) {
@@ -140,5 +141,49 @@ func TestCheckpointRestoresBudgetAndRejectsChangedLimits(t *testing.T) {
 	_, err = (Runner{Model: WithBudget(final, restored), Tools: []Tool{tool}}).Run(context.Background(), RunOptions{Task: "work", Checkpoint: &config})
 	if err != nil || restored.Usage().ModelRequests != 2 || restored.Usage().InputTokens != 14 {
 		t.Fatal(err, restored.Usage())
+	}
+}
+
+func TestCheckpointChargesAbandonedInferenceAndRejectsUncertainEffects(t *testing.T) {
+	config := CheckpointConfig{Directory: t.TempDir(), ID: "work", Scope: "bound"}
+	session, err := openCheckpoint(config, "binding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	pending := RunCheckpoint{State: "model_pending", NextStep: 2, Budget: &CheckpointBudget{Limits: Limits{ModelRequests: 5}, Usage: Usage{ModelRequests: 2, InputTokens: 17}}}
+	if err := session.save(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadCheckpointCandidate(config.Directory, config.ID, false); !errors.Is(err, ErrCheckpoint) {
+		t.Fatal("model-pending policy bypassed", err)
+	}
+	saved, err := ReadCheckpointCandidate(config.Directory, config.ID, true)
+	if err != nil || saved.Budget.Usage.ModelRequests != 3 || saved.Budget.Usage.UnknownRequests != 1 || saved.Budget.Usage.InputTokens != 17 {
+		t.Fatalf("wrong interrupted usage: %+v %v", saved.Budget, err)
+	}
+	pending.Budget.Limits.ModelRequests = 3
+	if err := session.save(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadCheckpointCandidate(config.Directory, config.ID, true); !errors.Is(err, ErrCheckpoint) {
+		t.Fatal("exhausted budget resumed", err)
+	}
+	pending.Budget.Limits = Limits{ModelRequests: 5, Tokens: 200}
+	if err := session.save(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadCheckpointCandidate(config.Directory, config.ID, true); !errors.Is(err, ErrCheckpoint) {
+		t.Fatal("unknown cost under a hard token cap resumed", err)
+	}
+	pending.Budget.Limits.Tokens = 0
+	pending.State = "tool_pending"
+	if err := session.save(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadCheckpointCandidate(config.Directory, config.ID, true); !errors.Is(err, ErrCheckpoint) {
+		t.Fatal("uncertain tool resumed", err)
 	}
 }

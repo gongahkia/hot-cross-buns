@@ -12,6 +12,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 )
@@ -507,7 +508,12 @@ func (m Model) finishConversationRoute(value conversationRouted) (tea.Model, tea
 		return m.startConversationRoute()
 	}
 	if value.Err != nil {
-		return m.failConversation(turn, "Couldn't respond to this message: "+value.Err.Error()+". Your original message is retained; no task was changed.")
+		reason := value.Err.Error()
+		var provider agent.ProviderRequestError
+		if errors.As(value.Err, &provider) && provider.Summary != "" {
+			reason = provider.Summary
+		}
+		return m.failConversation(turn, "Couldn't respond to this message: "+reason+". Your original message is retained; no task was changed.")
 	}
 	current := value.Request
 	current.Tasks = m.conversationTasks()

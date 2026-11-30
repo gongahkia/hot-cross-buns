@@ -36,7 +36,7 @@ type applicationState struct {
 	RequestedAt        string             `json:"requested_at,omitempty"`
 }
 
-func applicationContext(request Request) string {
+func applicationContext(request Request, compact bool) string {
 	provider := strings.TrimSpace(request.Provider)
 	if provider == "" {
 		provider = "not reported"
@@ -54,6 +54,9 @@ func applicationContext(request Request) string {
 		state.LocalTime = request.RequestedAt.In(time.Local).Format(time.RFC3339)
 	}
 	data, _ := json.MarshalIndent(state, "", "  ")
+	if compact {
+		return applicationStateHeader + string(data)
+	}
 	guide := productguide.Current()
 	return applicationGuide + "\n\n" + guide.ModelConnections + "\n\n" + guide.ModelAvailability + "\n\n" + applicationStateHeader + string(data)
 }

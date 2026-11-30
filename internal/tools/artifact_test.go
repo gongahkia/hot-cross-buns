@@ -63,6 +63,12 @@ func TestWorkFilesInspectModeHasNoMutationTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(source.Path(), "notes.txt"), []byte("source evidence"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(output.Path(), "notes.txt"), []byte("staged evidence"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	surface, err := WorkFiles(source, output, artifact.DefaultContract("report.md"), false)
 	if err != nil {
 		t.Fatal(err)
@@ -70,6 +76,13 @@ func TestWorkFilesInspectModeHasNoMutationTools(t *testing.T) {
 	for _, tool := range surface {
 		if name := tool.Definition().Name; strings.HasPrefix(name, "write_") || name == "artifact_status" {
 			t.Fatalf("inspect mode exposed %q", name)
+		}
+	}
+	read := toolNamed(t, surface, "read_file")
+	for _, c := range []struct{ path, want string }{{"notes.txt", "source evidence"}, {"source/notes.txt", "source evidence"}, {"output/notes.txt", "staged evidence"}} {
+		got := executeTool(t, read, `{"path":"`+c.path+`"}`)
+		if !strings.Contains(got, c.want) {
+			t.Fatalf("%s = %s, want %q", c.path, got, c.want)
 		}
 	}
 }

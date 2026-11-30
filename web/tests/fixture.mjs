@@ -129,9 +129,10 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
   }
   return {
     get url() {return app.url;}, payloads, workspace, seededChats, draftFile, historyCache: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns/cache/conversations-v1.sqlite'),
-    crashBackend() {
-      if (!app.backendProcessId) throw new Error("The fixture has no running backend");
-      process.kill(app.backendProcessId, "SIGKILL");
+    get backendProcessId() {return app.backendProcessId;},
+    crashBackend(pid = app.backendProcessId) {
+      if (!pid) throw new Error("The fixture has no running backend");
+      process.kill(pid, "SIGKILL");
     },
     async restart() { await app.close(); app=await startWeb(appOptions,0,voiceOptions); },
     block() { blocked = true; },

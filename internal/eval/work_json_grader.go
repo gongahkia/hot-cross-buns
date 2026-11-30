@@ -53,9 +53,17 @@ func validateStructuredGrader(g WorkGrader) error {
 		if g.Path == "" || g.Expected == "" {
 			return errors.New("file exclusion grader requires a path and non-empty text")
 		}
-	case "document_text_contains", "document_text_excludes":
+	case "document_text_contains", "document_text_excludes", "document_text_regex":
 		if g.Expected == "" || (!strings.EqualFold(filepath.Ext(g.Path), ".docx") && !strings.EqualFold(filepath.Ext(g.Path), ".pdf")) {
 			return errors.New("document text grader requires DOCX or PDF output and non-empty text")
+		}
+		if g.Kind == "document_text_regex" {
+			if len(g.Expected) > 1024 {
+				return errors.New("document text regex must fit within 1024 bytes")
+			}
+			if _, err := regexp.Compile(g.Expected); err != nil {
+				return fmt.Errorf("invalid document text regex: %w", err)
+			}
 		}
 	case "file_regex", "file_not_regex":
 		if g.Path == "" || len(g.Expected) == 0 || len(g.Expected) > 1024 {

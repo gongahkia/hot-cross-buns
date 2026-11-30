@@ -2,8 +2,9 @@ import { element } from './text.mjs';
 import { brandIcon, providerBrand, providerLabel, specialistBrand } from './brands.mjs';
 import { viewTransition } from './surface-motion.mjs';
 import { localModelsView } from './local-models.mjs';
+import { localEndpointView } from './local-endpoint.mjs';
 
-export function modelsView({ state, request, choose, local, providers, localRequest, assign }) {
+export function modelsView({ state, request, choose, local, providers, localRequest, assign, composeTeam }) {
   const root = element('section', undefined, 'models-dashboard');
   const overview = element('dl', undefined, 'view-facts models-overview');
   const tabs = element('div', undefined, 'models-tabs'); tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Model categories');
@@ -12,6 +13,7 @@ export function modelsView({ state, request, choose, local, providers, localRequ
   const footer = element('div',undefined,'review-actions');
   const buttons = new Map(), expanded = new Set(); let inventory, selected = 'orchestrator', busy = false, signature;
   let source = 'cloud', query = '', localPane;
+  const endpointPane = assign ? localEndpointView(assign) : null;
   const search = element('input'); search.type = 'search'; search.placeholder = 'Search models or providers'; search.setAttribute('aria-label', 'Search models or providers');
   const results = element('div'); results.setAttribute('aria-label', 'Orchestrator model catalog');
   search.addEventListener('input', () => { query = search.value; renderCatalog(); });
@@ -44,6 +46,7 @@ export function modelsView({ state, request, choose, local, providers, localRequ
       for (const model of available) results.append(modelRow(model, !!model.unavailable));
     }
     if (source === 'local') {
+      if (endpointPane) results.append(endpointPane);
       if (localRequest) {
         if (!localPane) { localPane = localModelsView({ request: localRequest }); void localPane.load(); }
         results.append(localPane.element);
@@ -89,6 +92,45 @@ export function modelsView({ state, request, choose, local, providers, localRequ
     }
     return row;
   }
+  function teamPicker() {
+    const panel = element('details', undefined, 'model-detail-row');
+    const form = element('form');
+    const choices = [
+      ['source_researcher', 'Source researcher'],
+      ['spreadsheet_analyst', 'Spreadsheet analyst'],
+      ['claim_verifier', 'Claim verifier'],
+    ];
+    const fields = choices.map(([name, title], index) => {
+      const label = element('label');
+      const check = element('input');
+      check.type = 'checkbox';
+      check.value = name;
+      check.checked = index < 2;
+      label.append(check, document.createTextNode(' ' + title));
+      form.append(label);
+      return check;
+    });
+    const start = element('button', 'Compose team request', 'primary');
+    const hint = element('p', 'Each specialist reviews the selected source with its assigned model. The main assistant combines their findings.', 'hint');
+    const error = element('p', '', 'issue');
+    error.setAttribute('role', 'status');
+    form.append(start, error);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const selected = fields.filter(field => field.checked).map(field => field.value);
+      if (selected.length < 2) {
+        error.textContent = 'Choose at least two specialists.';
+        return;
+      }
+      try {
+        composeTeam(selected);
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    });
+    panel.append(element('summary', 'Run a specialist team'), hint, form);
+    return panel;
+  }
   function render() {
     const current=state(), composer=current.composer;
     for(const row of body.querySelectorAll('details[data-agent]')) { if(row.open)expanded.add(row.dataset.agent);else expanded.delete(row.dataset.agent); }
@@ -97,6 +139,23 @@ export function modelsView({ state, request, choose, local, providers, localRequ
     body.setAttribute('aria-labelledby','models-tab-'+selected);body.replaceChildren();
     if(selected==='orchestrator') {
       body.append(heading('Allowed orchestrator models','The main assistant uses this model to coordinate and carry out your requests.'));
+      if (assign && inventory) {
+        const localOnly = inventory.inference_mode === 'local_only';
+        const setting = element('section', undefined, 'models-section-head');
+        setting.append(element('h4', localOnly ? 'Local Only is on' : 'Cloud inference is allowed'),
+          element('p', 'This setting applies to model requests across chat, Work, specialists, and memory.', 'hint'),
+          button(localOnly ? 'Allow cloud inference' : 'Use Local Only', async () => {
+            try {
+              await assign({ action: 'inference_mode', mode: localOnly ? 'allow_cloud' : 'local_only' });
+              if (!localOnly) source = 'local';
+              await load();
+            } catch (error) {
+              notice.textContent = error.message;
+              notice.hidden = false;
+            }
+          }));
+        body.append(setting);
+      }
       const sources = element('div', undefined, 'models-sources'); sources.setAttribute('role', 'group'); sources.setAttribute('aria-label', 'Orchestrator model source');
       for (const [id, label] of [['cloud', 'Cloud models'], ['local', 'On this computer']]) {
         const control = button(label, () => { source = id; query = ''; search.value = ''; render(); motion.reveal(); });
@@ -110,6 +169,7 @@ export function modelsView({ state, request, choose, local, providers, localRequ
     } else {
       const cli=selected==='cli';const agents=inventory?.agents?.filter(agent=>(agent.kind==='cli')===cli)||[];
       body.append(heading(cli?'CLI agents':'Native specialists',cli?'Configured for foreground tasks. CLI billing and sign-in are separate from the orchestrator.':'Specialists inherit the orchestrator unless an explicit model is assigned. Availability also depends on task scope.'));
+      if (!cli && composeTeam) body.append(teamPicker());
       if(!inventory)body.append(element('p','Loading model assignments…','hint'));
       else if(!agents.length)body.append(element('p',cli?'No CLI agents configured.':'No specialist assignments available.','hint'));
       for(const agent of agents)body.append(agentRow(agent));
@@ -121,7 +181,7 @@ export function modelsView({ state, request, choose, local, providers, localRequ
     const tab=button(label,()=>{selected=id;render();buttons.get(id).focus();motion.reveal();});tab.id='models-tab-'+id;tab.setAttribute('role','tab');tab.setAttribute('aria-controls',body.id);buttons.set(id,tab);tabs.append(tab);
     tab.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const values=[...buttons.values()],at=values.indexOf(tab),next=event.key==='Home'?0:event.key==='End'?values.length-1:(at+(event.key==='ArrowLeft'?-1:1)+values.length)%values.length;values[next].click();});
   }
-  async function load() { notice.hidden=true;root.setAttribute('aria-busy','true');try { const result=await request();inventory=result.inventory;if(!inventory)throw Error('Model assignments are unavailable. Refresh to try again.');if(selected==='orchestrator'&&source==='local'&&localPane)await localPane.load();render(); }catch(error){notice.textContent=error.message;notice.hidden=false;}finally{root.removeAttribute('aria-busy')} }
+  async function load() { notice.hidden=true;root.setAttribute('aria-busy','true');try { const result=await request();if(!inventory && result.inventory?.inference_mode==='local_only')source='local';inventory=result.inventory;if(!inventory)throw Error('Model assignments are unavailable. Refresh to try again.');if(selected==='orchestrator'&&source==='local'&&localPane)await localPane.load();render(); }catch(error){notice.textContent=error.message;notice.hidden=false;}finally{root.removeAttribute('aria-busy')} }
   footer.append(button('Refresh',()=>void load()));root.append(overview,tabs,notice,body,footer);render();
   return {element:root,load,update(){const current=state(),next=JSON.stringify([current.provider,current.model,current.composer]);if(signature!==next){signature=next;render();}}};
 }

@@ -11,20 +11,21 @@ import (
 // NativeProviderAction is finite host input. APIKey is save-only transient data,
 // never a display model, request journal, command argument or completion field.
 type NativeProviderAction struct {
-	Role        string               `json:"role,omitempty"`
-	MaxSteps    int                  `json:"max_steps,omitempty"`
-	Inherit     bool                 `json:"inherit,omitempty"`
-	AppOwned    bool                 `json:"app_owned,omitempty"`
-	ModelID     string               `json:"model_id,omitempty"`
-	OperationID string               `json:"operation_id,omitempty"`
-	Generation  string               `json:"generation,omitempty"`
-	RequestID   string               `json:"request_id"`
-	Action      string               `json:"action"`
-	Provider    string               `json:"provider,omitempty"`
-	ReviewID    string               `json:"review_id,omitempty"`
-	Input       *NativeProviderInput `json:"input,omitempty"`
-	ReplaceKey  bool                 `json:"replace_key,omitempty"`
-	APIKey      string               `json:"api_key,omitempty"`
+	InferenceMode string               `json:"inference_mode,omitempty"`
+	Role          string               `json:"role,omitempty"`
+	MaxSteps      int                  `json:"max_steps,omitempty"`
+	Inherit       bool                 `json:"inherit,omitempty"`
+	AppOwned      bool                 `json:"app_owned,omitempty"`
+	ModelID       string               `json:"model_id,omitempty"`
+	OperationID   string               `json:"operation_id,omitempty"`
+	Generation    string               `json:"generation,omitempty"`
+	RequestID     string               `json:"request_id"`
+	Action        string               `json:"action"`
+	Provider      string               `json:"provider,omitempty"`
+	ReviewID      string               `json:"review_id,omitempty"`
+	Input         *NativeProviderInput `json:"input,omitempty"`
+	ReplaceKey    bool                 `json:"replace_key,omitempty"`
+	APIKey        string               `json:"api_key,omitempty"`
 }
 type NativeProviderInput struct {
 	Model        string            `json:"model"`
@@ -51,6 +52,7 @@ type NativeProviderRow struct {
 	APIVersion  string            `json:"api_version"`
 }
 type NativeProviderReview struct {
+	Models           []string          `json:"models,omitempty"`
 	Role             string            `json:"role,omitempty"`
 	MaxSteps         int               `json:"max_steps,omitempty"`
 	Options          map[string]string `json:"options,omitempty"`
@@ -86,8 +88,9 @@ type NativeProviderResult struct {
 // NativeModelInventory contains configuration metadata, never executable paths,
 // credential values, native login files or private provider options.
 type NativeModelInventory struct {
-	Agents    []NativeAgentModel  `json:"agents"`
-	Providers []NativeProviderRow `json:"providers"`
+	InferenceMode string              `json:"inference_mode,omitempty"`
+	Agents        []NativeAgentModel  `json:"agents"`
+	Providers     []NativeProviderRow `json:"providers"`
 }
 type NativeAgentModel struct {
 	Name           string `json:"name"`

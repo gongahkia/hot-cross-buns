@@ -66,7 +66,14 @@ type nativeWorkBackend struct {
 	computer *agent.ComputerUse
 }
 
-func (b *nativeWorkBackend) ContextPolicy() agent.ContextPolicy { return agent.ContextFor(b.Model) }
+func (b *nativeWorkBackend) ContextPolicy() agent.ContextPolicy {
+	profile := agent.ContextFor(b.Model)
+	// The adapter adds the current clock after the runner compacts its request.
+	// Reserve its bytes conservatively, including a timestamp offset change.
+	clockBytes := len(modelClock(agent.TurnRequest{}).System) + 8
+	profile.MaxInput = max(1, profile.InputLimit()-clockBytes)
+	return profile
+}
 
 func (b *nativeWorkBackend) CompleteStream(ctx context.Context, request agent.TurnRequest, delta func(string)) (agent.Turn, error) {
 	request = modelClock(request)
@@ -336,7 +343,7 @@ func runWorkTask(arguments []string, in io.Reader, out io.Writer, modelFactory w
 		DesktopSession:       strings.TrimSpace(*desktopSession),
 		ApproveDesktop:       workDesktopApprover(*jsonOutput, in, out),
 	}
-	if *externalAgents {
+	if *externalAgents && !settings.LocalOnly() {
 		request.ExternalAgents = settings.ExternalAgents
 	}
 	if err := applyLearningContext(stateDir, &request); err != nil {

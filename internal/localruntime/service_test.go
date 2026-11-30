@@ -152,6 +152,35 @@ func mustRequest(method, url, body string) *http.Request {
 	r.Header.Set("Content-Type", "application/json")
 	return r
 }
+
+func TestRecallDownloadAndEmbeddingRoutes(t *testing.T) {
+	h := service(t)
+	h.start(t)
+	result := h.admit(t, "download", localmodel.RecallModelID)
+	if !result.Confirmed || result.Error != "" || result.Status.Receipt == nil {
+		t.Fatalf("recall download: %+v", result)
+	}
+	eventually(t, func() bool { return h.status(t).Receipt.Phase == "completed" })
+	client, err := localmodel.NewClient(h.binding.Endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vectors, err := client.Embed(context.Background(), localmodel.RecallTag, []string{"one", "two"})
+	if err != nil || len(vectors) != 2 || len(vectors[0]) != 2 {
+		t.Fatalf("embedding: %v %v", vectors, err)
+	}
+	if _, ok := localmodel.Resolve(localmodel.RecallTag); ok {
+		t.Fatal("embedding model leaked into the chat catalog")
+	}
+	for _, route := range []string{"/api/chat", "/v1/chat/completions"} {
+		if code, _ := h.http(t, route, `{"model":"embeddinggemma:latest"}`); code != http.StatusForbidden {
+			t.Fatalf("embedding tag accepted by %s: %d", route, code)
+		}
+	}
+	if code, _ := h.http(t, "/api/embed", `{"model":"qwen3:1.7b"}`); code != http.StatusForbidden {
+		t.Fatalf("chat tag accepted by embedding route: %d", code)
+	}
+}
 func TestReviewedLifecycleIsIsolatedAndSingleUse(t *testing.T) {
 	t.Setenv("HCB_TEST_SECRET", "must-not-reach-child")
 	h := service(t)
@@ -182,11 +211,14 @@ func TestReviewedLifecycleIsIsolatedAndSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	var launch struct {
-		PID           int
-		Cloud, Secret string
+		PID                    int
+		Cloud, Secret, Context string
 	}
-	if json.Unmarshal(data, &launch) != nil || launch.PID <= 1 || launch.Cloud != "1" || launch.Secret != "" {
+	if json.Unmarshal(data, &launch) != nil || launch.PID <= 1 || launch.Cloud != "1" || launch.Secret != "" || launch.Context != fmt.Sprint(localmodel.ManagedContextWindow) {
 		t.Fatalf("bad child environment %s", data)
+	}
+	if got := localmodel.ManagedContext(h.binding.Endpoint); got != localmodel.ManagedContextWindow {
+		t.Fatalf("managed context = %d", got)
 	}
 	if code, _ := h.http(t, "/api/version", ""); code != 200 {
 		t.Fatal(code)
@@ -206,6 +238,9 @@ func TestReviewedLifecycleIsIsolatedAndSingleUse(t *testing.T) {
 		t.Fatal(got.Error)
 	}
 	eventually(t, func() bool { return h.status(t).State == "stopped" })
+	if got := localmodel.ManagedContext(h.binding.Endpoint); got != 0 {
+		t.Fatalf("stopped runtime still reported context = %d", got)
+	}
 	if processAlive(launch.PID) {
 		t.Fatal("owned child still running")
 	}

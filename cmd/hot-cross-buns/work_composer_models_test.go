@@ -54,6 +54,7 @@ func TestComposerModelsOmitUnconfiguredSavedSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := config.Default()
+	settings.InferenceMode = "allow_cloud"
 	settings.Defaults = config.Defaults{Provider: "opencode", Model: "kimi-k2.7-code"}
 	if err := store.Save(settings); err != nil {
 		t.Fatal(err)
@@ -91,6 +92,7 @@ func TestSavedCloudModelsRemainSelectableAfterSwitchingProviders(t *testing.T) {
 	b := nativeProviderFixture(t)
 	t.Setenv("OPENAI_API_KEY", "saved-model-fixture")
 	settings, _ := b.settings.Load()
+	settings.InferenceMode = "allow_cloud"
 	settings.Defaults = config.Defaults{Provider: "openai", Model: "custom-first"}
 	if err := b.settings.Save(settings); err != nil {
 		t.Fatal(err)

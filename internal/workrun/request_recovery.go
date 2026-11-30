@@ -2,7 +2,6 @@ package workrun
 
 import (
 	"cmp"
-	"context"
 	"errors"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
@@ -16,10 +15,16 @@ func classifyRequestRecovery(err error, readOnly bool) *worksession.RequestRecov
 	if errors.Is(err, agent.ErrBudget) {
 		return &worksession.RequestRecovery{Kind: "work_budget", Summary: "This request exhausted its execution budget.", Repair: "Inspect retained work and remaining limits before reviewing any additional work."}
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return &worksession.RequestRecovery{Kind: "execution_timeout", RetrySafe: false, Summary: "Execution reached its time limit; retained work may be partially complete.", Repair: "Inspect completed steps, outputs and action receipts before preparing additional work. A fresh scope and remaining-budget review is required; do not repeat uncertain effects."}
+	if agent.IsTimeout(err) {
+		return &worksession.RequestRecovery{Kind: "execution_timeout", RetrySafe: false, Summary: "A deadline expired. Retained work may be partially complete.", Repair: "Inspect completed steps, outputs and action receipts before preparing additional work. A fresh scope and remaining-budget review is required; do not repeat uncertain effects."}
 	}
 	diagnostic := agent.ProviderDiagnosticFrom(err)
+	var empty agent.EmptyModelOutput
+	if errors.As(err, &empty) {
+		return &worksession.RequestRecovery{Kind: "empty_model_output", RetrySafe: readOnly,
+			Summary: "The selected provider returned no visible answer or usable tool call.",
+			Repair:  "Inspect the retained output and the model's response limits before reviewing another attempt."}
+	}
 	if diagnostic != nil && diagnostic.Transport == "cli" {
 		return &worksession.RequestRecovery{Kind: "worker_unavailable", RetrySafe: readOnly, Summary: "A configured CLI worker failed; its retained work remains available for inspection.", Repair: "Inspect the worker output and repair its original CLI setup. Preserve completed steps and original scope; any uncertain external action needs reconciliation before a reviewed retry."}
 	}
@@ -34,11 +39,12 @@ func classifyRequestRecovery(err error, readOnly bool) *worksession.RequestRecov
 			classification = 401
 		case "permission_error", "model_not_found":
 			classification = 403
-		case "insufficient_quota", "billing_hard_limit_reached":
-			classification = 402
 		case "rate_limit_error", "rate_limit_exceeded":
 			classification = 429
 		}
+	}
+	if diagnostic != nil && diagnostic.QuotaExhausted() {
+		classification = 402
 	}
 	switch classification {
 	case 401:

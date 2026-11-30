@@ -14,6 +14,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/gongahkia/hot-cross-buns/internal/config"
+	"github.com/gongahkia/hot-cross-buns/internal/localmodel"
 	"github.com/gongahkia/hot-cross-buns/internal/workapp"
 )
 
@@ -176,7 +177,10 @@ func TestWorkTUIManagesLocalModelsAndUsesSelectionThroughService(t *testing.T) {
 	key("down")
 	key("enter")
 	waitView("General Work")
-	for range 5 {
+	for _, model := range localmodel.Catalog() {
+		if model.ID == "qwen2.5-coder-0.5b" {
+			break
+		}
 		key("down")
 	}
 	waitView("Qwen2.5-Coder 0.5B")

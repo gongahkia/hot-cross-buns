@@ -71,10 +71,14 @@ func (m *Model) restoreRequests() {
 	changed := false
 	for i := range j.Requests {
 		r := &j.Requests[i]
-		if r.State == "running" {
+		wasRunning := r.State == "running"
+		if wasRunning {
 			r.State, r.UpdatedAt = "interrupted", time.Now().UTC()
 			r.Issue = "The session ended before completion was confirmed. Check retained work before sending again."
 			changed = true
+			if r.StopRequested {
+				r.Issue = "The session disconnected while stopping this request. Check retained work before retrying."
+			}
 		}
 		if r.Plan != nil {
 			if r.State == "queued" && r.Plan.Phase == "revising" && r.Plan.Edit != nil {
@@ -106,11 +110,17 @@ func (m *Model) restoreRequests() {
 			m.requestsIssue = "Couldn't restore the settings of a retained message."
 			return
 		}
-		m.queue = append(m.queue, queuedRun{id: r.Edit, prompt: r.Text, options: retainedRunOptions(options), requestID: r.ID, interrupted: r.State == "interrupted"})
+		item := m.restoredRequest(*r, options)
+		item.autoResume = wasRunning && item.resume
+		m.queue = append(m.queue, item)
 		m.queueSequence = max(m.queueSequence, r.Edit)
 	}
 	if changed {
-		_ = m.saveRequests(j)
+		if err := m.saveRequests(j); err != nil {
+			for i := range m.queue {
+				m.queue[i].autoResume = false
+			}
+		}
 	}
 	if m.requestsIssue == "" {
 		for _, r := range m.requests.Requests {
@@ -120,6 +130,27 @@ func (m *Model) restoreRequests() {
 		}
 	}
 	m.requestsRecovered = len(m.queue) > 0
+}
+
+func (m Model) restoredRequest(r worksession.Request, options RunOptions) queuedRun {
+	return queuedRun{id: r.Edit, prompt: r.Text, options: retainedRunOptions(options), requestID: r.ID, interrupted: r.State == "interrupted",
+		resume: r.State == "interrupted" && !r.StopRequested && r.ExecutionBoundary != nil && m.config.CanResumeWork != nil && m.config.CanResumeWork(m.source, m.conversation, r.ID, r.Text)}
+}
+
+func (m *Model) retainStopRequest() {
+	if m.activeRequest == "" || !m.retainsRequests() {
+		return
+	}
+	j := m.requests
+	j.Requests = append([]worksession.Request(nil), j.Requests...)
+	for i := range j.Requests {
+		r := &j.Requests[i]
+		if r.ID == m.activeRequest && r.State == "running" && r.Plan == nil {
+			r.StopRequested, r.UpdatedAt = true, time.Now().UTC()
+			_ = m.saveRequests(j)
+			return
+		}
+	}
 }
 
 // persistQueue commits the whole edit/reorder/removal before exposing it. Its
@@ -275,17 +306,29 @@ func (m *Model) admitRun(prompt string, options RunOptions) (func(), error) {
 			release()
 			return nil, err
 		}
-		retry, err := worksession.NewRequest(prompt, prior.Options, time.Now())
-		if err != nil {
-			release()
-			return nil, err
+		if options.ResumeCheckpoint {
+			if prior.StopRequested || prior.ExecutionBoundary == nil || prior.Text != prompt || m.config.CanResumeWork == nil ||
+				!reflect.DeepEqual(retainedRunOptions(options), retainedRunOptions(boundOptions)) ||
+				!m.config.CanResumeWork(m.source, m.conversation, prior.ID, prior.Text) {
+				release()
+				return nil, errors.New("the exact interrupted request or its checkpoint is unavailable")
+			}
+		} else {
+			retry, err := worksession.NewRequest(prompt, prior.Options, time.Now())
+			if err != nil {
+				release()
+				return nil, err
+			}
+			retry.RetryOf = prior.ID
+			prior.State, prior.UpdatedAt = "retried", time.Now().UTC()
+			j.Requests = append(j.Requests, retry)
+			index = len(j.Requests) - 1
 		}
-		retry.RetryOf = prior.ID
-		prior.State, prior.UpdatedAt = "retried", time.Now().UTC()
-		j.Requests = append(j.Requests, retry)
-		index = len(j.Requests) - 1
+	} else if options.ResumeCheckpoint {
+		release()
+		return nil, errors.New("select an interrupted request")
 	}
-	if j.Requests[index].Plan == nil {
+	if j.Requests[index].Plan == nil && !options.ResumeCheckpoint {
 		boundary, err := m.config.SessionStore.ExecutionBoundary(m.conversation, j.Requests[index])
 		if err != nil {
 			release()
@@ -336,6 +379,16 @@ func (m *Model) finishRequest(value runDone, stopped bool) {
 			m.activeRequest = ""
 			return
 		}
+		if value.ResumeRejected && !stopped {
+			r.State, r.Issue, r.UpdatedAt = "interrupted", value.Error, time.Now().UTC()
+			var options RunOptions
+			if json.Unmarshal(r.Options, &options) == nil {
+				item := m.restoredRequest(*r, options)
+				item.resume = false
+				m.queue = append([]queuedRun{item}, m.queue...)
+			}
+			break
+		}
 		r.Recovery = value.Recovery
 		r.State = "completed"
 		if value.Error != "" {
@@ -377,7 +430,11 @@ func (m Model) runQueued(index int) (tea.Model, tea.Cmd) {
 	m.messages = append(m.messages, message{role: "You", text: next.prompt, createdAt: time.Now().UTC(), replyToUpdateID: next.options.ReplyToUpdateID})
 	m.running = true
 	m.status = "Working…"
-	next.options.PreviousArtifacts = m.previousArtifactPaths()
+	if next.options.ResumeCheckpoint {
+		m.status = "Resuming work…"
+	} else {
+		next.options.PreviousArtifacts = m.previousArtifactPaths()
+	}
 	return m.startWork(m.source, m.conversation, next.prompt, next.options)
 }
 

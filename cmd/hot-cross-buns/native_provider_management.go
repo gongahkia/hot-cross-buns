@@ -29,6 +29,7 @@ type nativeProviderReview struct {
 	expires    time.Time
 }
 type nativeProviderBackend struct {
+	endpointReview    *localEndpointReview
 	specialistReview  *nativeSpecialistReview
 	mu                sync.Mutex
 	settings          config.Store
@@ -232,6 +233,22 @@ func (b *nativeProviderBackend) Apply(a modelcatalog.NativeProviderAction) (resu
 	}
 	if a.Action == "specialist_review" || a.Action == "specialist_save" {
 		return b.specialistAction(a)
+	}
+	if a.Action == "endpoint_review" || a.Action == "endpoint_save" {
+		return b.endpointAction(a)
+	}
+	if a.Action == "inference_mode" {
+		if a.InferenceMode != "local_only" && a.InferenceMode != "allow_cloud" {
+			return fail("Choose Local Only or allow cloud inference.")
+		}
+		if err := b.settings.Update(func(settings *config.Settings) error {
+			settings.InferenceMode = a.InferenceMode
+			return nil
+		}); err != nil {
+			return fail("Could not save the inference policy.")
+		}
+		r.Confirmed, r.Changed = true, true
+		return r
 	}
 	if a.Action == "local_status" {
 		return b.localStatus(a)

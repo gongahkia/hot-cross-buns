@@ -66,11 +66,14 @@ export function ownedProcesses(processes, roots, previous = new Map()) {
 
 export function localServers({ run = execute, now = Date.now, uid = process.getuid?.(), roots = () => [] } = {}) {
   let cached, pending, checked = -Infinity, rootKey = '', known = new Map();
-  return async ({ fresh = false } = {}) => {
+  return async function observeServers({ fresh = false } = {}) {
     const rootIDs = [...new Set(roots().filter(pid => Number.isSafeInteger(pid) && pid > 0))].sort((a,b) => a-b);
     const key = rootIDs.join(',');
     if (!fresh && rootKey === key && now() - checked < 5000 && cached) return cached;
-    if (pending) { await pending; return fresh ? observe() : cached; }
+    if (pending) {
+      await pending;
+      return rootKey === key ? cached : observeServers({ fresh });
+    }
     return observe();
     async function observe() {
       pending = (async () => {

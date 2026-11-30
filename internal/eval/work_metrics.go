@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/telemetry"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 )
 
@@ -120,5 +121,20 @@ func WorkSummary(report WorkExperiment) string {
 		recovery[trial.Transaction.Recovery.State]++
 		external[trial.Transaction.ExternalActions.State]++
 	}
-	return fmt.Sprintf("%s: %d/%d scored trials; %d cases pass at least once; %d cases pass every trial.\nSplit: %s. Grading categories: %v\nExecution outcomes: %v\nTransaction: history=%v verification=%v delivery=%v recovery=%v external_actions=%v\nRequests: %d (%d without token usage); retries: %d; tool-surface fallbacks: %d; interventions: %d; tool failures: %d.\nArtifact checks: %d (%d failed); unsupported exact quotations: %d; semantic entailment is not scored by quote matching.\nReported tokens: %d input, %d output; total latency: %d ms; cost: unknown.\nScripted: %t; delegation: %t; baseline without goal state: %t; provider/model: %s/%s; harness: %s; disabled roles: %v.\n", report.ID, report.Passed, report.Total, report.CasesAtLeastOne, report.CasesAll, report.Split, report.Categories, report.Outcomes, history, verification, delivery, recovery, external, usage.ModelRequests, usage.UnknownRequests, retries, fallbacks, interventions, tools, checks, failed, unsupported, usage.InputTokens, usage.OutputTokens, latency, report.Scripted, report.Delegation, report.BaselineNoGoal, report.Provider, report.Model, report.Harness, report.DisabledRoles)
+	var output strings.Builder
+	fmt.Fprintf(&output, "%s: %d/%d scored trials; %d cases pass at least once; %d cases pass every trial.\nSplit: %s. Grading categories: %v\nExecution outcomes: %v\nTransaction: history=%v verification=%v delivery=%v recovery=%v external_actions=%v\nRequests: %d (%d without token usage); retries: %d; tool-surface fallbacks: %d; interventions: %d; tool failures: %d.\nArtifact checks: %d (%d failed); unsupported exact quotations: %d; semantic entailment is not scored by quote matching.\nReported tokens: %d input, %d output; total latency: %d ms; cost: unknown.\nScripted: %t; delegation: %t; baseline without goal state: %t; provider/model: %s/%s; harness: %s; disabled roles: %v.\n", report.ID, report.Passed, report.Total, report.CasesAtLeastOne, report.CasesAll, report.Split, report.Categories, report.Outcomes, history, verification, delivery, recovery, external, usage.ModelRequests, usage.UnknownRequests, retries, fallbacks, interventions, tools, checks, failed, unsupported, usage.InputTokens, usage.OutputTokens, latency, report.Scripted, report.Delegation, report.BaselineNoGoal, report.Provider, report.Model, report.Harness, report.DisabledRoles)
+	header := false
+	for _, trial := range report.Trials {
+		if trial.Status == "passed" {
+			continue
+		}
+		if diagnostics := telemetry.SummarizeWork(trial.Spans).Summary(); diagnostics != "" {
+			if !header {
+				output.WriteString("\nFailure diagnostics\n")
+				header = true
+			}
+			fmt.Fprintf(&output, "%s (%s, %d ms)\n  %s\n", trial.ID, trial.ExecutionCategory, trial.DurationMS, diagnostics)
+		}
+	}
+	return output.String()
 }

@@ -135,7 +135,8 @@ export class FileStore {
   async view(ref, metadata, version) {
     const selected = version || metadata.current, bytes = await this.contents(ref, metadata, selected);
     let draft; try { draft = JSON.parse((await readBoundedFile(this.directory(ref), "draft.json")).toString()); } catch (error) { if (error.code !== "ENOENT") throw error; }
-    return { id: this.identity(ref), name: metadata.name, current: metadata.current, revision: selected, versions: metadata.versions, ...inspectContent(metadata.name, bytes), draft: draft?.revision === metadata.current && selected === metadata.current ? draft.edit : undefined, staleDraft: draft && draft.revision !== metadata.current ? draft.revision : undefined };
+    const content = inspectContent(metadata.name, bytes, { retainedOutput: ref.kind === "output" });
+    return { id: this.identity(ref), name: metadata.name, current: metadata.current, revision: selected, versions: metadata.versions, ...content, draft: draft?.revision === metadata.current && selected === metadata.current ? draft.edit : undefined, staleDraft: draft && draft.revision !== metadata.current ? draft.revision : undefined };
   }
   request(request, source) {
     validateFileRequest(request); const id = this.identity(request.ref);

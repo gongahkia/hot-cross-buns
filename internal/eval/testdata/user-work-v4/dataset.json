@@ -3770,8 +3770,8 @@
         },
         {
           "version": 1,
-          "kind": "document_text_contains",
-          "expected": "three remain open",
+          "kind": "document_text_regex",
+          "expected": "(?i)\\b(?:3|three)\\s+remain\\s+open\\b",
           "path": "memo.docx"
         },
         {

@@ -40,7 +40,7 @@ func TestApplicationContextIncludesOnlyDisplaySafeRunState(t *testing.T) {
 		OAuthAccountPins: map[string]string{"calendar": "account-pin-must-not-leak"},
 		WebOrigins:       []string{"https://private-endpoint-must-not-leak.example"},
 		Images:           []agent.Image{{Data: []byte("attachment-content-must-not-leak")}},
-	})
+	}, false)
 	state := readApplicationState(t, prompt)
 	for key, expected := range map[string]any{
 		"platform": runtime.GOOS, "provider_model": "team-gateway/routed-model",
@@ -68,7 +68,7 @@ func TestApplicationContextIncludesOnlyDisplaySafeRunState(t *testing.T) {
 }
 
 func TestApplicationContextDoesNotGuessMissingConfiguration(t *testing.T) {
-	state := readApplicationState(t, applicationContext(Request{}))
+	state := readApplicationState(t, applicationContext(Request{}, true))
 	if state["provider_model"] != "not reported" {
 		t.Fatalf("missing provider/model was guessed: %v", state["provider_model"])
 	}
@@ -131,7 +131,7 @@ func TestConversationReceivesCurrentAppKnowledgeAfterModelChange(t *testing.T) {
 
 func TestApplicationUsesTerminalIdentity(t *testing.T) {
 	t.Setenv("HOT_CROSS_BUNS_UI_FRONTEND", "terminal")
-	prompt := applicationContext(Request{Provider: "fixture/current"})
+	prompt := applicationContext(Request{Provider: "fixture/current"}, false)
 	if strings.Contains(prompt, "Electron") || !strings.Contains(prompt, "OpenCode-derived") || !strings.Contains(prompt, "Ctrl+P opens searchable commands") {
 		t.Fatal("application help did not describe the terminal")
 	}

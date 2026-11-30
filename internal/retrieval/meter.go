@@ -16,6 +16,12 @@ type metered struct {
 
 func Meter(embedder Embedder, stateDir string) Embedder { return metered{embedder, stateDir} }
 func (m metered) ID() string                            { return m.embedder.ID() }
+func (m metered) embedQuery(ctx context.Context, query string) ([][]float32, error) {
+	return m.account(ctx, []string{query}, func() ([][]float32, error) {
+		return searchEmbedding(ctx, m.embedder, query)
+	})
+}
+
 func (m metered) Embed(ctx context.Context, input []string) ([][]float32, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -35,6 +41,15 @@ func (m metered) Embed(ctx context.Context, input []string) ([][]float32, error)
 	if len(input) == 0 {
 		return m.embedder.Embed(ctx, input)
 	}
+	return m.account(ctx, input, func() ([][]float32, error) {
+		return m.embedder.Embed(ctx, input)
+	})
+}
+
+func (m metered) account(ctx context.Context, input []string, call func() ([][]float32, error)) ([][]float32, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s, err := usage.Open(m.state)
 	if err != nil {
 		return nil, err
@@ -47,7 +62,7 @@ func (m metered) Embed(ctx context.Context, input []string) ([][]float32, error)
 	if err != nil {
 		return nil, err
 	}
-	vectors, err := m.embedder.Embed(ctx, input)
+	vectors, err := call()
 	// Embedding adapters do not all report tokens. Keep the input-byte
 	// reservation explicitly estimated rather than inventing provider usage.
 	return vectors, errors.Join(err, r.Finish(0, false, err != nil, nil))

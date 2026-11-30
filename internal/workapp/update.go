@@ -972,6 +972,7 @@ func (m *Model) interruptRun() {
 		return
 	}
 	m.cancelling = true
+	m.retainStopRequest()
 	m.cancel()
 	m.status = "Stopping the current run; retaining evidence…"
 }

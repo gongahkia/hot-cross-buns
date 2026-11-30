@@ -31,6 +31,7 @@ import (
 )
 
 type RunResult struct {
+	ResumeRejected  bool
 	Recovery        *worksession.RequestRecovery
 	AppScreen       *ControlScreen
 	AppScreenFamily string
@@ -133,6 +134,7 @@ type BundleActionRequest struct {
 // one prompt. They configure Hot Cross Buns and bound its internal Code specialist;
 // they are never editable by the manager model itself.
 type RunOptions struct {
+	ResumeCheckpoint        bool   `json:"-"`
 	RuntimeRequestID        string `json:"-"`
 	DialogueParent          string `json:"DialogueParent,omitempty"`
 	DialogueTurn            string `json:"DialogueTurn,omitempty"`
@@ -201,6 +203,7 @@ type Config struct {
 	ReviewQueue              func(suggestion.QueueAction) suggestion.QueueResult
 	PersonalMemory           func(personalization.CatalogAction) personalization.CatalogResult
 	NativeProviders          func(modelcatalog.NativeProviderAction) modelcatalog.NativeProviderResult
+	CanResumeWork            func(source, conversation, id, text string) bool
 	ReviewRequestAccess      func(worksession.Request, []string) (RequestAccessReview, error)
 	CaptureConversationInput func(ConversationInput) (ConversationInput, error)
 	RouteConversation        func(context.Context, workrun.ConversationRequest, ConversationInput) (workrun.ConversationDecision, error)
@@ -388,6 +391,8 @@ type queuedRun struct {
 	options     RunOptions
 	requestID   string
 	interrupted bool
+	resume      bool
+	autoResume  bool
 }
 
 type pendingBundleAction struct {

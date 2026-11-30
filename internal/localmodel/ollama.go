@@ -34,6 +34,7 @@ type InstalledModel struct {
 	Size          int64
 	SizeKnown     bool
 	Digest        string
+	ResidentRAM   uint64
 }
 
 // Progress describes one pull status update. Its content is supplied by the
@@ -384,6 +385,7 @@ func (c Client) Running(ctx context.Context) ([]InstalledModel, error) {
 			ContextLength int    `json:"context_length"`
 			Name          string `json:"name"`
 			Size          *int64 `json:"size"`
+			SizeVRAM      *int64 `json:"size_vram"`
 			Digest        string `json:"digest"`
 		} `json:"models"`
 	}
@@ -398,7 +400,7 @@ func (c Client) Running(ctx context.Context) ([]InstalledModel, error) {
 	}
 	result := make([]InstalledModel, 0, len(payload.Models))
 	for _, m := range payload.Models {
-		if m.Name == "" || len(m.Name) > 512 || len(m.Digest) > 128 || m.Size != nil && *m.Size < 0 || strings.ContainsAny(m.Name+m.Digest, "\r\n") {
+		if m.Name == "" || len(m.Name) > 512 || len(m.Digest) > 128 || m.Size != nil && *m.Size < 0 || m.SizeVRAM != nil && *m.SizeVRAM < 0 || strings.ContainsAny(m.Name+m.Digest, "\r\n") {
 			return nil, errors.New("invalid loaded model metadata")
 		}
 		if m.ContextLength < 0 || m.ContextLength > 4*1024*1024 {
@@ -408,6 +410,9 @@ func (c Client) Running(ctx context.Context) ([]InstalledModel, error) {
 		if m.Size != nil {
 			entry.Size = *m.Size
 			entry.SizeKnown = true
+			if m.SizeVRAM != nil && *m.SizeVRAM <= *m.Size {
+				entry.ResidentRAM = uint64(*m.Size - *m.SizeVRAM)
+			}
 		}
 		result = append(result, entry)
 	}

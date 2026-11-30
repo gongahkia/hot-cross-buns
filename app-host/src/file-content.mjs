@@ -23,7 +23,7 @@ export function parseTable(text, delimiter = ",") {
 export function encodeTable(rows, delimiter = ",", newline = "\n") {
   return rows.map(row => row.map(value => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value).join(delimiter)).join(newline) + newline;
 }
-export function inspectContent(name, bytes) {
+export function inspectContent(name, bytes, { retainedOutput = false } = {}) {
   const extension = extname(name).slice(1).toLowerCase();
   if (["docx", "xlsx", "pptx"].includes(extension)) return inspectOffice(extension, bytes);
   if (["png", "jpg", "jpeg", "webp"].includes(extension)) {
@@ -35,10 +35,28 @@ export function inspectContent(name, bytes) {
     if (!bytes.subarray(0,1024).includes(Buffer.from("%PDF-"))) throw new Error("This file is not a valid PDF.");
     return { kind: "pdf", editable: false, data: bytes.toString("base64") };
   }
-  if (!textExtensions.has(extension) && !["csv", "tsv"].includes(extension)) return { kind: "unsupported", editable: false, notice: "Preview is unavailable for this format. You can export the original file." };
-  const text = decode(bytes);
-  if (text.includes("\0")) throw new Error("Binary content cannot be opened in the text editor.");
-  if (["csv", "tsv"].includes(extension)) return { kind: "table", editable: true, rows: parseTable(text, extension === "tsv" ? "\t" : ",") };
+  const patch = extension === "patch" || extension === "diff";
+  const table = extension === "csv" || extension === "tsv";
+  const knownText = textExtensions.has(extension) || table;
+  const unsupported = { kind: "unsupported", editable: false, notice: "Preview is unavailable for this format. You can export the original file." };
+  if (!knownText && !patch && !retainedOutput) return unsupported;
+  let text;
+  try {
+    text = decode(bytes);
+    if (text.includes("\0")) throw new Error("Binary content cannot be opened in the text editor.");
+  } catch (error) {
+    if (knownText) throw error;
+    return unsupported;
+  }
+  if (!knownText) return { kind: "text", editable: false, text, language: patch ? "diff" : "text" };
+  if (table) {
+    try {
+      return { kind: "table", editable: true, rows: parseTable(text, extension === "tsv" ? "\t" : ",") };
+    } catch (error) {
+      if (!retainedOutput) throw error;
+      return { kind: "text", editable: false, text, language: extension };
+    }
+  }
   return { kind: ["md", "markdown"].includes(extension) ? "markdown" : "text", editable: true, text, language: extension };
 }
 export function applyContent(name, bytes, edit) {

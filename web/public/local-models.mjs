@@ -122,6 +122,18 @@ export function localModelsView({ request }) {
     body.append(facts);
     if (status.issue || status.selection_block) body.append(element('p', status.issue || status.selection_block, 'hint'));
     if (!appOwned) body.append(element('p', 'This source uses your configured endpoint. Other runtime processes and model stores are read-only here.', 'hint'));
+    if (appOwned && status.installed_known) {
+      const installed = status.installed?.some(model => model.tag === 'embeddinggemma:latest');
+      const recall = element('section', undefined, 'view-section local-model-row');
+      recall.append(element('strong', 'Enhanced local recall'),
+        element('p', installed ? 'EmbeddingGemma installed. Memory uses it when Local recall is selected.' : 'EmbeddingGemma · 622 MB for finding relevant saved context by meaning.', 'hint'));
+      if (!installed) {
+        const download = button('Review recall download', () => perform({ action: 'runtime_review_download', model_id: 'embeddinggemma' }), 'download');
+        download.disabled = runtime?.state !== 'running' || !!runtime?.active || !!runtimeReview || !!review || ['prepared', 'working', 'uncertain'].includes(runtime?.receipt?.phase);
+        recall.append(download);
+      }
+      body.append(recall);
+    }
     if (receipt) {
       const summary = element('details', undefined, 'view-section');
       summary.append(element('summary', 'Last selection · ' + receipt.phase), element('p', receipt.tag));

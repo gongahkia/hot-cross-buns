@@ -49,6 +49,19 @@ func TestPreviewFileSummarizesCSVAndBoundsText(t *testing.T) {
 	}
 }
 
+func TestPreviewFileUsesUTF8ForUnrecognizedMediaTypes(t *testing.T) {
+	file := File{Path: "changes.patch", MediaType: "application/octet-stream"}
+	text := "+Résumé\n"
+	if preview := previewFile(file, []byte(text)); preview.Kind != "text" || preview.Content != text {
+		t.Fatalf("text preview = %#v", preview)
+	}
+	for _, contents := range [][]byte{{0xff}, {0x00}} {
+		if preview := previewFile(file, contents); preview.Kind != "binary" || preview.Content != "" {
+			t.Fatalf("binary preview = %#v", preview)
+		}
+	}
+}
+
 func TestSelectedPreviewKeepsBundleVerificationAndRejectsUnknownFiles(t *testing.T) {
 	bundlePath, _ := sealedBundleFixture(t)
 	bundle, err := OpenBundle(bundlePath)

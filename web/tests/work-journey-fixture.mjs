@@ -5,7 +5,11 @@ import { fixture } from './fixture.mjs';
 
 export const journeyPrompts = {
   understanding: 'What does the second page of brief.pdf say? Run the document understanding fixture.',
+  diagnostics: 'Read the second page of brief.pdf. Run the diagnostic feedback fixture.',
+  extraction: 'Quick extraction: Turn alpha.txt into inventory.json with fields entries.',
+  text: 'Generate report.txt and companion text files. Run the text files fixture.',
   document: 'Create a DOCX report called handover.docx. Run the document creation fixture.',
+  grounded: 'Grounded draft: Read brief.pdf and create handover.docx about page two.',
   pdf: 'Create a PDF report called handover.pdf. Run the PDF creation fixture.',
   workbook: 'Create a spreadsheet called inventory.xlsx. Run the workbook fixture.',
   presentation: 'Create a slide deck called briefing.pptx. Run the presentation fixture.',
@@ -35,6 +39,12 @@ export async function workJourneyFixture(options = {}) {
       ]);
     },
     respond(value, {system}) {
+      if (system.includes('Draft the requested evidence brief.')) {
+        return answer(JSON.stringify({sections:[{heading:'Page two',sources:[2]}]}));
+      }
+      if (system.includes('Extract the requested fields from the numbered source.')) {
+        return answer(JSON.stringify({entries:{value:12,location:1,quote:'ALPHA has 12 entries.'}}));
+      }
       if (!value.tools?.length) return undefined;
       const available = new Set(value.tools.map(tool => tool.function.name));
       const messages = value.messages;
@@ -59,6 +69,22 @@ export async function workJourneyFixture(options = {}) {
       if (task.includes('document understanding fixture')) {
         return next([['extract','extract_document',{path:'brief.pdf'}]], () =>
           results.get('extract').includes('Second page') ? 'Page 2 says “Second page”.' : 'Fixture extraction did not contain page 2.');
+      }
+      if (task.includes('diagnostic feedback fixture')) {
+        if (results.has('missing') && !results.has('pdf-range') && !system.includes('A source read failed. Check its exact path and file type')) {
+          return answer('Fixture did not receive host diagnostic feedback.');
+        }
+        return next([
+          ['missing','read_file',{path:'source/missing.txt'}],
+          ['pdf-range','read_file',{path:'source/brief.pdf',start_line:1,end_line:500}],
+        ], () => results.get('pdf-range').includes('Second page') ? 'Read the correct PDF after the failed lookup.' : 'PDF range was unavailable.');
+      }
+      if (task.includes('text files fixture')) {
+        return next([
+          ['plain','write_artifact',{path:'report.txt',content:'Ordinary text report.\n'}],
+          ['manual','write_artifact',{path:'manual.adoc',content:'= Café guide\n'}],
+          ['notes','write_artifact',{path:'NOTES',content:'No extension needed.\n'}],
+        ], () => 'Created the three text outputs.');
       }
       if (task.includes('document creation fixture') || task.includes('pdf creation fixture')) {
         const path = task.includes('pdf creation fixture') ? 'handover.pdf' : 'handover.docx';
@@ -100,7 +126,7 @@ export async function workJourneyFixture(options = {}) {
         ], () => 'Coding fixture review is ready.');
       }
       if (task.includes('interruption fixture')) {
-        return next([['read','read_file',{path:'source/note.md'}]], () => 'Interrupted fixture resumed unexpectedly.');
+        return next([['read','read_file',{path:'source/note.md'}]], () => 'Inspected the original request.');
       }
       if (task.includes('dispatch fixture') && system.includes('connected')) {
         return next([['send','connector_fixture_publish',{payload:{release:'fixture-only'}}]], () => 'Dispatch fixture answered.');

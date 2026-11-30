@@ -14,15 +14,51 @@ import (
 )
 
 type conversationModel struct {
-	turn    agent.Turn
-	err     error
-	request agent.TurnRequest
-	calls   int
+	deadline time.Time
+	turn     agent.Turn
+	err      error
+	request  agent.TurnRequest
+	calls    int
 }
 
-func (model *conversationModel) Complete(_ context.Context, request agent.TurnRequest) (agent.Turn, error) {
+func (model *conversationModel) Complete(ctx context.Context, request agent.TurnRequest) (agent.Turn, error) {
+	model.deadline, _ = ctx.Deadline()
 	model.request, model.calls = request, model.calls+1
 	return model.turn, model.err
+}
+
+func TestConversationRoutingHonorsHostTimeoutAndParentDeadline(t *testing.T) {
+	model := &conversationModel{turn: agent.Turn{Text: `{"kind":"reply","text":"The room is ready."}`}}
+	request := ConversationRequest{Text: "Is the room ready?"}
+	if _, err := RouteConversation(context.Background(), model, request); err != nil {
+		t.Fatal(err)
+	}
+	if remaining := time.Until(model.deadline); remaining <= 0 || remaining > 12*time.Second {
+		t.Fatalf("default routing deadline %v", remaining)
+	}
+	request.LocalModel = true
+	if _, err := RouteConversation(context.Background(), model, request); err != nil {
+		t.Fatal(err)
+	}
+	if remaining := time.Until(model.deadline); remaining < 60*time.Second || remaining > 90*time.Second {
+		t.Fatalf("local routing deadline %v", remaining)
+	}
+	if !strings.Contains(model.request.System, compactConversationSystem) {
+		t.Fatal("simple local conversation did not use the compact router")
+	}
+	request.PlanFirst = true
+	deadline := time.Now().Add(time.Second)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+	if _, err := RouteConversation(ctx, model, request); err != nil {
+		t.Fatal(err)
+	}
+	if !model.deadline.Equal(deadline) {
+		t.Fatalf("routing extended the parent deadline: %v", model.deadline)
+	}
+	if !strings.Contains(model.request.System, conversationRoutingSystem) {
+		t.Fatal("planning lost the full routing prompt")
+	}
 }
 
 func TestConversationRoutesAreToolFreeAndBoundToHostTaskIdentity(t *testing.T) {
@@ -47,6 +83,33 @@ func TestConversationRoutesAreToolFreeAndBoundToHostTaskIdentity(t *testing.T) {
 		if json.Unmarshal([]byte(model.request.Messages[0].Content), &supplied) != nil || supplied.Tasks[0].ID != "task-current" || supplied.Text != request.Text {
 			t.Fatal("host-provided input/task identity was lost")
 		}
+	}
+}
+
+func TestCompactTaskRouterKeepsExactAuthority(t *testing.T) {
+	profile := agent.ContextPolicy{Window: 4096, OutputReserve: 1024}
+	request := ConversationRequest{LocalModel: true, Text: "Stop the comparison.", Tasks: []ConversationTask{
+		{ID: "comparison", Title: "Compare venues", State: "working", Summary: strings.Repeat("long public report ", 200), CanStop: true},
+	}}
+	model := &conversationModel{turn: agent.Turn{Text: `{"kind":"stop","target":"comparison"}`}}
+	decision, err := RouteConversation(context.Background(), agent.WithContextPolicy(model, profile), request)
+	if err != nil || decision.Target != "comparison" {
+		t.Fatalf("compact routing failed: %+v %v", decision, err)
+	}
+	if got := ConversationTokens(profile, request); got != profile.RequestTokens(model.request) {
+		t.Fatalf("routing estimate %d differs from dispatched request", got)
+	}
+	if len(request.Tasks[0].Summary) == 0 {
+		t.Fatal("canonical task summary was cleared")
+	}
+	model.turn.Text = `{"kind":"stop","target":"other"}`
+	if _, err := RouteConversation(context.Background(), agent.WithContextPolicy(model, profile), request); !errors.Is(err, ErrConversationDecision) {
+		t.Fatal("compact routing accepted a different target", err)
+	}
+	model.turn.Text = `{"kind":"reply","text":"12","target":"guide","instruction":"What is 7 plus 5?"}`
+	decision, err = RouteConversation(context.Background(), agent.WithContextPolicy(model, profile), request)
+	if err != nil || decision != (ConversationDecision{Kind: "reply", Text: "12"}) {
+		t.Fatalf("unused reply fields were not removed: %+v %v", decision, err)
 	}
 }
 

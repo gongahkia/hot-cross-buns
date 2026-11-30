@@ -158,8 +158,23 @@ turnLoop:
 				request.Computer = &configuration
 			}
 		}
+		var turn Turn
+		var err error
+		final := false
+		if options.FinalTurn != nil {
+			turn, err, final = options.FinalTurn(request.Messages)
+			if err != nil {
+				return Result{Messages: messages, Steps: step}, err
+			}
+		}
+		if !final && options.Checkpoint != nil && options.Checkpoint.ResumeModelPending {
+			if err := saveCheckpoint("preparing", step, nil); err != nil {
+				return Result{Messages: messages, Steps: step}, err
+			}
+		}
 		prepared, summary, contextErr := CompactContext(ctx, r.Model, request, options.Task)
 		if contextErr != nil {
+			r.emit(options.OnEvent, Event{Kind: EventContextRejected, At: now(), Step: step, Outcome: outcomeName(contextErr), Failure: DescribeFailure(contextErr)})
 			return Result{Messages: messages, Steps: step}, contextErr
 		}
 		if summary != "" {
@@ -170,19 +185,40 @@ turnLoop:
 			request = prepared
 			r.emit(options.OnEvent, Event{Kind: EventContextCompacted, At: now(), Step: step, Text: fmt.Sprintf("Compacted context for a %d-token model window.", ContextFor(r.Model).Window)})
 		}
-		if err := saveCheckpoint("model_pending", step, nil); err != nil {
-			return Result{Messages: messages, Steps: step}, err
+		addFeedback := func(base TurnRequest, feedback string) TurnRequest {
+			if feedback == "" {
+				return base
+			}
+			withFeedback := base
+			withFeedback.System += "\n\nHot Cross Buns execution diagnostics: " + feedback
+			policy := ContextFor(r.Model)
+			if policy.RequestTokens(withFeedback) > policy.InputLimit() {
+				return base
+			}
+			return withFeedback
+		}
+		if options.WorkFeedback != nil {
+			request = addFeedback(request, options.WorkFeedback())
 		}
 		var streamedText bool
-		var turn Turn
-		var err error
-		for attempt := 1; attempt <= maxTransientAttempts; attempt++ {
+		retriedEmpty := false
+		for attempt := 1; !final && attempt <= maxTransientAttempts; attempt++ {
+			if err := saveCheckpoint("model_pending", step, nil); err != nil {
+				return Result{Messages: messages, Steps: step}, err
+			}
 			r.emit(options.OnEvent, Event{Kind: EventModelAttemptStarted, At: now(), Step: step, Attempt: attempt})
 			streamedText = false
-			if model, ok := r.Model.(StreamingModel); ok {
+			start := time.Now()
+			var firstText *float64
+			if options.CompleteTurn != nil {
+				turn, err = options.CompleteTurn(WithContextReporter(ctx, options.OnContext), r.Model, request)
+			} else if model, ok := r.Model.(StreamingModel); ok {
 				turn, err = model.CompleteStream(WithContextReporter(ctx, options.OnContext), request, func(delta string) {
 					if delta == "" {
 						return
+					}
+					if !streamedText {
+						firstText = Milliseconds(time.Since(start))
 					}
 					streamedText = true
 					if len(options.Policies) > 0 || options.CompletionCheck != nil {
@@ -193,10 +229,24 @@ turnLoop:
 			} else {
 				turn, err = r.Model.Complete(WithContextReporter(ctx, options.OnContext), request)
 			}
-			usage := turn.Usage
-			r.emit(options.OnEvent, Event{Kind: EventModelAttemptFinished, At: now(), Step: step, Attempt: attempt, Outcome: outcomeName(err), Usage: &usage, ProviderDiagnostic: ProviderDiagnosticFrom(err)})
+			if firstText != nil {
+				timing := ModelTiming{}
+				if turn.Timing != nil {
+					timing = *turn.Timing
+				}
+				timing.FirstTextMS = firstText
+				turn.Timing = &timing
+			}
+			r.emit(options.OnEvent, modelAttemptFinished(now(), step, attempt, turn, err))
 			if err == nil {
 				break
+			}
+			var empty EmptyModelOutput
+			if !streamedText && !retriedEmpty && attempt < maxTransientAttempts && errors.As(err, &empty) &&
+				(empty.Reason == "" || empty.Reason == "stop" || empty.Reason == "tool_calls" || empty.Reason == "function_call") {
+				retriedEmpty = true
+				request = addFeedback(request, "The previous response contained no visible text or tool call. Return a valid tool call or a visible answer.")
+				continue
 			}
 			wasReduced := fallbackApplied
 			if attempt < maxTransientAttempts && !streamedText && !fallbackApplied && IsMalformedToolCall(err) && len(options.MalformedCallFallback) > 0 {
@@ -315,6 +365,9 @@ turnLoop:
 					message := "You cannot complete the task yet: " + err.Error()
 					messages = append(messages, Message{Role: RoleUser, Content: message})
 					r.emit(options.OnEvent, Event{Kind: EventCompletionBlocked, At: now(), Step: step, Text: message})
+					if step == maxSteps {
+						return Result{Messages: messages, Steps: step}, fmt.Errorf("agent stopped after reaching the %d-step limit: %w", maxSteps, err)
+					}
 					continue
 				}
 			}
@@ -439,6 +492,7 @@ turnLoop:
 			event := Event{Brand: brand, Kind: EventToolFinished, At: now(), Step: step, ToolCall: cloneCall(call), ToolResult: content}
 			if toolErr != nil {
 				event.ToolError = toolErr.Error()
+				event.Failure = DescribeFailure(toolErr)
 			} else if len(result.Observations) > 0 {
 				validated, observationErr := validateObservations(result.Observations)
 				if observationErr != nil {

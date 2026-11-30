@@ -138,12 +138,13 @@ func TestCancellationBeforeToolEntryCannotPerformAnEffect(t *testing.T) {
 
 func TestCompletionCheckWithholdsUnverifiedStreamingFinal(t *testing.T) {
 	var output string
-	_, err := (Runner{Model: streamingModel{turn: Turn{Text: "unverified"}, deltas: []string{"unverified"}}}).Run(context.Background(), RunOptions{Task: "work", MaxSteps: 1, CompletionCheck: func([]Message) error { return errors.New("missing verification") }, OnEvent: func(e Event) {
+	missing := errors.New("missing verification")
+	_, err := (Runner{Model: streamingModel{turn: Turn{Text: "unverified"}, deltas: []string{"unverified"}}}).Run(context.Background(), RunOptions{Task: "work", MaxSteps: 1, CompletionCheck: func([]Message) error { return missing }, OnEvent: func(e Event) {
 		if e.Kind == EventTextDelta || e.Kind == EventText || e.Kind == EventRunFinished {
 			output += e.Text
 		}
 	}})
-	if err == nil || output != "" {
+	if !errors.Is(err, missing) || output != "" {
 		t.Fatal(err, output)
 	}
 }

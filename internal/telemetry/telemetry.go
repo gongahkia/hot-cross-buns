@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -21,6 +22,8 @@ import (
 )
 
 type Span struct {
+	Timing             *agent.ModelTiming        `json:"timing,omitempty"`
+	Failure            *agent.FailureDiagnostic  `json:"failure,omitempty"`
 	Outcome            string                    `json:"outcome,omitempty"`
 	ProviderDiagnostic *agent.ProviderDiagnostic `json:"provider_diagnostic,omitempty"`
 	ID                 string                    `json:"id"`
@@ -83,6 +86,7 @@ func (t *Trace) Phase(name string) func(error) {
 		t.Spans[i].Outcome = "completed"
 		if err != nil {
 			t.Spans[i].Outcome = "failed"
+			t.Spans[i].Failure = agent.DescribeFailure(err)
 		}
 	}
 }
@@ -105,6 +109,8 @@ func (t *Trace) Record(event agent.Event) {
 		if index, ok := t.open[key]; ok {
 			t.Spans[index].End = event.At
 			t.Spans[index].Usage = event.Usage
+			t.Spans[index].Timing = event.Timing
+			t.Spans[index].Failure = event.Failure
 			t.Spans[index].ProviderDiagnostic = event.ProviderDiagnostic
 			t.Spans[index].Outcome = "completed"
 			if event.ToolError != "" || event.ProviderDiagnostic != nil {
@@ -145,8 +151,56 @@ func (t *Trace) Record(event agent.Event) {
 	if event.Kind == agent.EventToolCalled || event.Kind == agent.EventModelAttemptStarted || event.Kind == agent.EventApprovalRequested {
 		t.open[key] = len(t.Spans)
 	}
-	t.Spans = append(t.Spans, Span{ID: ID(fmt.Sprintf("%s/%d", t.ID, len(t.Spans)), 16), Parent: parent, Name: name, ProviderDiagnostic: event.ProviderDiagnostic, Start: event.At, End: event.At, Task: event.TaskID, Step: event.Step, Attempt: event.Attempt, Outcome: event.Outcome})
+	t.Spans = append(t.Spans, Span{ID: ID(fmt.Sprintf("%s/%d", t.ID, len(t.Spans)), 16), Parent: parent, Name: name,
+		ProviderDiagnostic: event.ProviderDiagnostic, Failure: event.Failure, Timing: event.Timing, Usage: event.Usage,
+		Start: event.At, End: event.At, Task: event.TaskID, Step: event.Step, Attempt: event.Attempt, Outcome: event.Outcome})
 }
+
+// CheckpointSpans keeps recent finished telemetry alongside the Work boundary.
+func (t *Trace) CheckpointSpans() []Span {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	active := map[int]bool{}
+	for _, index := range t.open {
+		active[index] = true
+	}
+	var result []Span
+	for i := len(t.Spans) - 1; i > 0 && len(result) < 128; i-- {
+		if !active[i] && !t.Spans[i].End.IsZero() {
+			result = append(result, t.Spans[i])
+		}
+	}
+	slices.Reverse(result)
+	return result
+}
+
+func (t *Trace) RestoreCheckpointSpans(spans []Span) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	// Staged checkpoint recovery admits no prior delegated work. Preserve
+	// completed timings and use distinct IDs for the new process attempt.
+	for _, span := range spans[:min(len(spans), 128)] {
+		if span.Task == "" && !span.End.IsZero() && len(t.Spans) < 511 {
+			span.ID = ID("retained/"+span.ID, 16)
+			span.Parent = t.Spans[0].ID
+			t.Spans = append(t.Spans, span)
+		}
+	}
+}
+
+func (t *Trace) SetOutcome(err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.Spans[0].Outcome = "completed"
+	t.Spans[0].Failure = agent.DescribeFailure(err)
+	if t.Spans[0].Failure != nil {
+		t.Spans[0].Outcome = "failed"
+		if t.Spans[0].Failure.Reason == "cancelled" {
+			t.Spans[0].Outcome = "cancelled"
+		}
+	}
+}
+
 func (t *Trace) Finish(directory, endpoint string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -183,6 +237,13 @@ func ExportOTLP(ctx context.Context, client *http.Client, endpoint string, trace
 		integer("hcb.step", int64(span.Step))
 		integer("hcb.attempt", int64(span.Attempt))
 		text("hcb.outcome", span.Outcome)
+		if failure := span.Failure; failure != nil {
+			text("hcb.failure.reason", failure.Reason)
+			if bounds := failure.Context; bounds != nil {
+				integer("hcb.context.estimated_input_tokens", int64(bounds.EstimatedInput))
+				integer("hcb.context.available_input_tokens", int64(bounds.AvailableInput))
+			}
+		}
 		if span.Task != "" {
 			text("hcb.task", ID(span.Task, 32))
 		}
@@ -190,6 +251,25 @@ func ExportOTLP(ctx context.Context, client *http.Client, endpoint string, trace
 			integer("gen_ai.usage.input_tokens", span.Usage.InputTokens)
 			integer("gen_ai.usage.output_tokens", span.Usage.OutputTokens)
 			integer("hcb.usage.unknown_requests", int64(span.Usage.UnknownRequests))
+		}
+		if timing := span.Timing; timing != nil {
+			text("hcb.http.phase", timing.HTTPPhase)
+			text("hcb.http.failure", timing.HTTPFailure)
+			for _, phase := range []struct {
+				name string
+				ms   *float64
+			}{
+				{"http", timing.HTTPMS}, {"response_headers", timing.ResponseHeadersMS}, {"first_text", timing.FirstTextMS},
+				{"connection", timing.ConnectionMS}, {"request_written", timing.RequestWrittenMS},
+				{"first_response_byte", timing.FirstResponseByteMS}, {"response_body", timing.ResponseBodyMS},
+				{"deadline_remaining", timing.DeadlineRemainingMS},
+				{"provider_total", timing.ProviderTotalMS}, {"model_load", timing.ModelLoadMS},
+				{"prompt_processing", timing.PromptProcessingMS}, {"generation", timing.GenerationMS},
+			} {
+				if phase.ms != nil {
+					attributes = append(attributes, map[string]any{"key": "hcb.timing." + phase.name + "_ms", "value": map[string]any{"doubleValue": *phase.ms}})
+				}
+			}
 		}
 		// Diagnostics may contain URLs or provider-generated text. Export only
 		// numeric status metadata; raw errors, prompts and tool arguments stay out.

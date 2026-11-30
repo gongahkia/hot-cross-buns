@@ -48,6 +48,15 @@ window.addEventListener("message", event => {
   }
 });
 
+export function highlightedCode(source, language = "") {
+  const code = element("code", source);
+  const grammar = language === "svg" || language === "html" ? "xml" : language;
+  if (highlight.getLanguage(grammar) && source.length <= 100000) {
+    code.replaceChildren(DOMPurify.sanitize(highlight.highlight(source, { language: grammar, ignoreIllegals: true }).value, { RETURN_DOM_FRAGMENT: true }));
+  }
+  return code;
+}
+
 export function codeBlock(source, language = "") {
   const wrapper = element("div", undefined, "code-block");
   const bar = element("div", undefined, "code-toolbar");
@@ -80,11 +89,7 @@ export function codeBlock(source, language = "") {
     setTimeout(() => { copiedStatus.classList.add('sr-only'); copyState('copy', 'Copy'); }, 2500);
   });
   bar.append(element("span", language === "incomplete" ? "" : language), copy);
-  const pre = element("pre"), code = element("code", source);
-  const grammar = language === "svg" || language === "html" ? "xml" : language;
-  if (highlight.getLanguage(grammar) && source.length <= 100000) {
-    code.replaceChildren(DOMPurify.sanitize(highlight.highlight(source, { language: grammar, ignoreIllegals: true }).value, { RETURN_DOM_FRAGMENT: true }));
-  }
+  const pre = element("pre"), code = highlightedCode(source, language);
   pre.append(code);
   wrapper.append(bar, pre);
   return wrapper;

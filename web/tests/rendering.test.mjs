@@ -29,7 +29,7 @@ const { outputFiles } = await build({
     }));
   } }],
 });
-const { memorySyncView, sourceChip, taskConversations, checkLocalServer, technicalActivity, taskBread, taskHandoff, eventEndpoint, introduction, reviewQueue, answerContextRun, answerContextView, modelsView, currentPlan, modelPicker, localBrowser, localAppURL, planQuestions, canvasWorkspace, fileReferences, responseInteractions, parseQuotedRequest, usageView, usageLimits, brandIcon, setBrandIcon, providerBrand, prose, installPalette, activityView, elapsed, attachmentCard, previewContent, pastedFiles, memoryPane, taskInspector, composerProgress, scheduledPane, icon, activityIconNames, decorateIcons, chatMenu, settingsView, localModelsView, panelField, transcriptFind, readingPosition, reactionFor, reactionPreference, reactionChip, taskDetailView, workspaceView, StreamingReveal, streamingResponse, turn, planReview, correctionText } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { memorySyncView, sourceChip, taskConversations, technicalActivity, taskBread, taskHandoff, eventEndpoint, introduction, reviewQueue, answerContextRun, answerContextView, modelsView, currentPlan, modelPicker, localBrowser, localAppURL, planQuestions, canvasWorkspace, fileReferences, responseInteractions, parseQuotedRequest, usageView, usageLimits, brandIcon, setBrandIcon, providerBrand, prose, installPalette, activityView, elapsed, attachmentCard, previewContent, pastedFiles, memoryPane, taskInspector, composerProgress, scheduledPane, icon, activityIconNames, decorateIcons, chatMenu, settingsView, localModelsView, panelField, transcriptFind, readingPosition, reactionFor, reactionPreference, reactionChip, taskDetailView, workspaceView, StreamingReveal, streamingResponse, turn, planReview, correctionText } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 test('Plan is scoped to active retained planning rather than draft preferences or ordinary chat',()=>{
   assert.equal(currentPlan(),null);assert.equal(currentPlan({plans:[],peers:[]}),null);
@@ -1024,15 +1024,53 @@ test('files and local apps share tabs, with PDF paging, explicit download and re
 test('relative Markdown links and inline paths open files while web links remain web links', async () => {
   document.body.replaceChildren();
   const pane = localBrowser(), article = document.createElement('article');
-  article.append(prose('[Project brief](docs/Project%20brief.md) and `docs/My project.md` plus `/Users/alice/work/notes.md`. [Remote](https://example.com/remote.md)'));
+  article.append(prose('[Project brief](docs/Project%20brief.md) and `docs/My project.md` plus `/Users/alice/work/notes.md`. [Remote](https://example.com/remote.md) [Patch](code/fix.patch)'));
   document.body.append(article, pane.element);
-  const requests = [], refs = fileReferences({pane,request:async body=>{requests.push(body);return {kind:'text',text:'selected file'};}});
+  const patch = '@@ -1 +1 @@\n-old\n+<script>fixture</script>\n';
+  const requests = [], refs = fileReferences({pane,request:async body=>{
+    requests.push(body);
+    return body.name.endsWith('.patch') ? {kind:'text',text:patch,language:'diff',editable:false} : {kind:'text',text:'selected file'};
+  }});
   refs.reset('conversation:paths'); refs.decorate(article, 'retained-run'); refs.decorate(article, 'retained-run');
-  assert.equal(article.querySelectorAll('.file-reference').length, 3, 'repeat decoration must not nest buttons');
+  assert.equal(article.querySelectorAll('.file-reference').length, 4, 'repeat decoration must not nest buttons');
   article.querySelector('a.file-reference').click(); await new Promise(resolve => setTimeout(resolve, 0));
   assert.deepEqual(requests[0], {context:'conversation:paths',name:'docs/Project brief.md',page:1,run:'retained-run'});
   assert.equal(article.querySelector('a[href^="https:"]').classList.contains('file-reference'), false);
+  article.querySelector('a[href="code/fix.patch"]').click(); await new Promise(resolve => setTimeout(resolve, 0));
+  const panel = pane.element.querySelector('[role="tabpanel"]:not([hidden])');
+  assert.equal(panel.querySelector('.diff-added .diff-line-source code').textContent, '<script>fixture</script>');
+  assert.equal(panel.querySelector('script'), null);
+  assert.doesNotMatch(panel.textContent, /Open in Canvas/);
+  [...panel.querySelectorAll('button')].find(button => button.textContent === 'Patch source').click();
+  assert.equal(panel.querySelector('pre code').textContent, patch);
+  assert.equal(panel.querySelector('script'), null);
+  assert.doesNotMatch(panel.textContent, /Open in Canvas/);
   refs.reset('conversation:other'); assert.equal(pane.element.hidden, true);
+});
+
+test('patch review gives reused code a distinct emphasis and keeps the raw view available', () => {
+  const patch = [
+    'diff --git a/queue.js b/queue.js', '--- a/queue.js', '+++ b/queue.js',
+    '@@ -8,5 +8,3 @@ drainQueue',
+    '-if (deferred) {', '-  const task = next();', '-  run(task);', '-  track(task);', '-}',
+    '+const task = next();', '+run(task);', '+track(task);', '',
+  ].join('\n');
+  const view = previewContent({kind:'text',language:'diff',text:patch,editable:false});
+  assert.equal(view.querySelector('.diff-file-path').textContent, 'queue.js');
+  assert.equal(view.querySelectorAll('.diff-reused').length, 6);
+  assert.match(view.querySelector('.diff-removed:not(.diff-reused)').textContent, /if \(deferred\)/);
+  assert.equal(view.querySelector('.diff-reused .diff-number').textContent, '9');
+  assert.match(view.querySelector('.diff-block-label').textContent, /reindented/);
+  assert.ok(view.querySelector('.diff-reused .hljs-keyword'));
+  const [changes, raw] = view.querySelectorAll('.diff-view-choices button');
+  raw.click();
+  assert.equal(view.querySelector('.diff-files').hidden, true);
+  assert.equal(view.querySelector('pre code').textContent, patch);
+  changes.click();
+  assert.equal(view.querySelector('.diff-files').hidden, false);
+  assert.equal(view.querySelector('pre').closest('[hidden]').hidden, true);
+  const unsupported = previewContent({kind:'text',language:'diff',text:'@@@ combined patch'});
+  assert.equal(unsupported.querySelector('pre code').textContent, '@@@ combined patch');
 });
 
 test('mixed sidepane tabs reorder with keyboard and drag, retain content and close independently', async () => {
@@ -1274,15 +1312,15 @@ test('technical activity lists checked apps, hides internal services and exposes
     {id:'1:4317',pid:1,port:4317,process:'node',url:'http://127.0.0.1:4317',application:'Hot Cross Buns'},
     {id:'2:4318',pid:2,port:4318,process:'node',url:'http://127.0.0.1:4318'},
     {id:'3:52239',pid:3,port:52239,process:'runtime',url:'http://127.0.0.1:52239',internal:true},
-  ]}),checkServer:async()=>true,openChat(){},openServer:url=>opened=url});
+  ]}),openChat(){},openServer:url=>opened=url});
   pane.element.hidePopover=()=>{};
   pane.update([{id:'main:cli',title:'Review',engine:'Pi',active:true,state:'running',output:'Reading init.lua',steps:[]}],{connected:true,context:'main'});
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(pane.trigger.hidden,false);
   assert.match(pane.element.querySelector('.agent-output pre').textContent,/Reading init.lua/);
   const buttons=pane.element.querySelectorAll('.technical-server');
-  assert.equal(buttons[0].tagName,'DIV');assert.equal(buttons.length,2);
-  buttons[1].click();assert.equal(opened,'http://127.0.0.1:4318/');
+  assert.equal(buttons.length,1);assert.equal(buttons[0].tagName,'BUTTON');
+  buttons[0].click();assert.equal(opened,'http://127.0.0.1:4318/');
   pane.update([],{connected:false,context:'main'});assert.equal(pane.trigger.hidden,true);
 });
 
@@ -1393,36 +1431,44 @@ test('robot task browser keeps active work above a collapsed searchable past-tas
   assert.ok(pane.element.querySelector('.inactive-tasks [data-chat="live"]'));
 });
 
-test('local HTTP liveness checks are bounded and omit credentials with loopback-only delivery policy', async () => {
-  const calls=[];
-  assert.equal(await checkLocalServer('http://127.0.0.1:4318/',undefined,async(url,options)=>calls.push({url,options})),true);
-  assert.equal(calls[0].options.method,'HEAD');assert.equal(calls[0].options.mode,'no-cors');
-  assert.equal(calls[0].options.credentials,'omit');assert.equal(calls[0].options.redirect,'follow');assert.equal(calls[0].options.referrerPolicy,'no-referrer');
-  assert.ok(calls[0].options.signal instanceof AbortSignal);
-  assert.equal(await checkLocalServer('https://remote.example',undefined,()=>{throw Error('must not fetch')}),false);
-  assert.equal(await checkLocalServer('http://user:secret@localhost:4318',undefined,()=>{throw Error('must not fetch')}),false);
-  assert.equal(await checkLocalServer('http://localhost:4318',undefined,async()=>{throw Error('connection refused')}),false);
-});
-
-test('technical popup removes unreachable, stopped and internal listeners instead of retaining stale entries', async () => {
-  let servers=[{id:'app',port:4318,url:'http://127.0.0.1:4318',process:'node'},{id:'dead',port:4320,url:'http://127.0.0.1:4320',process:'node'},{id:'internal',port:5000,url:'http://127.0.0.1:5000',internal:true}],alive=true,fail=false;
-  const checked=[];
-  const pane=technicalActivity({request:async()=>{if(fail)throw Error('Discovery unavailable');return {servers};},checkServer:async url=>{checked.push(url);return alive&&url.endsWith('4318');},openChat(){},openServer(){}});
+test('technical popup clears a stopped app when refreshed', async () => {
+  const app={id:'app',pid:2,port:4318,url:'http://127.0.0.1:4318',process:'node'};
+  let servers=[app],fail=false;
+  const pane=technicalActivity({request:async()=>{if(fail)throw Error('Discovery unavailable');return {servers};},openChat(){},openServer(){}});
+  const refresh=async()=>{
+    pane.element.querySelector('.task-links > button').click();
+    await new Promise(resolve=>setTimeout(resolve,0));
+  };
   pane.update([],{connected:true,context:'main'});
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(pane.element.querySelectorAll('.technical-server').length,1);
-  assert.ok(!checked.some(url=>url.endsWith('5000')));
-  alive=false;
-  pane.element.querySelector('.task-links > button').click();
-  await new Promise(resolve=>setTimeout(resolve,0));
+  servers=[];
+  await refresh();
   assert.equal(pane.element.querySelectorAll('.technical-server').length,0);
   assert.match(pane.element.textContent,/No live local apps/);
-  alive=true;servers=servers.slice(0,1);
-  pane.element.querySelector('.task-links > button').click();await new Promise(resolve=>setTimeout(resolve,0));
+  servers=[app];
+  await refresh();
   assert.equal(pane.element.querySelectorAll('.technical-server').length,1);
-  fail=true;pane.element.querySelector('.task-links > button').click();await new Promise(resolve=>setTimeout(resolve,0));
+  fail=true;
+  await refresh();
   assert.equal(pane.element.querySelectorAll('.technical-server').length,0);
   assert.match(pane.element.textContent,/Discovery unavailable/);
+});
+
+test('technical activity checks for a newly started app after an in-flight refresh', async () => {
+  let finishInitial, calls=0;
+  const app={id:'app',pid:2,port:4318,url:'http://127.0.0.1:4318',process:'node'};
+  const pane=technicalActivity({
+    request:()=>++calls===1 ? new Promise(resolve=>{finishInitial=resolve;}) : Promise.resolve({servers:[app]}),
+    openChat(){},openServer(){},
+  });
+  pane.update([{id:'worker',state:'running',active:true}],{connected:true,context:'main'});
+  pane.update([{id:'worker',state:'completed',active:false}],{connected:true,context:'main'});
+  finishInitial({servers:[]});
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(calls,2);
+  assert.equal(pane.trigger.hidden,false);
+  assert.ok(pane.element.querySelector('button[aria-label="Preview localhost:4318"]'));
 });
 
 test('source pills use real web identities or Lucide memory marks and open the supporting view', async () => {

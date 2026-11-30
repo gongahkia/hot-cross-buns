@@ -16,7 +16,7 @@ export async function localFilePreview(host, { context, name, run, page = 1 }) {
     if (!current.state?.source) throw new Error('No workspace is selected for this chat.');
     name = relative(current.state.source, name);
   }
-  if (!name || name.startsWith('/') || !/\.[a-z0-9]+$/i.test(name) || name.split('/').some(part => !part || part.startsWith('.'))) throw new Error('This file is outside the selected workspace or unavailable for preview. Open its original task or ask HCB to read it with the required folder access.');
+  if (!name || name.startsWith('/') || name.split('/').some(part => !part || part.startsWith('.'))) throw new Error('This file is outside the selected workspace or unavailable for preview. Open its original task or ask HCB to read it with the required folder access.');
   const owners = [...host.sessions.workers].filter(owner => !owner.closed && (owner === current || host.sessions.canOpen(owner.state?.conversation_id)));
   const candidates = [];
   for (const owner of run ? owners : []) {
@@ -55,17 +55,18 @@ export async function localFilePreview(host, { context, name, run, page = 1 }) {
     if (createHash('sha256').update(bytes).digest('hex') !== file.SHA256) throw new Error('The retained file changed. Reopen its original task.');
     note = 'Retained task output';
   } else {
+    if (!/\.[a-z0-9]+$/i.test(name)) throw new Error('This file was not retained for the selected answer.');
     if (!current.state?.source) throw new Error('No workspace is selected for this chat.');
     try { bytes = await readBoundedFile(current.state.source, name.replace(/^source\//, ''), 512 * 1024); }
     catch (error) { if (run && error.code === 'ENOENT') throw new Error('This file was not retained for the selected answer or found in the current workspace.'); throw error; }
     note = 'Current workspace file';
   }
   if (host.backend !== current || host.context !== context || current.closed || host.sessions.switching) throw new Error('The conversation changed. Hover the file again.');
-  const view = inspectContent(name, bytes);
+  const view = inspectContent(name, bytes, { retainedOutput: candidates.length > 0 });
   if (view.kind === 'pdf') {
     const rendered = await renderPDF(new Uint8Array(bytes), page, 900);
     if (host.backend !== current || host.context !== context || current.closed || host.sessions.switching) throw new Error('The conversation changed. Reopen the file.');
     return { name: originalName, kind: 'pdf', page: rendered.page, pages: rendered.pages, data: 'data:image/png;base64,' + Buffer.from(rendered.image).toString('base64'), note };
   }
-  return { name: originalName, ...attachmentPreview(view), note };
+  return { name: originalName, ...attachmentPreview(view, page), note };
 }

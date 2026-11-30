@@ -25,6 +25,16 @@ type ProviderDiagnostic struct {
 	Parameter        string `json:"parameter,omitempty"`
 }
 
+func (d ProviderDiagnostic) QuotaExhausted() bool {
+	for _, value := range []string{d.Code, d.Type} {
+		switch value {
+		case "insufficient_quota", "billing_hard_limit_reached", "BILLING_DISABLED":
+			return true
+		}
+	}
+	return false
+}
+
 // ProviderRequestError keeps structured diagnostics available through error wrappers.
 type ProviderRequestError struct {
 	Diagnostic ProviderDiagnostic
@@ -40,6 +50,16 @@ func (e ProviderRequestError) Error() string {
 func ProviderDiagnosticFrom(err error) *ProviderDiagnostic {
 	var request ProviderRequestError
 	if !errors.As(err, &request) {
+		var empty EmptyModelOutput
+		if errors.As(err, &empty) {
+			reason := empty.Reason
+			switch reason {
+			case "", "stop", "length", "content_filter", "tool_calls", "function_call":
+			default:
+				reason = "unknown"
+			}
+			return &ProviderDiagnostic{Phase: "failed", Code: "empty_model_output", Type: reason}
+		}
 		return nil
 	}
 	diagnostic := request.Diagnostic

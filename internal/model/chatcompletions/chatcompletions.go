@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"time"
 
@@ -41,6 +42,10 @@ type Config struct {
 	RequestHeaders      func(agent.TurnRequest) http.Header
 	RequestSigner       func(context.Context, *http.Request, []byte) error
 	Client              *http.Client
+
+	ReasoningEffort           string
+	StructuredReasoningEffort string
+	Temperature               *float64
 }
 
 // Model is a stateless adapter for OpenAI-compatible Chat Completions APIs.
@@ -51,7 +56,7 @@ type Model struct {
 }
 
 // Complete implements agent.Model.
-func (m Model) Complete(ctx context.Context, turn agent.TurnRequest) (agent.Turn, error) {
+func (m Model) Complete(ctx context.Context, turn agent.TurnRequest) (result agent.Turn, finalErr error) {
 	apiKey, err := m.apiKey(ctx)
 	if err != nil {
 		return agent.Turn{}, err
@@ -73,10 +78,13 @@ func (m Model) Complete(ctx context.Context, turn agent.TurnRequest) (agent.Turn
 	if err != nil {
 		return agent.Turn{}, err
 	}
+	body.ReasoningEffort = m.Config.ReasoningEffort
+	body.Temperature = m.Config.Temperature
 	if turn.Output != nil && m.Config.NativeStructured {
 		if !json.Valid(turn.Output.Schema) {
 			return agent.Turn{}, agent.ErrStructuredOutput
 		}
+		body.ReasoningEffort = cmp.Or(m.Config.StructuredReasoningEffort, body.ReasoningEffort)
 		body.ResponseFormat = map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": turn.Output.Name, "schema": turn.Output.Schema, "strict": true}}
 	}
 	payload, err := json.Marshal(body)
@@ -117,10 +125,15 @@ func (m Model) Complete(ctx context.Context, turn agent.TurnRequest) (agent.Turn
 		}
 	}
 	started := time.Now()
+	var headers, bodyReceived time.Time
+	var timing requestTiming
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(), timing.hooks()))
+	defer func() { timing.observe(ctx, &result, started, headers, bodyReceived, finalErr) }()
 	response, err := m.client().Do(request)
 	if err != nil {
 		return agent.Turn{}, fmt.Errorf("request %s response: %w", m.providerName(), err)
 	}
+	headers = time.Now()
 	defer response.Body.Close()
 	contents, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
@@ -129,6 +142,7 @@ func (m Model) Complete(ctx context.Context, turn agent.TurnRequest) (agent.Turn
 	if len(contents) > maxResponseBytes {
 		return agent.Turn{}, errors.New("Chat Completions response exceeds size limit")
 	}
+	bodyReceived = time.Now()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		source := m.Config.CredentialSource
 		if source == "" && m.Config.APIKeySource != nil {
@@ -165,11 +179,13 @@ func (m Model) client() *http.Client {
 }
 
 type request struct {
-	ResponseFormat any            `json:"response_format,omitempty"`
-	MaxTokens      int            `json:"max_tokens,omitempty"`
-	Model          string         `json:"model"`
-	Messages       []message      `json:"messages"`
-	Tools          []functionTool `json:"tools,omitempty"`
+	ResponseFormat  any            `json:"response_format,omitempty"`
+	ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+	Temperature     *float64       `json:"temperature,omitempty"`
+	MaxTokens       int            `json:"max_tokens,omitempty"`
+	Model           string         `json:"model"`
+	Messages        []message      `json:"messages"`
+	Tools           []functionTool `json:"tools,omitempty"`
 }
 
 type message struct {
@@ -307,12 +323,14 @@ type chatImageURL struct {
 }
 
 type response struct {
+	responseTiming
 	Usage *struct {
 		Input  int64 `json:"prompt_tokens"`
 		Output int64 `json:"completion_tokens"`
 	} `json:"usage"`
 	Choices []struct {
-		Message struct {
+		FinishReason string `json:"finish_reason"`
+		Message      struct {
 			Content          *string         `json:"content"`
 			ToolCalls        []toolCall      `json:"tool_calls"`
 			ReasoningContent json.RawMessage `json:"reasoning_content"`
@@ -329,7 +347,7 @@ func decodeResponse(contents []byte, provider string) (agent.Turn, error) {
 		return agent.Turn{}, fmt.Errorf("%s response contained no choices", provider)
 	}
 	message := payload.Choices[0].Message
-	turn := agent.Turn{}
+	turn := agent.Turn{Timing: payload.timing()}
 	if payload.Usage != nil {
 		turn.Usage = agent.Usage{Reported: true, InputTokens: payload.Usage.Input, OutputTokens: payload.Usage.Output}
 	}
@@ -352,7 +370,14 @@ func decodeResponse(contents []byte, provider string) (agent.Turn, error) {
 		turn.ToolCalls = append(turn.ToolCalls, agent.ToolCall{ID: item.ID, ProviderID: item.ID, Name: item.Function.Name, Arguments: json.RawMessage(item.Function.Arguments)})
 	}
 	if strings.TrimSpace(turn.Text) == "" && len(turn.ToolCalls) == 0 {
-		return agent.Turn{}, fmt.Errorf("%s response contained no output text or function calls", provider)
+		reason := payload.Choices[0].FinishReason
+		switch reason {
+		case "", "stop", "length", "content_filter", "tool_calls", "function_call":
+		default:
+			reason = "unknown"
+		}
+		turn.ProviderData = nil
+		return turn, agent.EmptyModelOutput{Reason: reason}
 	}
 	return turn, nil
 }

@@ -234,7 +234,7 @@ func loadWorkDatasetData(path string, data []byte) (WorkDataset, error) {
 				return dataset, errors.New("unsupported grader version")
 			}
 			switch g.Kind {
-			case "local_first_decision", "tool_call_count", "child_tool_error_contains", "unsupported_quote", "evidence_reference", "file_equals", "file_contains", "file_excludes", "file_regex", "file_not_regex", "document_text_contains", "document_text_excludes", "cell_equals", "cell_formula_equals", "xlsx_chart_count", "context_contains", "context_absent", "final_contains", "final_excludes", "status", "tool_error_contains", "candidate_status", "source_unchanged", "contract_digest", "json_pointer_equals", "json_pointer_contains", "json_pointer_absent", "pptx_slide_contains", "pptx_slide_excludes", "pptx_text_contains", "pptx_text_excludes", "pptx_slide_count":
+			case "local_first_decision", "tool_call_count", "child_tool_error_contains", "unsupported_quote", "evidence_reference", "file_equals", "file_contains", "file_excludes", "file_regex", "file_not_regex", "document_text_contains", "document_text_excludes", "document_text_regex", "cell_equals", "cell_formula_equals", "xlsx_chart_count", "context_contains", "context_absent", "final_contains", "final_excludes", "status", "tool_error_contains", "candidate_status", "source_unchanged", "contract_digest", "json_pointer_equals", "json_pointer_contains", "json_pointer_absent", "pptx_slide_contains", "pptx_slide_excludes", "pptx_text_contains", "pptx_text_excludes", "pptx_slide_count":
 			default:
 				return dataset, fmt.Errorf("unknown grader %q", g.Kind)
 			}
@@ -427,7 +427,7 @@ func RunWorkExperiment(ctx context.Context, datasetPath string, dataset WorkData
 						item.Category = "sandbox"
 					case errors.Is(runErr, agent.ErrBudget):
 						item.Category = "budget"
-					case errors.Is(runErr, context.DeadlineExceeded):
+					case agent.IsTimeout(runErr):
 						item.Category = "timeout"
 					case agent.IsTransient(runErr) || agent.ProviderDiagnosticFrom(runErr) != nil:
 						item.Category = "provider"
@@ -482,7 +482,11 @@ func RunWorkExperiment(ctx context.Context, datasetPath string, dataset WorkData
 			if item.ExecutionCategory == "" {
 				item.ExecutionCategory = item.Category
 			}
-			item.TracePath = filepath.Join(state, "hot-cross-buns", "traces", outcome.RevisionID, "trace.json")
+			traceRun := outcome.RevisionID
+			if traceRun == "" {
+				traceRun = request.RunID
+			}
+			item.TracePath = filepath.Join(state, "hot-cross-buns", "traces", traceRun, "trace.json")
 			if data, err := os.ReadFile(item.TracePath); err == nil {
 				var trace telemetry.Trace
 				if err := json.Unmarshal(data, &trace); err != nil {
@@ -582,7 +586,7 @@ func gradeWork(g WorkGrader, outcome workrun.Outcome, runErr error, contract art
 		data, readErr := outcome.Work.Output.ReadRegularFile(g.Path, 512*1024)
 		actual = string(data)
 		err = readErr
-	case "document_text_contains", "document_text_excludes":
+	case "document_text_contains", "document_text_excludes", "document_text_regex":
 		if strings.EqualFold(filepath.Ext(g.Path), ".pdf") {
 			data, readErr := outcome.Work.Output.ReadRegularFile(g.Path, 16*1024*1024)
 			if readErr != nil {
@@ -739,7 +743,7 @@ func gradeWork(g WorkGrader, outcome workrun.Outcome, runErr error, contract art
 		return grade
 	}
 	switch g.Kind {
-	case "file_regex", "file_not_regex":
+	case "file_regex", "file_not_regex", "document_text_regex":
 		matched, matchErr := regexp.MatchString(g.Expected, actual)
 		if matchErr != nil {
 			grade.Error = matchErr.Error()

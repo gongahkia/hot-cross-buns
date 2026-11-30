@@ -183,6 +183,7 @@ func retainedRunOptions(options RunOptions) RunOptions {
 	options.OnOperation = nil
 	options.Steering = nil
 	options.RuntimeRequestID = ""
+	options.ResumeCheckpoint = false
 	options.TaskPlanRequestID = ""
 	return options
 }

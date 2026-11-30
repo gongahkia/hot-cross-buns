@@ -130,7 +130,7 @@ func Search(ctx context.Context, stateDir, scope, query string, documents []Docu
 	if len(index.Entries) == 0 {
 		return nil, nil
 	}
-	vectors, err := embedder.Embed(ctx, []string{query})
+	vectors, err := searchEmbedding(ctx, embedder, query)
 	if err != nil {
 		return nil, err
 	}

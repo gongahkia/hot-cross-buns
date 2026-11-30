@@ -12,7 +12,8 @@ import (
 
 // WorkFiles returns the narrow local surface for a non-code work run. Source
 // is readable through source/...; output is independently readable through
-// output/.... Only the dedicated writer can change staged output.
+// output/.... Unqualified paths use the source during inspection and the
+// staging directory during drafting. Only writers can change staged output.
 func WorkFiles(source, output workspace.Root, contract artifact.Contract, writable bool, previous ...workspace.Root) ([]agent.Tool, error) {
 	var previousRoot workspace.Root
 	if len(previous) > 0 {
@@ -35,13 +36,17 @@ func WorkFilesWithRendererEvidence(source, output workspace.Root, contract artif
 	if previous.Path() != "" {
 		named = append(named, workspace.NamedRoot{Name: "previous", Root: previous})
 	}
-	if _, err := workspace.NewNamedRootSet(output, nil, named); err != nil {
+	primary := output
+	if !writable {
+		primary = source
+	}
+	if _, err := workspace.NewNamedRootSet(primary, nil, named); err != nil {
 		return nil, err
 	}
 	result := []agent.Tool{
-		ReadFile{Root: output, NamedRoots: named},
-		ListFiles{Root: output, NamedRoots: named},
-		SearchFiles{Root: output, NamedRoots: named},
+		ReadFile{Root: primary, NamedRoots: named},
+		ListFiles{Root: primary, NamedRoots: named},
+		SearchFiles{Root: primary, NamedRoots: named},
 	}
 	if writable {
 		result = append(result,

@@ -20,6 +20,20 @@ HOT_CROSS_BUNS_INTERNAL_COMMANDS=1 go run ./cmd/hot-cross-buns work eval compare
 HOT_CROSS_BUNS_INTERNAL_COMMANDS=1 go run ./cmd/hot-cross-buns work eval show /tmp/hot-cross-buns-enabled/experiment.json
 ```
 
+
+For a matched live comparison, build the runtime and select the same case,
+provider, model, and limits for both arms. The pair runner retains each raw
+experiment and invokes the existing comparison. Use `--first open` to reverse
+the order on another run. Record model residency separately for cold/warm
+local comparisons.
+
+```sh
+make runtime
+node scripts/work-eval-pair.mjs internal/eval/testdata/user-work-v4/dataset.json \
+  --provider PROVIDER --model MODEL --case payout-reconciliation \
+  --max-model-requests 12 --timeout-seconds 150 --report-dir /tmp/hcb-paired
+```
+
 Use a new report directory for each experiment. For example,
 `--disable-role source_researcher` permits an individual role ablation. Unknown
 or repeated roles are rejected before creating an experiment. Reports expose delegation/routing differences;
@@ -28,6 +42,26 @@ versus live mode. The dataset identity includes source file contents and modes.
 An optional declared `fixture_sha256` pins bytes and makes mismatch a validation
 error. Fixture symlinks, paths outside the dataset, unknown graders, and invalid
 contracts are rejected.
+
+### Diagnose a failed run
+
+Read the **Failure diagnostics** section in `report.txt`, or run `work eval
+show` on the saved `experiment.json`. It shows the last model attempt, its
+observed HTTP stage, time left at dispatch, tool and approval time, and any
+structured validation rejection or guided extraction fallback. A context
+rejection shows how many input tokens were estimated and how many were
+available. The same summary appears in Work recovery when a timed-out task
+is opened for inspection.
+
+For per-attempt details, inspect `trace.json` at the trial's `trace_path` or the
+`spans` embedded in its report. Chat Completions traces record connection,
+request write, first response byte, response headers and body milestones when
+observed. Times are offsets from HTTP dispatch. `context_deadline` means the
+request context expired, and `http_timeout` means the client or transport timed
+out while the outer context still had time. Waiting for a response can include
+server queueing, model loading, prompt processing and generation. Those
+provider phases are only shown when the provider supplies them. Failure
+reasons use host-defined codes without adding prompts or raw response bodies.
 
 The checked-in corpus contains 24 tasks, six in each family: evidence research,
 tables/documents, code integration, and continuation/control. Each family has
@@ -118,6 +152,16 @@ Provider, model, request budget, and wall budget are mandatory with `--live`.
 The request budget is shared across cases, children, retries, and follow-ups.
 Token enforcement depends on reported usage; concurrent calls can overshoot the
 reported-token boundary. Synthetic model turns never count as live validation.
+
+For a matched comparison, use the same live case with and without
+`--agent-loop`. That flag skips guided execution and keeps the same Work
+completion checks. To opt into guided extraction, use
+`Quick extraction: Turn transcript.md into decisions.json with fields owner and due_date.`
+The receipt records exact source quotations and locations. Use separate graders
+to check that values follow from those quotations. An unambiguous request such as
+`Reconcile left.csv against right.csv by id and amount. Produce checked.xlsx and memo.md.`
+uses the deterministic reconciliation tool without model inference.
+
 `.github/workflows/work-live-eval.yml` provides manual dispatch behind a named
 environment and explicit opt-in variable. Repository administrators must configure
 the environment's required reviewers and credentials; that external protection

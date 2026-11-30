@@ -71,6 +71,32 @@ test('main chat can discuss a completed delegated result after its worker has cl
  }finally{live?.close();await app.close();}
 });
 
+test('casual chat fits a 4K model after a retained task',{timeout:45000},async()=>{
+ const app=await fixture({conversationalReplies:true,contextWindow:32768,modelWindows:{'fixture-small':4096}});let live;
+ try {
+  live=await events(app);
+  const initial=await live.until(value=>value.state?.primary);
+  await action(app,{op:'send',context:initial.context,id:randomUUID(),text:'Run fixture activity. Read the note and summarize it.',files:[]});
+  const completed=await live.until(value=>value.state?.peers?.some(peer=>peer.state==='completed'));
+  const child=completed.state.peers.find(peer=>peer.state==='completed').conversation_id;
+  await action(app,{op:'frame',context:initial.context,frame:{type:'composer',composer:{id:completed.state.composer.id,request_id:randomUUID(),action:'model',provider:'fixture',model:'fixture-small'}}});
+  await live.until(value=>value.state?.model==='fixture-small');
+  const text='What system are we on?';
+  await action(app,{op:'send',context:initial.context,id:randomUUID(),text,files:[]});
+  const done=await live.until(value=>value.state?.dialogue?.some(turn=>turn.text===text&&['answered','failed'].includes(turn.state)));
+  const turn=done.state.dialogue.find(turn=>turn.text===text);
+  assert.equal(turn.state,'answered',turn.issue);
+  const submitted=routed(app).at(-1);
+  assert.equal(submitted.message,'What system are we on?');
+  assert.ok(submitted.tasks.some(task=>task.id===child&&task.can_continue&&!task.can_stop));
+  const system=app.payloads.at(-1).messages.find(message=>message.role==='system').content;
+  assert.match(system,/For a simple question use reply/);
+ } finally {
+  live?.close();
+  await app.close();
+ }
+});
+
 async function waitForSummary(app){
  const deadline=Date.now()+15000;
  while(Date.now()<deadline){

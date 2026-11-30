@@ -1,6 +1,6 @@
 import { element } from './text.mjs';
 
-const extension = '(?:md|markdown|txt|json|jsonl|yaml|yml|toml|csv|tsv|pdf|docx|xlsx|pptx|js|mjs|jsx|ts|tsx|py|go|rs|swift|css|html|svg|png|jpe?g|webp|gif|mp4|webm|lua|sh|sql|xml|ini|cfg)';
+const extension = '(?:md|markdown|txt|json|jsonl|yaml|yml|toml|csv|tsv|pdf|docx|xlsx|pptx|js|mjs|jsx|ts|tsx|py|go|rs|swift|css|html|svg|png|jpe?g|webp|gif|mp4|webm|lua|sh|sql|xml|ini|cfg|patch|diff)';
 const pattern = new RegExp('(?<![\\w./:~-])(?:~?/)?(?:[\\w-][\\w.-]*/)*[\\w-][\\w.-]*\\.' + extension + '\\b', 'gi');
 function localName(value) {
   if (typeof value !== 'string' || !value || value.length > 1024 || /[\x00-\x1f\\]/.test(value) || /^[a-z][a-z\d+.-]*:/i.test(value) || value.startsWith('//') || /[?#]/.test(value)) return;

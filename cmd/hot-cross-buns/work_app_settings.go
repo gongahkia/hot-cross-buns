@@ -71,6 +71,9 @@ func (c hotCrossBunsAppController) prepareSettings(ctx context.Context, change w
 		}
 		return workrun.AppMutation{Review: true, AfterRun: true, Summary: "Retrieval preference saved: " + next.Provider + ".", Preview: map[string]any{"before": prior.Embeddings, "after": embeddings, "effect": effect}, Apply: func(context.Context) (any, error) {
 			err := c.settings.Update(func(current *config.Settings) error {
+				if embeddings.CloudUploadApproved && current.LocalOnly() {
+					return errLocalInference
+				}
 				if current.Embeddings != prior.Embeddings {
 					return errors.New("retrieval settings changed; inspect settings and try again")
 				}

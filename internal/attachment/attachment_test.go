@@ -38,6 +38,19 @@ func TestLoadPDFAndTextAttachments(t *testing.T) {
 	}
 }
 
+func TestPatchAttachmentsUseTheUTF8TextBoundary(t *testing.T) {
+	for _, name := range []string{"changes.patch", "review.diff"} {
+		content := []byte("@@ -1 +1 @@\n-before\n+after\n")
+		view, supported, err := loadDocumentBytes(name, content, 1024)
+		if !IsSupported(name) || !supported || err != nil || view.MediaType != "text/plain" || string(view.Data) != string(content) {
+			t.Fatalf("patch attachment = %#v, supported = %v, err = %v", view, supported, err)
+		}
+		if _, _, err := loadDocumentBytes(name, []byte{0}, 1024); err == nil {
+			t.Fatal("binary patch bytes were accepted as text")
+		}
+	}
+}
+
 func TestExtractPDFTextReturnsPageAddressableContent(t *testing.T) {
 	payload, _, err := document.RenderPDF(document.Spec{
 		Title: "PDF extraction",

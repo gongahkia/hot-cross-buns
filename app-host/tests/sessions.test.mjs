@@ -21,6 +21,53 @@ const setup = () => {
   return new Sessions(request => new Worker(request.conversation_id || `chat-${++count}`));
 };
 
+test("startup reopens formerly running background chats and resumes only a native checkpoint", async () => {
+  const foreground = new Worker("foreground"), background = new Worker("background"), unsafe = new Worker("unsafe");
+  background.change({ queued: 1, queue: [{ id: "checkpoint", interrupted: true, can_resume: true, auto_resume: true }] });
+  unsafe.change({ queued: 1, queue: [{ id: "uncertain", interrupted: true }] });
+  background.controlRun = async action => {
+    background.frames.push(action);
+    background.change({ running: true, queued: 0, queue: [] });
+    return { request_id: action.request_id };
+  };
+  const workers = new Map([[foreground.state.conversation_id, foreground], [background.state.conversation_id, background], [unsafe.state.conversation_id, unsafe]]);
+  const sessions = new Sessions(request => workers.get(request.conversation_id));
+  try {
+    await sessions.open({ conversation_id: "foreground" });
+    sessions.restoreBackground(["foreground", "background", "unsafe"]);
+    await sessions.settled();
+    await sessions.settled();
+    assert.equal(sessions.current, foreground);
+    assert.deepEqual(background.focuses, []);
+    assert.deepEqual(background.frames.map(({ id, action }) => ({ id, action })), [{ id: "checkpoint", action: "resume" }]);
+    assert.deepEqual(unsafe.frames, []);
+  } finally { await sessions.stop(); }
+});
+
+test("a second worker crash during automatic recovery does not loop", async () => {
+  const original = new Worker("original"), replacement = new Worker("original");
+  replacement.change({ queued: 1, queue: [{ id: "checkpoint", auto_resume: true }] });
+  replacement.controlRun = async action => {
+    replacement.change({ running: true, queued: 0, queue: [] });
+    return { request_id: action.request_id };
+  };
+  let opens = 0;
+  const sessions = new Sessions(() => opens++ === 0 ? original : replacement);
+  try {
+    await sessions.open();
+    original.change({ running: true });
+    await original.stop();
+    await sessions.settled();
+    await sessions.settled();
+    assert.equal(sessions.current, replacement);
+    assert.equal(replacement.state.running, true);
+    await replacement.stop();
+    await sessions.settled();
+    assert.equal(opens, 2);
+    assert.equal(sessions.reconnecting, false);
+  } finally { await sessions.stop(); }
+});
+
 test('catalog selections are verified before focus and a changed destination restores the original chat', async () => {
   const original = new Worker('original'), destination = new Worker('selected');
   let reject = true, verified;

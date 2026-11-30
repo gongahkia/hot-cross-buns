@@ -2,7 +2,9 @@ package workrun
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,10 +20,58 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
 	"github.com/gongahkia/hot-cross-buns/internal/connector"
+	"github.com/gongahkia/hot-cross-buns/internal/document"
 	"github.com/gongahkia/hot-cross-buns/internal/snapshot"
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
+
+func TestFrozenPDFReadPreservesPageEvidenceAndMounts(t *testing.T) {
+	source := t.TempDir()
+	data, _, err := document.RenderPDF(document.Spec{Title: "Evidence", Blocks: []document.Block{
+		{Kind: "paragraph", Text: "First page."},
+		{Kind: "page_break"},
+		{Kind: "paragraph", Text: "Second page fact."},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(source, "reports"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "reports", "evidence.pdf"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	work, err := workspace.CreateWork(source, t.TempDir(), "pdf-evidence", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := newCatalog(work, snapshot.Manifest{Entries: []snapshot.Entry{{
+		Path: "reports/evidence.pdf", Bytes: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
+	}}})
+	reader := cataloguedTool{Tool: tools.ReadFile{Root: work.Output, NamedRoots: []workspace.NamedRoot{
+		{Name: "source", Root: work.Source}, {Name: "output", Root: work.Output},
+	}}, catalog: catalog}
+	for _, path := range []string{"source/reports/evidence.pdf", "evidence.pdf"} {
+		args, _ := json.Marshal(map[string]string{"path": path})
+		result, err := reader.Execute(context.Background(), args)
+		if err != nil || !strings.Contains(result.Content, "Second page fact.") ||
+			!strings.Contains(result.Content, `"locator_precision":"page"`) || !strings.Contains(result.Content, `"page":2`) {
+			t.Fatalf("read %s: %s, %v", path, result.Content, err)
+		}
+	}
+	result, err := reader.Execute(context.Background(), json.RawMessage(`{"path":"source/reports/evidence.pdf","start_line":1,"end_line":50}`))
+	if err != nil || !strings.Contains(result.Content, "Second page fact.") || !strings.Contains(result.Content, "extracted_line_range") {
+		t.Fatalf("ranged PDF read: %s, %v", result.Content, err)
+	}
+	if err := os.WriteFile(filepath.Join(work.Output.Path(), "evidence.pdf"), []byte("staged text"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	result, err = reader.Execute(context.Background(), json.RawMessage(`{"path":"evidence.pdf"}`))
+	if err != nil || !strings.Contains(result.Content, "staged text") || strings.Contains(result.Content, "Second page fact.") {
+		t.Fatalf("unqualified staged path changed meaning: %s, %v", result.Content, err)
+	}
+}
 
 func TestLargeFrozenToolResultCanBeReadInExactUTF8Pages(t *testing.T) {
 	source := t.TempDir()

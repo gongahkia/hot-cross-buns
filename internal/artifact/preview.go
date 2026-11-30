@@ -199,11 +199,9 @@ func previewFile(file File, contents []byte) Preview {
 		preview.Content, preview.Truncated = boundedSafeText(string(contents))
 		return preview
 	}
-	if strings.HasPrefix(file.MediaType, "text/") || file.MediaType == "application/yaml" {
-		preview.Kind = "text"
-		preview.Summary = fmt.Sprintf("Text document, %d bytes", file.Bytes)
-		preview.Content, preview.Truncated = boundedSafeText(string(contents))
-	}
+	preview.Kind = "text"
+	preview.Summary = fmt.Sprintf("Text document, %d bytes", file.Bytes)
+	preview.Content, preview.Truncated = boundedSafeText(string(contents))
 	return preview
 }
 

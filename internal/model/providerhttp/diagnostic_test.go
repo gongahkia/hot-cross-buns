@@ -10,6 +10,16 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 )
 
+func TestQuotaRejectionUsesActionableSummaryAndIsPermanent(t *testing.T) {
+	request, _ := http.NewRequest("POST", "https://example.test/v1/responses", nil)
+	response := &http.Response{StatusCode: 429}
+	diagnostic := NewError("openai", "OpenAI Responses API", "fixture", "", request, response,
+		[]byte(`{"error":{"type":"insufficient_quota"}}`), time.Now())
+	if !strings.Contains(diagnostic.Summary, "API quota is exhausted") || agent.IsTransient(agent.HTTPStatusError(429, diagnostic)) {
+		t.Fatalf("misleading quota failure: %v", diagnostic)
+	}
+}
+
 func TestDiagnosticRetainsUsefulMetadataWithoutErrorBodyOrCredentials(t *testing.T) {
 	request, _ := http.NewRequest("POST", "https://user:password@example.test/v1/responses?key=QUERY_SECRET#fragment", nil)
 	request.Header.Set("Authorization", "Bearer sk-proj-HEADER_SECRET")

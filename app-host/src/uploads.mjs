@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 
 import { uploadLimits, attachmentLimit } from "./attachment-limits.mjs";
 export { uploadLimits } from "./attachment-limits.mjs";
-export const uploadExtensions = "png jpg jpeg webp pdf docx odt xlsx pptx txt md markdown rst csv tsv json jsonl yaml yml toml xml html htm log ini cfg conf js jsx ts tsx py go rs java c h cpp hpp css scss sh bash zsh sql rb swift kt vue svelte tex r".split(" ");
+export const uploadExtensions = "png jpg jpeg webp pdf docx odt xlsx pptx txt md markdown rst csv tsv json jsonl yaml yml toml xml html htm log ini cfg conf js jsx ts tsx py go rs java c h cpp hpp css scss sh bash zsh sql rb swift kt vue svelte tex r patch diff".split(" ");
 export const validUploadID = (id) => typeof id === "string" && /^[a-f0-9]{32}\/[^/\\\x00-\x1f]{1,200}$/.test(id) && ![".", ".."].includes(id.split("/")[1]);
 export const validUpload = (file) => file && typeof file === "object" && !Array.isArray(file) && Object.keys(file).every((key) => ["id", "name", "size"].includes(key)) && validUploadID(file.id) && file.name === file.id.split("/")[1] && Number.isSafeInteger(file.size) && file.size > 0 && file.size <= attachmentLimit(file.name);
 export const uploadContext = (state) => state?.conversation_id ? `conversation:${state.conversation_id}` : state?.source ? `workspace:${state.primary === false ? "topic:" : ""}${state.source}` : "";

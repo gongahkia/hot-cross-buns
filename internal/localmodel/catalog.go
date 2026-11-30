@@ -32,6 +32,17 @@ type Model struct {
 var catalog = []Model{
 	{
 		Category:      "General Work",
+		ID:            "qwen3-1.7b",
+		OllamaModel:   "qwen3:1.7b",
+		Name:          "Qwen3 1.7B",
+		Download:      "1.4 GB",
+		DownloadBytes: 1_400_000_000,
+		Context:       "32K",
+		Summary:       "compact tool-capable Work model for CPU-only laptops",
+		SourceURL:     "https://ollama.com/library/qwen3:1.7b",
+	},
+	{
+		Category:      "General Work",
 		ID:            "qwen3-4b",
 		OllamaModel:   "qwen3:4b",
 		Name:          "Qwen3 4B",

@@ -48,6 +48,7 @@ func TestWorkModelReadinessChecksConfigurationWithoutCallingTheEndpoint(t *testi
 		t.Fatal(err)
 	}
 	settings := config.Default()
+	settings.InferenceMode = "allow_cloud"
 	settings.Defaults = config.Defaults{Provider: "openai", Model: "gpt-5.6"}
 	settings.ProviderEndpoints = map[string]string{"openai": server.URL}
 	if err := store.Save(settings); err != nil {
@@ -66,6 +67,7 @@ func TestWorkModelReadinessExplainsMissingCredentialsAndProviderConfiguration(t 
 		t.Fatal(err)
 	}
 	settings := config.Default()
+	settings.InferenceMode = "allow_cloud"
 	settings.Defaults = config.Defaults{Provider: "openai", Model: "gpt-5.6"}
 	if err := store.Save(settings); err != nil {
 		t.Fatal(err)
@@ -152,6 +154,7 @@ func TestCurrentWorkModelStatusReportsStoredAPIKeyAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := config.Default()
+	settings.InferenceMode = "allow_cloud"
 	settings.Defaults = config.Defaults{Provider: "openai", Model: "gpt-5.6"}
 	if err := store.Save(settings); err != nil {
 		t.Fatal(err)
@@ -182,6 +185,7 @@ func TestCurrentWorkModelStatusReportsAmbientAndMissingCredentials(t *testing.T)
 		t.Fatal(err)
 	}
 	settings := config.Default()
+	settings.InferenceMode = "allow_cloud"
 	settings.Defaults = config.Defaults{Provider: "openai", Model: "gpt-5.6"}
 	if err := store.Save(settings); err != nil {
 		t.Fatal(err)

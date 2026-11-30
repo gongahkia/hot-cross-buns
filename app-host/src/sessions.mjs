@@ -15,12 +15,20 @@ export class Sessions extends EventEmitter {
   #transition = Promise.resolve();
   #stopping = false;
   #retiring = new WeakSet();
+  #reconnecting = new WeakSet();
+  #recovering = new WeakSet();
+  #recoveryScheduled = false;
+  #resumeStarting;
 	#dialogueSeen = new WeakMap();
 	#dialogueConfig = new WeakMap();
 	#dialogueScheduled = false;
   constructor(spawn) { super(); this.#spawn = spawn; }
   get busy() { return [...this.workers].some(worker => !worker.closed && (worker.state?.running || worker.state?.dialogue_busy || (worker.state?.receipt_busy || worker.state?.catalog_busy || worker.state?.goal_busy) || worker.state?.pending_connection || worker.state?.pending_approval || worker.state?.external)); }
   get pending() { return [...this.workers].some(worker => !worker.closed && worker.state?.queued); }
+  get reconnecting() { return !!this.current && this.#reconnecting.has(this.current); }
+  #runningCount() {
+    return [...this.workers].filter(worker => !worker.closed && (worker.state?.running || worker === this.#resumeStarting)).length;
+  }
   settled() { return this.#transition; }
   activity() {
     const rows = new Map(this.#unread);
@@ -31,7 +39,8 @@ export class Sessions extends EventEmitter {
       if (this.#retiring.has(worker)) continue;
       const state = worker.state;
       if (!state?.conversation_id) continue;
-      const status = worker.closed ? "Disconnected" : state.pending_approval ? "Needs review" : state.running ? state.cancelling ? "Stopping" : "Working" : state.queued ? "Paused" : rows.get(state.conversation_id)?.status;
+      const queued = state.queue?.some(item => item.auto_resume) && !this.#recovering.has(worker) ? "Waiting to resume" : "Paused";
+      const status = this.#reconnecting.has(worker) ? "Reconnecting" : worker.closed ? "Disconnected" : state.pending_approval ? "Needs review" : state.running ? state.cancelling ? "Stopping" : "Working" : state.queued ? queued : rows.get(state.conversation_id)?.status;
       if (status) rows.set(state.conversation_id, { id: state.conversation_id, title: state.title, status, running: !!state.running });
     }
     return [...rows.values()];
@@ -47,6 +56,11 @@ export class Sessions extends EventEmitter {
   }
   #changed(worker) {
     const before = this.#previous.get(worker), state = worker.state;
+    if (before?.running && !state?.running && !worker.closed) this.#recovering.delete(worker);
+    if (worker.closed && state?.running && !state.cancelling && state.conversation_id &&
+        !this.#stopping && this.workers.has(worker) && !this.#retiring.has(worker) && !this.#recovering.has(worker)) {
+      this.#reopenInterrupted(worker);
+    }
     const changedPreferences = before?.preferences_revision !== undefined && state?.preferences_revision !== undefined && before.preferences_revision !== state.preferences_revision;
     if (changedPreferences || before?.terminal_preferences?.id && state?.terminal_preferences?.initialized && !state.terminal_preferences.issue && before.terminal_preferences.id !== state.terminal_preferences.id) {
       for (const other of this.workers) if (other !== worker && !other.closed && other.refreshPreferences) {
@@ -66,12 +80,78 @@ export class Sessions extends EventEmitter {
 		this.#transition = operation.catch(error => { this.issue = error.message; this.emit("change"); });
 	}
 	this.#scheduleDialogue();
+    this.#scheduleRecovery();
     const request = state?.session_request;
     if (!this.#stopping && worker === this.current && request && this.#seen.get(worker) !== request.sequence) {
       this.#seen.set(worker, request.sequence);
       void this.open(request).catch(error => { this.issue = error.message; this.emit("change"); });
     }
     this.emit("change");
+  }
+  #reopenInterrupted(worker) {
+    if (this.#reconnecting.has(worker)) return;
+    this.#reconnecting.add(worker);
+    const operation = this.#transition.then(async () => {
+      if (this.#stopping || this.#retiring.has(worker)) return;
+      const id = worker.state.conversation_id;
+      if ([...this.workers].some(other => !other.closed && other.state?.conversation_id === id)) {
+        this.workers.delete(worker);
+        return;
+      }
+      this.workers.delete(worker);
+      let replacement;
+      try {
+        replacement = await this.#create({ conversation_id: id });
+        if (this.current === worker) {
+          await replacement.focus(true);
+          this.current = replacement;
+        }
+      } catch (error) {
+        if (replacement) {
+          this.#retiring.add(replacement);
+          await replacement.stop();
+          this.workers.delete(replacement);
+        }
+        this.workers.add(worker);
+        throw error;
+      }
+    }).finally(() => {
+      this.#reconnecting.delete(worker);
+      this.#scheduleRecovery();
+      this.emit("change");
+    });
+    this.#transition = operation.catch(error => { this.issue = error.message; this.emit("change"); });
+  }
+  #scheduleRecovery() {
+    if (this.#recoveryScheduled || this.#stopping || this.#runningCount() >= 3) return;
+    const worker = [...this.workers].find(owner => this.#recoverableRequest(owner));
+    if (!worker) return;
+    this.#recoveryScheduled = true;
+    const operation = this.#transition.then(async () => {
+      const item = this.#recoverableRequest(worker);
+      if (this.#stopping || !item || this.#runningCount() >= 3) return;
+      // The original native admission validates the checkpoint again before
+      // inference. An unconfirmed handoff is never retried within this owner.
+      this.#recovering.add(worker);
+      this.#resumeStarting = worker;
+      this.#scheduleDialogue();
+      const result = await worker.controlRun({ request_id: randomUUID(), id: item.id, action: "resume" });
+      if (result.error) throw new Error(result.error);
+    }).finally(() => {
+      this.#recoveryScheduled = false;
+      this.#resumeStarting = undefined;
+      this.#scheduleDialogue();
+      this.#scheduleRecovery();
+      this.emit("change");
+    });
+    this.#transition = operation.catch(error => { this.issue = error.message; this.emit("change"); });
+  }
+  #recoverableRequest(worker) {
+    const state = worker.state;
+    if (worker.closed || this.#retiring.has(worker) || this.#recovering.has(worker) ||
+        !state || state.running || state.panel || state.external || state.pending_connection ||
+        state.pending_approval || state.requests_issue) return;
+    return state.queue?.find(item => item.auto_resume);
   }
 	#scheduleDialogue() {
 		if (this.#dialogueScheduled || this.#stopping) return;
@@ -83,7 +163,7 @@ export class Sessions extends EventEmitter {
 			for (const worker of live) {
 				if (!worker.configureDialogue) continue;
 				const host = {
-					can_start: live.filter(owner => owner.state?.running).length < 3,
+					can_start: this.#runningCount() < 3,
 					other_busy: live.some(owner => owner !== worker && owner.state?.running),
 					peers: live.filter(owner => !!worker.state?.conversation_id && !!owner.state?.dialogue_task && owner.state.dialogue_task.parent_id === worker.state.conversation_id).map(owner => {
 						const { parent_id, task_emoji, ...peer } = owner.state.dialogue_task; return peer;
@@ -100,14 +180,14 @@ export class Sessions extends EventEmitter {
 		const result = { turn_id: request.turn_id, child_id: request.child_id };
 		try {
 			if (request.kind === "task") {
-				if ([...this.workers].filter(worker => !worker.closed && worker.state?.running).length >= 3) throw new Error("Three tasks are working. Wait for one to finish or stop the selected task.");
+				if (this.#runningCount() >= 3) throw new Error("Three tasks are working. Wait for one to finish or stop the selected task.");
 				let owner = [...this.workers].find(worker => !worker.closed && worker.state?.conversation_id === request.child_id);
 				// Creation is background-only: no focus, current-chat or active-chat change.
 				owner ??= await this.#create({ conversation_id: request.child_id });
 				await owner.bootstrapDialogue(parent.state.conversation_id, request.turn_id);
 			} else if (request.kind === "guide" || request.kind === "stop" || request.kind === "revise_plan" || request.kind === "revise_action") {
 				const owner = [...this.workers].find(worker => !worker.closed && worker.state?.conversation_id === request.child_id);
-				if (request.kind === "revise_plan" && !owner?.state?.running && [...this.workers].filter(worker => !worker.closed && worker.state?.running).length >= 3) throw new Error("Three tasks are working. Wait for one to finish before revising this plan.");
+				if (request.kind === "revise_plan" && !owner?.state?.running && this.#runningCount() >= 3) throw new Error("Three tasks are working. Wait for one to finish before revising this plan.");
 				const localRevision = (request.kind === "revise_plan" || request.kind === "revise_action") && owner === parent && typeof request.owner_task === "string";
 				const origin = localRevision ? { parent_id: parent.state.conversation_id, turn_id: request.owner_task } : owner?.state?.dialogue_task;
 				if (!origin || origin.parent_id !== parent.state.conversation_id) throw new Error("The original task owner is unavailable; inspect it before sending another control.");
@@ -130,7 +210,7 @@ export class Sessions extends EventEmitter {
     this.workers.add(worker);
     worker.on("state", () => this.#changed(worker));
     worker.on("closed", () => this.#changed(worker));
-    try { await worker.ready(); return worker; }
+    try { await worker.ready(); this.#scheduleRecovery(); return worker; }
     catch (error) { await worker.stop(); this.workers.delete(worker); throw error; }
   }
   open(request = {}) {
@@ -165,6 +245,21 @@ export class Sessions extends EventEmitter {
     this.#transition = operation.catch(() => {});
     return operation;
   }
+  restoreBackground(ids) {
+    const operation = this.#transition.then(async () => {
+      for (const id of ids) {
+        if (this.#stopping || this.workers.size >= 4) break;
+        if ([...this.workers].some(worker => worker.state?.conversation_id === id)) continue;
+        try {
+          await this.#create({ conversation_id: id });
+        } catch (error) {
+          this.issue = error.message;
+          this.emit("change");
+        }
+      }
+    });
+    this.#transition = operation.catch(error => { this.issue = error.message; this.emit("change"); });
+  }
   assertSend(frame) {
     if (this.switching || this.#stopping) throw new Error("Wait for this conversation to open.");
     if (!this.current || this.current.closed) throw new Error("Reconnect to this chat before sending.");
@@ -172,8 +267,8 @@ export class Sessions extends EventEmitter {
     if (profileAction && (this.current.state?.receipt_busy || this.current.state?.catalog_busy || this.current.state?.goal_busy)) throw new Error("Wait for the current local operation before changing retained data or recovery settings.");
     const otherBusy = [...this.workers].some(worker => worker !== this.current && !worker.closed && (worker.state?.running || worker.state?.queued || (worker.state?.receipt_busy || worker.state?.catalog_busy || worker.state?.goal_busy) || worker.state?.pending_connection || worker.state?.pending_approval || worker.state?.external));
     if (otherBusy && (/^\/(data|recovery)(\s|$)/.test(frame.text ?? "") || ["/data", "/recovery"].includes(this.current.state?.destination))) throw new Error("Finish work in the other chats before changing retained data or recovery settings.");
-    const starting = frame.type === "upload_submit" || frame.type === "queue" && frame.queue?.action === "run" || frame.type === "submit" && !frame.text?.startsWith("/") || frame.type === "task_plan" && ["approve", "start"].includes(frame.task_plan?.action);
-    if (starting && !(frame.type === "upload_submit" && this.current.state?.dialogue_active) && !this.current.state?.running && [...this.workers].filter(worker => !worker.closed && worker.state?.running).length >= 3) throw new Error("Three chats are working. Wait for one to finish, or stop it before sending this message.");
+    const starting = frame.type === "upload_submit" || frame.type === "queue" && ["run", "resume"].includes(frame.queue?.action) || frame.type === "submit" && !frame.text?.startsWith("/") || frame.type === "task_plan" && ["approve", "start"].includes(frame.task_plan?.action);
+    if (starting && !(frame.type === "upload_submit" && this.current.state?.dialogue_active) && !this.current.state?.running && this.#runningCount() >= 3) throw new Error("Three chats are working. Wait for one to finish, or stop it before sending this message.");
   }
   async resumeConnection(frame) {
     if (frame.type !== "navigate" || frame.text !== "/connections") return false;

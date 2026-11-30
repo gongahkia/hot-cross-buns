@@ -90,7 +90,7 @@ func captureConversationSetup(input workapp.ConversationInput, allowMissing bool
 	}
 	// These settings can change execution authority or processing destination.
 	// Cosmetic preferences/default-model changes do not invalidate captured work.
-	scope := map[string]any{"embeddings": settings.Embeddings, "connectors": selected, "grants": grants, "permissions": settings.ConnectorPermissions, "endpoints": settings.ProviderEndpoints, "provider_options": settings.ProviderOptions, "custom_providers": settings.CustomProviders, "extensions": settings.Extensions, "extension_trusts": settings.ExtensionTrusts, "hooks": settings.HookTrusts, "lsp": settings.LSPTrusts, "mcp": settings.MCPTrusts, "execution": settings.Execution, "roles": settings.WorkRoles, "external_agents": settings.ExternalAgents}
+	scope := map[string]any{"inference_mode": settings.InferenceMode, "embeddings": settings.Embeddings, "connectors": selected, "grants": grants, "permissions": settings.ConnectorPermissions, "endpoints": settings.ProviderEndpoints, "provider_options": settings.ProviderOptions, "custom_providers": settings.CustomProviders, "extensions": settings.Extensions, "extension_trusts": settings.ExtensionTrusts, "hooks": settings.HookTrusts, "lsp": settings.LSPTrusts, "mcp": settings.MCPTrusts, "execution": settings.Execution, "roles": settings.WorkRoles, "external_agents": settings.ExternalAgents}
 	if len(settings.ContextWindows) > 0 {
 		scope["context_windows"] = settings.ContextWindows
 	}
@@ -139,6 +139,7 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 			finish := trace.Phase("routing")
 			defer func() {
 				finish(routeErr)
+				trace.SetOutcome(routeErr)
 				routeErr = errors.Join(routeErr, trace.Finish(filepath.Join(stateDir, "hot-cross-buns", "traces", telemetry.ID(key, 32)), os.Getenv("HOT_CROSS_BUNS_OTLP_ENDPOINT")))
 			}()
 		}
@@ -147,6 +148,20 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 		}
 		if err := ctx.Err(); err != nil {
 			return workrun.ConversationDecision{}, err
+		}
+		if team, _, err := workrun.ParseTeamRequest(request.Text); err != nil {
+			return workrun.ConversationDecision{Kind: "clarify", Text: err.Error()}, nil
+		} else if len(team) > 0 {
+			if request.PlanFirst {
+				return workrun.ConversationDecision{Kind: "clarify", Text: "Turn off Plan first to start this read-only team."}, nil
+			}
+			if request.CanWork {
+				return workrun.ConversationDecision{Kind: "work"}, nil
+			}
+			if request.CanStart {
+				return workrun.ConversationDecision{Kind: "task", Title: "Specialist team"}, nil
+			}
+			return workrun.ConversationDecision{Kind: "clarify", Text: "Choose a working folder and model before starting the team."}, nil
 		}
 		if decision, handled, err := routeIntroduction(ctx, stateDir, request, input); handled || err != nil {
 			return decision, err
@@ -162,6 +177,14 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 		if err != nil {
 			return workrun.ConversationDecision{}, err
 		}
+		settings, err := loadSettings()
+		if err != nil {
+			return workrun.ConversationDecision{}, err
+		}
+		if custom, found := configuredCustomProvider(settings, provider); found {
+			processing := workModelProcessing(provider, custom.BaseURL)
+			request.LocalModel = processing.Kind == "local" || processing.Kind == "local_endpoint"
+		}
 		if input.ConversationID != "" {
 			summaryInput := input
 			summaryInput.RunOptions.ModelProvider, summaryInput.RunOptions.ModelName = provider, model
@@ -169,25 +192,31 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 			if trace != nil {
 				finishRecall = trace.Phase("context_retrieval")
 			}
-			context, err := prepareDialogueContinuity(ctx, stateDir, backend, request.Text, summaryInput, workrun.ConversationTokens(agent.ContextFor(backend), workrun.ConversationRequest{Text: request.Text, Tasks: request.Tasks, CanStart: request.CanStart}))
+			bare := request
+			bare.Recent, bare.Continuity = nil, ""
+			profile := agent.ContextFor(backend)
+			reserved := workrun.ConversationTokens(profile, bare)
+			if reserved > profile.InputLimit() {
+				return workrun.ConversationDecision{}, errors.New("the current message and task references exceed the selected model's input budget; shorten the message or choose a larger context window")
+			}
+			context, err := prepareDialogueContinuity(ctx, stateDir, backend, request.Text, summaryInput, reserved)
 			finishRecall(err)
-			if err != nil {
+			if err != nil && !errors.Is(err, continuity.ErrContextBudget) {
 				return workrun.ConversationDecision{}, err
 			}
-			if err := enqueueSummaryMaintenance(ctx, stateDir, summaryInput); err != nil {
+			if summaryErr := enqueueSummaryMaintenance(ctx, stateDir, summaryInput); summaryErr != nil {
 				context.Notices = append(context.Notices, "Archive maintenance was deferred; original history remains available.")
 			}
-			profile := agent.ContextFor(backend)
-			for {
+			for err == nil {
 				request.Recent = nil
 				for _, message := range context.Recent {
 					request.Recent = append(request.Recent, workrun.ConversationMessage{Role: message.Role, Text: message.Text})
 				}
 				view := context
 				view.Recent = nil
-				data, err := json.Marshal(view)
-				if err != nil {
-					return workrun.ConversationDecision{}, err
+				data, marshalErr := json.Marshal(view)
+				if marshalErr != nil {
+					return workrun.ConversationDecision{}, marshalErr
 				}
 				request.Continuity = string(data)
 				excess := workrun.ConversationTokens(profile, request) - profile.InputLimit()
@@ -195,13 +224,10 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 					break
 				}
 				full, _ := json.Marshal(context)
-				if err := continuity.FitModelContext(&context, profile, profile.Count(string(full))-excess-512); err != nil {
-					return workrun.ConversationDecision{}, err
-				}
+				err = continuity.FitModelContext(&context, profile, profile.Count(string(full))-excess-64)
 			}
-			settings, err := loadSettings()
-			if err != nil {
-				return workrun.ConversationDecision{}, err
+			if errors.Is(err, continuity.ErrContextBudget) {
+				request.Recent, request.Continuity = nil, ""
 			}
 			request.LearnFromChats = settings.Desktop.LearnsFromChats()
 			request.ReferToChats = settings.Desktop.RefersToChats()
@@ -218,6 +244,9 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 				value.Summarized = value.Summarized || summarized
 				_ = sessions.SaveContextUsage(input.ConversationID, value)
 			})
+		}
+		if trace != nil {
+			ctx = agent.WithStructuredTrace(ctx, trace.Record, time.Now, 1)
 		}
 		return workrun.RouteConversation(sharedusage.WithState(sharedusage.WithCategory(ctx, "routing"), stateDir), backend, request)
 	}

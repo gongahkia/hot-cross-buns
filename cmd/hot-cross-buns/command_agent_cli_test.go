@@ -77,6 +77,13 @@ func TestWorkCLIExternalAgentsRequireOptIn(t *testing.T) {
 	t.Setenv("HOT_CROSS_BUNS_STATE_DIR", t.TempDir())
 	t.Setenv("HOT_CROSS_BUNS_PROVIDER", "openai")
 	t.Setenv("HOT_CROSS_BUNS_MODEL", "fixture")
+	store, err := config.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(settings *config.Settings) error { settings.InferenceMode = "allow_cloud"; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

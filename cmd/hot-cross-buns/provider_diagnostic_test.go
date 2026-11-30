@@ -17,6 +17,13 @@ func TestCustomAndManagedLocalKeepDiagnosticIdentityThroughMetering(t *testing.T
 	t.Setenv("HOT_CROSS_BUNS_STATE_DIR", t.TempDir())
 	t.Setenv("HOT_CROSS_BUNS_CONFIG_DIR", t.TempDir())
 	t.Setenv("FIXTURE_API_KEY", "synthetic-private-key")
+	store, err := config.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(settings *config.Settings) error { settings.InferenceMode = "allow_cloud"; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		_, _ = w.Write([]byte(`{"error":{"code":"invalid_api_key","message":"synthetic-private-key PRIVATE_PROMPT"}}`))

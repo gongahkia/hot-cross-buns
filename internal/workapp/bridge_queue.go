@@ -11,6 +11,8 @@ import (
 type BridgeQueuedRun struct {
 	ReplyToUpdateID string   `json:"reply_to_update_id,omitempty"`
 	Interrupted     bool     `json:"interrupted,omitempty"`
+	CanResume       bool     `json:"can_resume,omitempty"`
+	AutoResume      bool     `json:"auto_resume,omitempty"`
 	Inputs          []string `json:"inputs,omitempty"`
 	ID              string   `json:"id"`
 	Text            string   `json:"text"`
@@ -132,7 +134,8 @@ func (m Model) ApplyBridgeQueue(action BridgeQueueAction) (tea.Model, tea.Cmd) {
 			return fail("Enter a message of up to 128 KB.")
 		}
 		m.queueSequence++
-		m.queue[index].id, m.queue[index].prompt = m.queueSequence, text
+		m.queue[index].id, m.queue[index].prompt, m.queue[index].resume = m.queueSequence, text, false
+		m.queue[index].autoResume = false
 	case "remove":
 		m.queue = append(m.queue[:index], m.queue[index+1:]...)
 	case "earlier":
@@ -170,10 +173,16 @@ func (m Model) ApplyBridgeQueue(action BridgeQueueAction) (tea.Model, tea.Cmd) {
 		m.queue = append(m.queue, queuedRun{})
 		copy(m.queue[target+1:], m.queue[target:])
 		m.queue[target] = item
-	case "run":
+	case "run", "resume":
 		if m.running || m.cancelling || m.config.Run == nil {
 			return fail("Wait for the current task to stop before sending this message.")
 		}
+		if action.Action == "resume" {
+			if !m.queue[index].interrupted || !m.queue[index].resume {
+				return fail("This message has no safe checkpoint to resume.")
+			}
+		}
+		m.queue[index].options.ResumeCheckpoint = action.Action == "resume"
 		return m.runQueued(index)
 	default:
 		return fail("Unknown queue action.")

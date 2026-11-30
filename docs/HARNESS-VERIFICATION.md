@@ -1,5 +1,8 @@
 # Harness verification
 
+The [T3 browser field trials](verification/t3-field-trials-2026-11-29.md)
+record realistic task results, fixes and remaining product gaps.
+
 `make harness-check` builds the real runtime, runs the harness packages with the
 Go race detector, and exercises recovery, steering, restart continuity, review
 queues and filesystem access through the browser HTTP gateway. Concurrency is
@@ -60,6 +63,30 @@ receipt stay in the queue and cannot be replayed from the original prompt.
 Remote acceptance and loss of the reply can still leave the result uncertain.
 This recovery contract covers a local process restart and durable state directory.
 
+The browser reconnects to an existing run when its event connection drops.
+After a process loss, the host automatically resumes an interrupted Inspect or
+Draft request when the native owner verifies a checkpoint. Gateway startup
+also reopens previously running background chats within the existing chat and
+execution limits. Previously paused requests remain in **Queued messages**.
+The host keeps the same Work ID and frozen snapshot, restores completed tool
+results and verified staged outputs, and checks the original processing,
+permissions, deadline, and budget. Abandoned inference counts against the
+original request limit. In-flight tools, uncertain effects, completed live
+operations, specialist sessions, plan-bound runs, and visual input require
+separate recovery. A second crash during an automatic resume leaves the
+conversation available for manual reconnect.
+
+Work traces distinguish elapsed model attempts and tool calls from optional
+provider-reported loading, prompt processing, and generation. The trace leaves
+unsupported phases absent. Response-header timing and time to first generated
+text are separate measurements. Work automatically feeds bounded observations
+from current-run traces into subsequent model turns after source read,
+reconciliation, or completion failures. Recovery summaries include counts and
+reported timings. Raw logs, prompts, paths, tool arguments, and credentials
+are excluded from the feedback. Use the same-model pair runner to compare the
+default and open agent paths under equal request and time limits.
+
+
 ## Evidence and limits
 
 - Gateway fault tests cover two transient failures followed by success, HTTP 401
@@ -85,8 +112,10 @@ This recovery contract covers a local process restart and durable state director
   deadline for descendants that retain the PTY; incomplete draining is reported
   through the existing truncation flag.
 - Context tests verify bounded compaction of oversized older turns and exact
-  paging of retained UTF-8 source extractions. Certain oversized requests and
-  evidence that exceeds storage limits still require a narrower input.
+  paging of retained UTF-8 source extractions. Work uses concise instructions
+  and deferred tool schemas when the effective budget leaves too little room
+  for the full startup prompt and an evidence page. Oversized current inputs
+  and evidence that exceeds storage limits still require a narrower scope.
 - Memory tests verify exact quotation matching, privacy-mode changes during
   inference, source corrections, and that unsupported drafts go to review.
   Semantic quality still depends on the model. See [background memory
@@ -110,5 +139,7 @@ quality unverified for the tested account. Broad live vendor and server/model
 compatibility, distributed crash recovery, and semantic memory accuracy also
 need separate runs. Select and budget live tasks using the
 [Work evaluation](WORK_EVALUATION.md).
+See [local-model release checks](verification/local-model-evaluation.md) for
+reproducible local inference, retrieval and mixed-provider team evaluations.
 MCP sampling, elicitation, subscriptions and resumable streams remain outside the
 implemented subset; they are not implicitly enabled by resource/prompt support.

@@ -99,6 +99,7 @@ func workEvalCommand(args []string, out io.Writer) error {
 	var caseIDs stringFlags
 	flags.Var(&caseIDs, "case", "run one case ID (repeat to select more)")
 	live := flags.Bool("live", false, "use real provider models")
+	agentLoop := flags.Bool("agent-loop", false, "run the open agent loop with the same Work completion checks")
 	baselineNoGoal := flags.Bool("baseline-no-goal", false, "same-model ablation without saved goal plan or memory context")
 	provider := flags.String("provider", "", "live provider")
 	model := flags.String("model", "", "live model")
@@ -128,7 +129,9 @@ func workEvalCommand(args []string, out io.Writer) error {
 	report, err := eval.RunWorkExperiment(ctx, path, dataset, options, func(c eval.WorkCase, state string) (workrun.Service, error) {
 		if *live {
 			request := workrun.Request{}
-			return configuredWorkService(*provider, *model, state, &request)
+			service, err := configuredWorkService(*provider, *model, state, &request)
+			service.Executor.DisableGuidedDrafts = *agentLoop
+			return service, err
 		}
 		return scriptedWorkService(c, state), nil
 	})
@@ -152,7 +155,7 @@ func scriptedWorkService(c eval.WorkCase, state string) workrun.Service {
 		_ = json.Unmarshal(data, &copy)
 		return copy
 	}
-	executor := workrun.Executor{Model: &eval.ScriptedModel{Turns: replace(c.Turns)}, StateDir: state, RoleModels: map[string]agent.Model{}}
+	executor := workrun.Executor{Model: &eval.ScriptedModel{Turns: replace(c.Turns)}, StateDir: state, RoleModels: map[string]agent.Model{}, DisableGuidedDrafts: true}
 	for role, turns := range c.RoleTurns {
 		executor.RoleModels[role] = &eval.ScriptedModel{Turns: replace(turns)}
 	}

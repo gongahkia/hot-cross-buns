@@ -35,7 +35,7 @@ async function retainDialogueUploads(conversations, conversation, retained) {
 
 // Cleanup reads references only; Go remains the owner of admission and task
 // state. An unreadable journal defers pruning instead of deleting uncertain data.
-export async function retainedRequestUploads(conversations) {
+export async function retainedRequestUploads(conversations, onRunning) {
   const retained = new Set();
   let entries;
   try { entries = await readdir(conversations, { withFileTypes: true }); }
@@ -48,6 +48,8 @@ export async function retainedRequestUploads(conversations) {
     if (journal !== undefined && (!journal || typeof journal !== "object" || Array.isArray(journal) || journal.version !== 1 || !Array.isArray(journal.requests) || journal.requests.length > 128)) throw new Error("Unknown retained message journal");
     for (const request of journal?.requests ?? []) {
       if (!["queued", "running", "interrupted"].includes(request.state) && !(request.state === "failed" && request.recovery !== undefined)) continue;
+      if (request.state === "running" && request.execution_boundary && !request.plan && !request.stop_requested &&
+          /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(entry.name)) onRunning?.(entry.name);
       if (request.recovery !== undefined && (!request.recovery || typeof request.recovery !== "object" || Array.isArray(request.recovery) || typeof request.recovery.retry_safe !== "boolean")) throw new Error("Invalid retained request recovery");
       retainInputs(retained, request.options);
 			if (request.plan?.input_changes !== undefined) {

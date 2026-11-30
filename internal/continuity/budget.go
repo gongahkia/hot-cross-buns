@@ -2,10 +2,12 @@ package continuity
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 )
+
+var ErrContextBudget = errors.New("selected model leaves too little context for conversation metadata; shorten the message or configure a larger context window")
 
 type contextBudget struct {
 	profile                                      agent.ContextPolicy
@@ -72,7 +74,7 @@ func fitContext(value *Context, b contextBudget) error {
 		case len(value.RecallTrace) > 0:
 			value.RecallTrace = nil
 		default:
-			return fmt.Errorf("selected model leaves too little context for conversation metadata; shorten the message or configure a larger context window")
+			return ErrContextBudget
 		}
 	}
 	return nil

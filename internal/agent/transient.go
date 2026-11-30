@@ -12,9 +12,22 @@ import (
 const maxTransientAttempts = 3
 
 // TransientError marks a provider turn that may be retried without mutating
-// history. Adapters use it for HTTP 429 and 503. Other 4xx/5xx stay fatal.
+// history. Temporary HTTP 429 and 503 responses may be retried.
 type TransientError struct {
 	Err error
+}
+
+// EmptyModelOutput describes a completed provider response without visible
+// text or a tool call. Its reason is normalized by the adapter.
+type EmptyModelOutput struct {
+	Reason string
+}
+
+func (e EmptyModelOutput) Error() string {
+	if e.Reason == "" {
+		return "model returned no visible text or tool calls"
+	}
+	return "model returned no visible text or tool calls (" + e.Reason + ")"
 }
 
 // ProviderHTTPError retains safe status metadata through runner wrappers. The
@@ -74,13 +87,15 @@ func IsTransient(err error) bool {
 	return errors.As(err, &transient)
 }
 
-// HTTPStatusError wraps a provider HTTP error. 429 and 503 are transient;
-// other statuses retain their diagnostic and structured status metadata.
+// HTTPStatusError preserves diagnostic metadata even for retryable failures.
 func HTTPStatusError(status int, err error) error {
 	if err == nil {
 		return nil
 	}
 	err = ProviderHTTPError{Status: status, Err: err}
+	if diagnostic := ProviderDiagnosticFrom(err); diagnostic != nil && diagnostic.QuotaExhausted() {
+		return err
+	}
 	if status == 429 || status == 503 {
 		return TransientError{Err: err}
 	}

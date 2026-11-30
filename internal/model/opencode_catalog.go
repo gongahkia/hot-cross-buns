@@ -87,9 +87,15 @@ func openCodeModelProtocol(provider Provider, model string) (openCodeProtocol, b
 
 // CuratedModels returns the checked-in, selectable model IDs for a provider.
 // For OpenCode gateways the list is the complete embedded upstream catalog;
-// for other providers it contains only Hot Cross Buns's stable default. Callers must
-// still allow an explicit custom model ID for account-specific deployments.
+// other providers may list individual choices in addition to a stable default.
+// Callers must still allow explicit model IDs for account-specific deployments.
 func CuratedModels(provider Provider) []string {
+	switch provider {
+	case OpenRouter:
+		return []string{"thinkingmachines/inkling-2-mini", "thinkingmachines/inkling-2-small"}
+	case Fireworks:
+		return []string{"accounts/fireworks/models/inkling-2-small"}
+	}
 	defaultModel := DefaultModel(provider)
 	entries, found := openCodeCatalog[provider]
 	if !found {

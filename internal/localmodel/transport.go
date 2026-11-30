@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,16 @@ import (
 
 // LocalURL canonicalizes localhost without DNS and accepts only literal loopback HTTP.
 func LocalURL(raw string) (*url.URL, error) {
+	return inferenceURL(raw, false)
+}
+
+// SelfHostedURL accepts literal private IPs for a server the user explicitly
+// identifies as their own. Managed runtime control remains loopback-only.
+func SelfHostedURL(raw string) (*url.URL, error) {
+	return inferenceURL(raw, true)
+}
+
+func inferenceURL(raw string, private bool) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || u.Opaque != "" {
 		return nil, errors.New("local endpoint must be loopback HTTP without credentials, query or fragment")
@@ -23,7 +34,7 @@ func LocalURL(raw string) (*url.URL, error) {
 		host = "127.0.0.1"
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
+	if ip == nil || !ip.IsLoopback() && !(private && ip.IsPrivate()) {
 		return nil, errors.New("local endpoint must use a literal loopback address or localhost")
 	}
 	port := u.Port()
@@ -42,7 +53,7 @@ func LocalURL(raw string) (*url.URL, error) {
 	} else {
 		u.Host = net.JoinHostPort(host, port)
 	}
-	if u.Scheme == "https" {
+	if u.Scheme == "https" && !private {
 		if _, _, err := RuntimeTLS(u.String()); err != nil {
 			return nil, err
 		}
@@ -53,24 +64,33 @@ func LocalURL(raw string) (*url.URL, error) {
 // HTTPClient pins all requests to this origin, refuses redirects and bypasses proxies.
 // It is also used by the separately constructed managed Chat Completions adapter.
 func HTTPClient(raw string) (*http.Client, error) {
-	return httpClient(raw, nil)
+	return httpClient(raw, nil, false)
+}
+
+func SelfHostedHTTPClient(raw string) (*http.Client, error) {
+	return httpClient(raw, nil, true)
 }
 
 // VerifiedHTTPClient checks a connected peer before any HTTP data is written.
 // The owned controller uses this for its separate child listener.
 func VerifiedHTTPClient(raw string, verify func() error) (*http.Client, error) {
-	return httpClient(raw, verify)
+	return httpClient(raw, verify, false)
 }
-func httpClient(raw string, verify func() error) (*http.Client, error) {
-	u, err := LocalURL(raw)
+func httpClient(raw string, verify func() error, private bool) (*http.Client, error) {
+	u, err := inferenceURL(raw, private)
 	if err != nil {
 		return nil, err
 	}
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
-	transport := &http.Transport{Proxy: nil, MaxResponseHeaderBytes: 64 * 1024, MaxConnsPerHost: 2, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, IdleConnTimeout: 10 * time.Second, ResponseHeaderTimeout: 5 * time.Second, DisableCompression: true,
+	headerTimeout := 5 * time.Second
+	if strings.HasSuffix(u.Path, "/chat/completions") {
+		// Local nonstreaming chat can take minutes to load and generate on CPUs.
+		headerTimeout = 5 * time.Minute
+	}
+	transport := &http.Transport{Proxy: nil, MaxResponseHeaderBytes: 64 * 1024, MaxConnsPerHost: 2, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, IdleConnTimeout: 10 * time.Second, ResponseHeaderTimeout: headerTimeout, DisableCompression: true,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			host, _, e := net.SplitHostPort(address)
-			if e != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+			if ip := net.ParseIP(host); e != nil || ip == nil || !ip.Equal(net.ParseIP(u.Hostname())) {
 				return nil, errors.New("local transport refused destination")
 			}
 			connection, err := dialer.DialContext(ctx, network, address)
@@ -84,7 +104,7 @@ func httpClient(raw string, verify func() error) (*http.Client, error) {
 		},
 	}
 	token := ""
-	if u.Scheme == "https" {
+	if u.Scheme == "https" && !private {
 		transport.TLSClientConfig, token, err = RuntimeTLS(u.String())
 		if err != nil {
 			return nil, err
@@ -119,6 +139,10 @@ func (t localTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if err != nil {
 		if r.Context().Err() != nil {
 			return nil, r.Context().Err()
+		}
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			return nil, os.ErrDeadlineExceeded
 		}
 		return nil, errors.New("local transport failed")
 	}

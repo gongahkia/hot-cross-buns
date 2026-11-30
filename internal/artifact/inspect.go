@@ -217,6 +217,20 @@ func validateContents(validation Validation, data []byte) (bool, string) {
 			return false, boundedDiagnostic("decode JSON: " + err.Error())
 		}
 		return true, ""
+	case JSONFields:
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(data, &object); err != nil || object == nil {
+			return false, "required fields need a JSON object"
+		}
+		var fields []string
+		_ = json.Unmarshal([]byte(validation.Value), &fields) // the contract was validated by Inspect
+		var missing []string
+		for _, field := range fields {
+			if _, present := object[field]; !present {
+				missing = append(missing, field)
+			}
+		}
+		return len(missing) == 0, boundedDiagnostic("missing JSON fields: " + strings.Join(missing, ", "))
 	case CSV:
 		reader := csv.NewReader(bytes.NewReader(data))
 		rows, err := reader.ReadAll()

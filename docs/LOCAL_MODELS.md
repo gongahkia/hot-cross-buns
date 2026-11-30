@@ -1,6 +1,6 @@
 # Local models in the browser app
 
-Run `make run`, then open **Models → Local models**. The current app can start a
+Run `make run`, then open **Models → On this computer**. The app can start a
 separately owned Ollama process after reviewing the installed executable and its
 SHA-256. It does not install Ollama automatically. Start, Stop and Download have
 separate, expiring reviews; downloading does not select or run a model.
@@ -12,9 +12,115 @@ to the process created by that controller and is blocked while requests are acti
 Interrupted operations require inspection and are not automatically replayed.
 See [runtime ownership and verification limits](WEB-ONLY-RUNTIME.md#local-runtime-controls).
 
+### Local Only
+
+New profiles start in **Local Only**. The policy applies to chat, routing,
+native specialists, coding, scheduled Work, recall embeddings and background
+memory synthesis. External CLI agents require cloud inference to be enabled
+because HCB cannot verify their inference destination. Existing settings files
+without an inference mode keep their previous model policy. Use **Models →
+Orchestrator** to change it, or set `inference_mode` in the profile settings
+to `local_only` or `allow_cloud`.
+
+HCB pins keyless local inference to its configured origin and rejects
+redirects and proxy environment settings. Only import custom servers you
+control. An imported server can otherwise forward requests independently of
+HCB. Connector calls and explicit model downloads have their own controls.
+
+### Connect an existing server
+
+Start a loopback listener with an OpenAI-compatible chat model. In **Models →
+On this computer → Connect a local server**, choose a preset or enter the base
+address. **Discover models** reads the server's model catalog. Review the exact address and
+model IDs before selecting **Import models**. Enable **Use server JSON schema
+support** for a server that accepts `response_format: json_schema`. Imported
+models appear in the composer and native specialist model selectors.
+
+| Server | Preset base address | Setup |
+| --- | --- | --- |
+| LM Studio | `http://127.0.0.1:1234/v1` | [OpenAI compatibility](https://lmstudio.ai/docs/developer/openai-compat) |
+| llama.cpp | `http://127.0.0.1:8080/v1` | [Server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) |
+| vLLM | `http://127.0.0.1:8000/v1` | [OpenAI-compatible server](https://docs.vllm.ai/en/latest/serving/online_serving/openai_compatible_server/) |
+| Ollama | `http://127.0.0.1:11434/v1` | [OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility) |
+| MLX LM | `http://127.0.0.1:8080/v1` | [HTTP model server](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md) |
+| SGLang | `http://127.0.0.1:30000/v1` | [Tool parsers](https://docs.sglang.io/docs/advanced_features/tool_parser) |
+| LocalAI | `http://127.0.0.1:8080/v1` | [Function calling](https://localai.io/docs/api/openai-functions/) |
+| OpenVINO Model Server | `http://127.0.0.1:8000/v3` | [Chat Completions API](https://docs.openvino.ai/2026/model-server/ovms_docs_rest_api_chat.html) |
+
+This import expects a keyless listener. For a server you run on another
+machine, enter its literal private IP and port, and select **This
+private-network server is mine** before importing. Private HTTPS endpoints use
+standard certificate validation. The
+server manages its own model files, context window, chat template and lifecycle.
+Catalog discovery verifies model IDs. Run a task that uses the tools and formats
+you need to check the model and template together.
+
+### Choose a runtime to evaluate
+
+- On an Intel host, test OpenVINO Model Server against llama.cpp and Ollama with
+  the same model and evidence fixtures. OpenVINO supports Intel CPU, GPU and
+  NPU targets. Model and device support depend on how the server is deployed.
+  [OpenVINO overview](https://docs.openvino.ai/2026/model-server/ovms_what_is_openvino_model_server.html)
+- On Apple Silicon, MLX LM is a candidate for interactive chat and short drafts.
+  Treat tool calling and schema support as model-and-server capabilities.
+  [MLX LM server](https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md)
+- For a dedicated GPU server, qualify SGLang on long prompts and specialist
+  teams. It offers model-specific tool parsing, grammar-constrained output and
+  prefix caching. [Structured outputs](https://docs.sglang.io/docs/advanced_features/structured_outputs) ·
+  [Session-aware cache](https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/session_radix_cache.mdx)
+- LocalAI is a candidate when one service should expose multiple modalities.
+  HCB's provider preset imports chat models. [LocalAI embeddings](https://localai.io/docs/models/capabilities/text/embeddings/)
+- Benchmark Hugging Face Text Embeddings Inference against the existing local
+  recall engine before adding an integration. It offers separate embedding and
+  reranking endpoints and publishes x86 and ARM CPU images.
+  [Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference)
+- TensorRT-LLM is a generic chat-server candidate for NVIDIA hosts. It offers
+  OpenAI-compatible model discovery and model-specific tool parsers. Qualify
+  it against the same cases as SGLang and vLLM before adding a preset.
+  [TensorRT-LLM server](https://nvidia.github.io/TensorRT-LLM/commands/trtllm-serve/trtllm-serve.html)
+- Transformers Serve and MLC LLM are candidates for checkpoint experiments and
+  testing additional GPU backends through **Custom server**. llamafile is a
+  candidate for single-file runtime packaging. [Transformers Serve](https://huggingface.co/docs/transformers/serve-cli/serving) ·
+  [MLC REST API](https://llm.mlc.ai/docs/deploy/rest.html) ·
+  [llamafile](https://github.com/mozilla-ai/llamafile)
+
+### Grounded DOCX drafts
+
+Use an explicit request such as **Grounded draft: Read brief.pdf and create
+memo.docx with the findings and next steps.** Name the PDF in the working folder
+or attach it. You can include selected plain-text notes. The model groups
+numbered excerpts under headings. HCB copies the selected text with source
+references, checks the operands of any requested percentage against the cited
+excerpt, and reopens the rendered DOCX before reporting completion. HCB can also
+choose this path for single-DOCX requests on models with a compact context window.
+After a validation failure, HCB skips the repair if the first response took
+longer than the remaining time. Verify the selection against the original,
+especially for omissions or conflicting sources.
+Image-only PDFs and files outside the bounded text path need separate handling.
+
+### Local recall and specialist teams
+
+With the app-owned runtime running, choose **Review recall download** under
+**Enhanced local recall**. This installs EmbeddingGemma (622 MB). When Local
+recall is selected, HCB uses embeddings and basic word matching together to
+retrieve eligible saved knowledge. Basic matching remains available when the
+embedding model is missing, stopped or unavailable. The chat model selection
+and cloud retrieval permissions are independent.
+
+Assign a model and step limit under **Models → Specialists**. **Run a specialist
+team** adds a team selection to the composer for a read-only question about the
+selected source. Choose two or three specialists and use Auto or Inspect mode.
+HCB starts the selected workers under one supervisor with a shared run budget.
+Each worker needs a successful source read before its finding is accepted. The
+manager combines the reports and can recheck their evidence. Worker progress and
+results are visible in **Delegated work** while the run is active.
+
 Chat model selection and memory embeddings are separate. See
 [Knowledge](KNOWLEDGE.md) and [Conversation continuity](CONVERSATION-CONTINUITY.md)
 for retrieval settings, upload permissions and fallback behavior.
+
+See [local-model evaluation](verification/local-model-evaluation.md) for the
+repeatable release checks and measured results.
 
 ## Historical terminal implementation
 

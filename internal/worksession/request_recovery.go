@@ -25,7 +25,7 @@ func validateRequestRecovery(value *RequestRecovery) error {
 		return nil
 	}
 	switch value.Kind {
-	case "source_access", "credentials", "model_access", "rate_limit", "provider_budget", "work_budget", "execution_timeout", "worker_unavailable":
+	case "source_access", "credentials", "model_access", "rate_limit", "provider_budget", "work_budget", "execution_timeout", "worker_unavailable", "empty_model_output":
 	default:
 		return errors.New("invalid request recovery kind")
 	}

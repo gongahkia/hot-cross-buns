@@ -64,4 +64,15 @@ func TestReconcileExactDecimalTotalsAndSourceRows(t *testing.T) {
 	if table.Rows[1][3] != "0" || !strings.Contains(table.Rows[1][4], "duplicate") || !strings.Contains(table.Rows[1][5], "row:3") {
 		t.Fatalf("%+v", table.Rows)
 	}
+	tool.Output, _ = workspace.Open(t.TempDir())
+	tool.Contract = artifact.DefaultContract("summary.md", "reconciled.xlsx")
+	args := json.RawMessage(`{"left":{"path":"left.csv"},"right":{"path":"right.csv"},"key":"id","amount":"amount"}`)
+	result, err = tool.Execute(context.Background(), args)
+	if err != nil || !strings.Contains(result.Content, `"workbook":"reconciled.xlsx"`) || !strings.Contains(result.Content, `"memo":"summary.md"`) {
+		t.Fatalf("contract outputs = %s, %v", result.Content, err)
+	}
+	tool.Contract = artifact.DefaultContract("summary.md", "second.md", "reconciled.xlsx")
+	if _, err := tool.Execute(context.Background(), args); err == nil || !strings.Contains(err.Error(), "exact output filenames") {
+		t.Fatalf("ambiguous output error = %v", err)
+	}
 }

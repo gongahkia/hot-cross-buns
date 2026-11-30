@@ -36,6 +36,9 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 		choices = append(choices, workapp.ComposerModel{Provider: provider, Model: name, Label: label})
 	}
 	for _, id := range model.Names() {
+		if settings.LocalOnly() {
+			break
+		}
 		provider, err := model.ParseProvider(id)
 		if err != nil {
 			continue
@@ -61,6 +64,9 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 		}
 	}
 	for _, provider := range settings.CustomProviders {
+		if settings.LocalOnly() && !localInferenceEndpoint(provider, provider.BaseURL) {
+			continue
+		}
 		if provider.APIKeyEnv != "" && strings.TrimSpace(os.Getenv(provider.APIKeyEnv)) == "" {
 			continue
 		}
