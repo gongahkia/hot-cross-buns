@@ -7,6 +7,7 @@ import (
 )
 
 var calculateDirective = regexp.MustCompile("(?i)(?:^|[.!?][ \\t]+)[ \\t]*(?:(?:please|(?:can|could|would)[ \\t]+you)[ \\t]+)?use[ \\t]+(?:the[ \\t]+calculate[ \\t]+tool\\b|`calculate`(?:[ \\t.!?]|$)|calculate[ \\t]+(?:tool|to|for)\\b)")
+var overlapIntent = regexp.MustCompile(`(?i)\b(conflicts?|overlaps?|overlapping)\b`)
 
 // RoutesToCalculation only handles a fresh directive for the read-only calculator.
 // An active task can still receive the same words as steering or a correction.

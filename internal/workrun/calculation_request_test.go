@@ -1,6 +1,13 @@
 package workrun
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/gongahkia/hot-cross-buns/internal/action"
+	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/tools"
+)
 
 func TestFreshCalculationRoute(t *testing.T) {
 	for _, tc := range []struct {
@@ -33,5 +40,20 @@ func TestFreshCalculationRoute(t *testing.T) {
 		if r.RoutesToCalculation() {
 			t.Errorf("bypassed task controls for %+v", r)
 		}
+	}
+}
+
+func TestCompactOverlapKeepsConversationButDropsRetrievalTimestamps(t *testing.T) {
+	request := Request{
+		Mode: action.Inspect, Objective: "Use the calculate tool to check whether the corrected ranges overlap.",
+		ConversationContext: `{"as_of":"2099-03-04T00:00:00Z","recent_messages":[{"role":"user","text":"My earlier reference slot is 09:00 to 11:30."}],"retained_unfinished_tasks":[{"title":"Wrong task placeholder"}]}`,
+	}
+	surface := []agent.Tool{tools.Calculate{}, tools.CalculateOverlap{}}
+	system, names := workBootstrap(request, nil, surface, agent.ContextPolicy{Window: 16384}, true, "")
+	if len(names) != 1 || names[0] != "calculate_overlap" {
+		t.Fatalf("compact tools = %v", names)
+	}
+	if !strings.Contains(system, "09:00 to 11:30") || strings.Contains(system, "2099-03-04") || strings.Contains(system, "Wrong task placeholder") {
+		t.Fatalf("compact overlap retained irrelevant metadata or lost the user turn: %s", system)
 	}
 }

@@ -3,7 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"math/big"
 	"regexp"
 	"strings"
@@ -35,6 +35,10 @@ func (Calculate) Definition() agent.ToolDefinition {
 
 var decimalOperand = regexp.MustCompile(`^[+-]?\d+(?:\.\d+)?$`)
 
+func invalidCalculationArguments(message string) error {
+	return fmt.Errorf("%w: %s", agent.ErrInvalidToolArguments, message)
+}
+
 func (Calculate) Execute(ctx context.Context, raw json.RawMessage) (agent.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return agent.ToolResult{}, err
@@ -49,50 +53,68 @@ func (Calculate) Execute(ctx context.Context, raw json.RawMessage) (agent.ToolRe
 		Minutes    *int     `json:"minutes"`
 	}
 	if err := decodeArguments(raw, &args); err != nil {
-		return agent.ToolResult{}, err
+		return agent.ToolResult{}, invalidCalculationArguments(err.Error())
 	}
 	switch args.Operation {
 	case "sum":
 		if len(args.Values) == 0 || len(args.Values) > 128 || args.Start != "" || args.End != "" ||
 			args.OtherStart != "" || args.OtherEnd != "" || args.Minutes != nil {
-			return agent.ToolResult{}, errors.New("sum requires only 1–128 decimal operands")
+			return agent.ToolResult{}, invalidCalculationArguments("sum requires only 1–128 decimal operands")
 		}
 		return sumDecimals(args.Values)
 	case "shift", "overlap":
 		if len(args.Values) != 0 {
-			return agent.ToolResult{}, errors.New("time calculations do not accept decimal operands")
+			return agent.ToolResult{}, invalidCalculationArguments("time calculations do not accept decimal operands")
 		}
 	default:
-		return agent.ToolResult{}, errors.New("choose sum, shift or overlap")
+		return agent.ToolResult{}, invalidCalculationArguments("choose sum, shift or overlap")
 	}
-	start, err := time.Parse(time.RFC3339, args.Start)
-	if err != nil {
-		return agent.ToolResult{}, errors.New("start must be an RFC3339 time with an explicit offset")
-	}
-	if args.Operation == "shift" {
-		if args.Minutes == nil || *args.Minutes < -44640 || *args.Minutes > 44640 ||
-			args.End != "" || args.OtherStart != "" || args.OtherEnd != "" {
-			return agent.ToolResult{}, errors.New("shift requires only start and minutes within ±31 days")
+	if args.Operation == "overlap" {
+		if args.Minutes != nil {
+			return agent.ToolResult{}, invalidCalculationArguments("overlap does not accept elapsed minutes")
 		}
-		at := start.Add(time.Duration(*args.Minutes) * time.Minute)
-		content, err := success(map[string]any{"start": args.Start, "minutes": *args.Minutes, "result": at.Format(time.RFC3339Nano)})
-		return agent.ToolResult{Content: content}, err
+		return overlapTimes(args.Start, args.End, args.OtherStart, args.OtherEnd)
 	}
-	otherStart, startErr := time.Parse(time.RFC3339, args.OtherStart)
-	otherEnd, endErr := time.Parse(time.RFC3339, args.OtherEnd)
-	if args.Minutes != nil || startErr != nil || endErr != nil || !otherEnd.After(otherStart) {
-		return agent.ToolResult{}, errors.New("overlap requires an explicit other_start and a later other_end")
+	start, err := parseCalculationTime(args.Start)
+	if err != nil {
+		return agent.ToolResult{}, invalidCalculationArguments("start requires an ISO 8601 date and time with an explicit offset")
+	}
+	if args.Minutes == nil || *args.Minutes < -44640 || *args.Minutes > 44640 ||
+		args.End != "" || args.OtherStart != "" || args.OtherEnd != "" {
+		return agent.ToolResult{}, invalidCalculationArguments("shift requires only start and minutes within ±31 days")
+	}
+	at := start.Add(time.Duration(*args.Minutes) * time.Minute)
+	content, err := success(map[string]any{"start": args.Start, "minutes": *args.Minutes, "result": at.Format(time.RFC3339Nano)})
+	return agent.ToolResult{Content: content}, err
+}
+
+func overlapTimes(startValue, endValue, otherStartValue, otherEndValue string) (agent.ToolResult, error) {
+	start, err := parseCalculationTime(startValue)
+	if err != nil {
+		return agent.ToolResult{}, invalidCalculationArguments("the proposed start requires an ISO 8601 date and time with an explicit offset")
+	}
+	otherStart, startErr := parseCalculationTime(otherStartValue)
+	otherEnd, endErr := parseCalculationTime(otherEndValue)
+	if startErr != nil || endErr != nil || !otherEnd.After(otherStart) {
+		return agent.ToolResult{}, invalidCalculationArguments("overlap requires an explicit other_start and a later other_end")
 	}
 	overlaps := !start.Before(otherStart) && start.Before(otherEnd)
-	if args.End != "" {
-		end, err := time.Parse(time.RFC3339, args.End)
+	if endValue != "" {
+		end, err := parseCalculationTime(endValue)
 		if err != nil || !end.After(start) {
-			return agent.ToolResult{}, errors.New("end must be an explicit RFC3339 time later than start")
+			return agent.ToolResult{}, invalidCalculationArguments("end must be an explicit RFC3339 time later than start")
 		}
 		overlaps = goal.TimeBlocksOverlap(start, end, otherStart, otherEnd)
 	}
-	content, err := success(map[string]any{"start": args.Start, "end": args.End, "other_start": args.OtherStart, "other_end": args.OtherEnd, "overlaps": overlaps})
+	content, err := success(map[string]any{"start": startValue, "end": endValue, "other_start": otherStartValue, "other_end": otherEndValue, "overlaps": overlaps})
 	return agent.ToolResult{Content: content}, err
+}
+
+func parseCalculationTime(value string) (time.Time, error) {
+	if at, err := time.Parse(time.RFC3339, value); err == nil {
+		return at, nil
+	}
+	return time.Parse("2006-01-02T15:04Z07:00", value)
 }
 
 func sumDecimals(values []string) (agent.ToolResult, error) {
@@ -100,11 +122,11 @@ func sumDecimals(values []string) (agent.ToolResult, error) {
 	scale := 0
 	for _, text := range values {
 		if len(text) > 40 || !decimalOperand.MatchString(text) {
-			return agent.ToolResult{}, errors.New("use signed decimal strings without units")
+			return agent.ToolResult{}, invalidCalculationArguments("use signed decimal strings without units")
 		}
 		value, ok := new(big.Rat).SetString(text)
 		if !ok {
-			return agent.ToolResult{}, errors.New("invalid decimal operand")
+			return agent.ToolResult{}, invalidCalculationArguments("invalid decimal operand")
 		}
 		total.Add(total, value)
 		if _, fractional, found := strings.Cut(text, "."); found {
