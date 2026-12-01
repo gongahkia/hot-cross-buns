@@ -79,6 +79,7 @@ func (r Runner) Run(ctx context.Context, options RunOptions) (runResult Result, 
 	}
 
 	fallbackApplied := false
+	var previousInvalidName, previousInvalidArguments string
 	messages := cloneMessages(options.InitialMessages)
 	if len(messages) == 0 {
 		messages = []Message{{Role: RoleUser, Content: options.Task, Images: cloneImages(options.Images), Attachments: cloneAttachments(options.Attachments)}}
@@ -504,6 +505,15 @@ turnLoop:
 				observations = append(observations, validated...)
 			}
 			r.emit(options.OnEvent, event)
+			if executed && len(turn.ToolCalls) == 1 && errors.Is(toolErr, ErrInvalidToolArguments) {
+				arguments := canonicalToolArguments(call.Arguments)
+				if previousInvalidName == call.Name && previousInvalidArguments == arguments {
+					return Result{Messages: messages, Steps: step}, fmt.Errorf("%w. The same inputs were rejected twice", toolErr)
+				}
+				previousInvalidName, previousInvalidArguments = call.Name, arguments
+			} else {
+				previousInvalidName, previousInvalidArguments = "", ""
+			}
 		}
 		for _, observation := range observations {
 			messages = append(messages, Message{

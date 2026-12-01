@@ -80,6 +80,35 @@ func TestRunnerLetsModelRecoverFromToolFailure(t *testing.T) {
 	}
 }
 
+func TestRunnerStopsRepeatingDeterministicallyInvalidArguments(t *testing.T) {
+	for _, tc := range []struct {
+		name, second string
+		toolErr      error
+		stop         bool
+	}{
+		{"same values with different JSON ordering", `{"b":2, "a":1}`, ErrInvalidToolArguments, true},
+		{"corrected values retain recovery", `{"a":0,"b":2}`, ErrInvalidToolArguments, false},
+		{"untagged failures may be transient", `{"b":2,"a":1}`, errors.New("temporary provider error"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			model := &scriptedModel{turns: []Turn{
+				{ToolCalls: []ToolCall{{ID: "one", Name: "read_file", Arguments: json.RawMessage(`{"a":1,"b":2}`)}}},
+				{ToolCalls: []ToolCall{{ID: "two", Name: "read_file", Arguments: json.RawMessage(tc.second)}}},
+				{Text: "Report the result and any remaining limitation."},
+			}}
+			runner := Runner{Model: model, Tools: []Tool{&recordingTool{err: tc.toolErr}}}
+			result, err := runner.Run(context.Background(), RunOptions{Task: "Verify the inputs"})
+			if tc.stop {
+				if !errors.Is(err, ErrInvalidToolArguments) || !strings.Contains(err.Error(), "rejected twice") || result.Steps != 2 {
+					t.Fatalf("repeated failure was not stopped: %v, steps %d", err, result.Steps)
+				}
+			} else if err != nil || result.Steps != 3 {
+				t.Fatalf("recovery was interrupted: %v, steps %d", err, result.Steps)
+			}
+		})
+	}
+}
+
 func TestRunnerRejectsInvalidRunConfiguration(t *testing.T) {
 	tests := []struct {
 		name    string
