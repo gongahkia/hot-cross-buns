@@ -180,6 +180,7 @@ func newCustomExecutorConfiguration(settings config.Settings, provider config.Cu
 		BaseURL:          baseURL,
 		Model:            modelName,
 		ProviderName:     "custom provider " + provider.ID,
+		ReasoningEffort:  provider.ReasoningEffort,
 	}}
 	if provider.ID == localmodel.ProviderID {
 		if provider.APIKeyEnv != "" {

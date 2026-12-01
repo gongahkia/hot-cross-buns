@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/config"
 	"github.com/gongahkia/hot-cross-buns/internal/localmodel"
 )
@@ -44,6 +47,44 @@ func TestProviderCommandPersistsKeylessLocalEndpoint(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), "local-llm") || !strings.Contains(output.String(), "no API key") {
 		t.Fatalf("list output = %q", output.String())
+	}
+}
+
+func TestCustomProviderReasoningEffortIsOptIn(t *testing.T) {
+	t.Setenv("HOT_CROSS_BUNS_CONFIG_DIR", t.TempDir())
+	t.Setenv("HOT_CROSS_BUNS_STATE_DIR", t.TempDir())
+	wireValues := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		wireValues <- payload.ReasoningEffort
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"Hello."},"finish_reason":"stop"}]}`))
+	}))
+	defer server.Close()
+	for _, effort := range []string{"", "none"} {
+		var output bytes.Buffer
+		if err := providerCommand([]string{"add", "local-llm", "--base-url", server.URL + "/chat", "--model", "fixture", "--reasoning-effort", effort}, &output); err != nil {
+			t.Fatal(err)
+		}
+		backend, err := nativeWorkModel("local-llm", "fixture", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := backend.Complete(context.Background(), agent.TurnRequest{Messages: []agent.Message{{Role: agent.RoleUser, Content: "Hi"}}}); err != nil {
+			t.Fatal(err)
+		}
+		if actual := <-wireValues; actual != effort {
+			t.Fatalf("sent reasoning effort %q, want %q", actual, effort)
+		}
+	}
+	var output bytes.Buffer
+	if err := providerCommand([]string{"add", "invalid", "--base-url", server.URL + "/chat", "--model", "fixture", "--reasoning-effort", "fastest"}, &output); err == nil {
+		t.Fatal("accepted an unsupported effort")
 	}
 }
 

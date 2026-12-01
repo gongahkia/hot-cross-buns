@@ -24,7 +24,7 @@ const providerUsage = `usage:
   hot-cross-buns provider login PROVIDER [--prompt | --api-key KEY | --from-env NAME]
   hot-cross-buns provider logout PROVIDER
   hot-cross-buns provider list
-  hot-cross-buns provider add ID --base-url URL --model MODEL [--model MODEL...] [--api-key-env NAME]
+  hot-cross-buns provider add ID --base-url URL --model MODEL [--model MODEL...] [--api-key-env NAME] [--reasoning-effort LEVEL]
   hot-cross-buns provider discover ID [--apply]
   hot-cross-buns provider remove ID --yes
   hot-cross-buns provider connector list|add|status|login|logout|test|remove|permission [OPTIONS]
@@ -264,6 +264,7 @@ func addCustomProvider(arguments []string, store config.Store, settings config.S
 	flags.SetOutput(io.Discard)
 	baseURL := flags.String("base-url", "", "full OpenAI Chat Completions endpoint")
 	apiKeyEnv := flags.String("api-key-env", "", "environment variable containing the API key")
+	reasoningEffort := flags.String("reasoning-effort", "", "optional reasoning effort supported by this endpoint")
 	var models stringList
 	flags.Var(&models, "model", "allowed model ID; repeat to add more")
 	if err := flags.Parse(arguments[1:]); err != nil {
@@ -272,7 +273,7 @@ func addCustomProvider(arguments []string, store config.Store, settings config.S
 	if len(flags.Args()) != 0 || len(models) == 0 || strings.TrimSpace(*baseURL) == "" {
 		return errors.New(providerUsage)
 	}
-	provider := config.CustomProvider{ID: id, BaseURL: strings.TrimSpace(*baseURL), APIKeyEnv: strings.TrimSpace(*apiKeyEnv), Models: models, DefaultModel: models[0]}
+	provider := config.CustomProvider{ID: id, BaseURL: strings.TrimSpace(*baseURL), APIKeyEnv: strings.TrimSpace(*apiKeyEnv), ReasoningEffort: strings.TrimSpace(*reasoningEffort), Models: models, DefaultModel: models[0]}
 	if err := updateReviewedProvider(store, settings, provider.ID, func(current *config.Settings) {
 		current.CustomProviders = setCustomProvider(current.CustomProviders, provider)
 	}); err != nil {

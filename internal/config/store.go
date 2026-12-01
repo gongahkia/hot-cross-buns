@@ -154,6 +154,7 @@ type ExtensionTrust struct {
 type CustomProvider struct {
 	SelfHosted       bool              `json:"self_hosted,omitempty"`
 	NativeStructured bool              `json:"native_structured,omitempty"`
+	ReasoningEffort  string            `json:"reasoning_effort,omitempty"`
 	ModelDigests     map[string]string `json:"model_digests,omitempty"`
 	ID               string            `json:"id"`
 	BaseURL          string            `json:"base_url"`
@@ -503,6 +504,11 @@ func validate(settings Settings) error {
 		}
 		if provider.APIKeyEnv != "" && !environmentNamePattern.MatchString(provider.APIKeyEnv) {
 			return fmt.Errorf("custom provider %q has an invalid API key environment variable", provider.ID)
+		}
+		switch provider.ReasoningEffort {
+		case "", "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		default:
+			return fmt.Errorf("custom provider %q has an unsupported reasoning effort", provider.ID)
 		}
 		if len(provider.Models) == 0 || len(provider.Models) > 128 || len(provider.DefaultModel) == 0 || len(provider.DefaultModel) > 512 {
 			return fmt.Errorf("custom provider %q requires 1-128 models and a default model", provider.ID)
