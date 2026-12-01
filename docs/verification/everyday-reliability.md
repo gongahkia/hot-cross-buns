@@ -41,7 +41,7 @@ responsiveness. A journey remains open when required live verification is missin
   router. The updated runtime passed both checks using the real calculator at
   16,384 and 131,072 context limits. The first live rerun reached `calculate`,
   but supplied bare clock times without dates or offsets, so the tool rejected
-  it. Live argument and latency verification remains open.
+  it. Round 2 retested the live arguments and latency.
 
 ## Round 2 observations
 
@@ -105,3 +105,51 @@ responsiveness. A journey remains open when required live verification is missin
   explicitly. The fresh browser run sent `-04:00` on every operand and returned
   no overlap. Unit coverage includes offset-equivalent instants and both ends
   of half-open intervals.
+- In the same fresh browser profile, the next request analyzed the original
+  CSV in 58 s. The native receipt recorded $56.25 from rows 2, 4, and 6, and
+  the response displayed each matching date and amount. The same local model
+  handled both requests in one conversation.
+- A separate profile running an archive of the committed code answered a fresh
+  greeting with one provider request in 6.1 s. A declined reminder created no
+  scheduled definition. A different reminder approved once produced one
+  completed job and one inbox entry. Its single notification remained visible
+  after a browser reload. Both reminder requests used zero model calls.
+- The clean build reproduced a separate 16K Draft loop. Compaction displaced
+  recent table receipts and the run exhausted its 24 steps rereading the same
+  files. Compact startup now reserves a quarter of the input budget for tool
+  exchanges and evidence, with a 2,048-unit minimum. The original regression
+  reached both deliverables in four model turns with one read of each table.
+  An independent variant with different column names, signed debit amounts,
+  and different wording also passed.
+- A live chat reply opened with a routing marker followed by ordinary prose.
+  It started unnecessary Work and took three model requests. Plain chat now
+  requires a standalone marker for routing and allows one tool-free repair
+  when the reply mixes forms. The original phrasing returned ordinary text
+  in one 7.1 s provider request. Fixtures verify mixed and repeated invalid
+  responses and valid Work and reviewed Plan routes.
+- A separate follow-up repeated the previous answer. Its provider request held
+  the same turn in recent messages and recalled history. A controlled replay
+  reproduced the stale answer with both copies and answered the current question
+  with one copy. Recall now skips a turn already included in full. The regression
+  keeps older same-chat turns and separate-chat turns available.
+- Repeated terminal checks reproduced a receipt race. A matching duplicate
+  could return the interim claim while the original dispatch was still
+  recording its outcome. It now waits on the existing dispatch lock and rereads
+  the same receipt. A claim left by a crash stays uncertain. The external
+  execution package passed 80 repetitions, and it and the action log passed
+  five repetitions under the Go race detector.
+- The final clean-build T3 Code run used Qwen3 1.7B via OpenVINO. The original
+  plain chat and the morning follow-up each used one tool-free request, in
+  5.1 s and 3.3 s at the provider. The morning request carried no duplicate
+  archive entry. In the same conversation, the native calculator verified
+  that the start of a leap-day reservation was included at `UTC+05:30`.
+  The native table tool then totaled $30.00 in 33 s from rows 3, 4, and 6 of
+  a fresh CSV, including a refund. The source hash matched the original file.
+
+## Release gate
+
+The clean snapshot at `208b8ed16` passed `make check` with Go tests and vet,
+279 web tests, 154 desktop-host tests, and the OAuth build test. The web suite
+verified recovery under the original Work identity, a single retained write
+after resume, and an uncertain approval receipt after dispatch and process loss.
+The live browser and automated checks used isolated state and synthetic data.
