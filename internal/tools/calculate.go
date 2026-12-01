@@ -118,21 +118,33 @@ func parseCalculationTime(value string) (time.Time, error) {
 }
 
 func sumDecimals(values []string) (agent.ToolResult, error) {
+	total, err := exactDecimalTotal(values)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	content, err := success(map[string]any{"values": values, "total": total})
+	return agent.ToolResult{Content: content}, err
+}
+
+func validDecimalOperand(text string) bool {
+	return len(text) <= 40 && decimalOperand.MatchString(text)
+}
+
+func exactDecimalTotal(values []string) (string, error) {
 	total := new(big.Rat)
 	scale := 0
 	for _, text := range values {
-		if len(text) > 40 || !decimalOperand.MatchString(text) {
-			return agent.ToolResult{}, invalidCalculationArguments("use signed decimal strings without units")
+		if !validDecimalOperand(text) {
+			return "", invalidCalculationArguments("use signed decimal strings without units")
 		}
 		value, ok := new(big.Rat).SetString(text)
 		if !ok {
-			return agent.ToolResult{}, invalidCalculationArguments("invalid decimal operand")
+			return "", invalidCalculationArguments("invalid decimal operand")
 		}
 		total.Add(total, value)
 		if _, fractional, found := strings.Cut(text, "."); found {
 			scale = max(scale, len(fractional))
 		}
 	}
-	content, err := success(map[string]any{"values": values, "total": total.FloatString(scale)})
-	return agent.ToolResult{Content: content}, err
+	return total.FloatString(scale), nil
 }

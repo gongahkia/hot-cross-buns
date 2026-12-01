@@ -58,6 +58,48 @@ function send(app, context, text) {
   return action(app,{op:'send',context,id:randomUUID(),text,files:[]});
 }
 
+test('compact chat totals selected table rows with native evidence', {timeout:45000}, async () => {
+  const app = await fixture({contextWindow:16384,introductionStatus:'skipped',inlineWork:true,
+    settings:{inference_mode:'local_only'},respond(request,{classification,decision}) {
+      assert.equal(decision,false);
+      if (classification) return {role:'assistant',content:'{"mode":"inspect"}'};
+      const result = request.messages.find(message => message.role === 'tool' && message.tool_call_id === 'sum');
+      if (!result) {
+        assert.ok(request.tools.some(tool => tool.function.name === 'sum_table'));
+        assert.ok(!request.tools.some(tool => tool.function.name === 'work_write_workbook'));
+        return {role:'assistant',tool_calls:[{id:'sum',type:'function',function:{name:'sum_table',arguments:JSON.stringify({
+          path:'input/1/invoices.csv',column:'value',where:{region:'west',state:'settled'},
+        })}}]};
+      }
+      const value = JSON.parse(result.content);
+      assert.deepEqual(value.result.matches.map(item=>item.row),[2,5,6]);
+      assert.equal(value.result.rows_checked,5);
+      assert.equal(value.result.total,'11.15');
+      assert.ok(value.evidence_references?.length);
+      return {role:'assistant',content:'Verified settled west total: '+value.result.total};
+    },
+  });
+  let live;
+  try {
+    live = await events(app);
+    const {context} = await live.until(s=>s.state?.primary,'initial chat');
+    const response = await fetch(app.url+'/api/attachment?'+new URLSearchParams({context,name:'invoices.csv'}),{
+      method:'POST',headers:{Origin:app.url,'Content-Type':'application/octet-stream'},
+      body:'region,state,value\nwest,settled,4.10\nwest,open,30\neast,settled,20\nwest,settled,7.20\nwest,settled,-0.15\n',
+    });
+    assert.equal(response.status,200);
+    const {uploads} = await response.json();
+    await action(app,{op:'send',context,id:randomUUID(),files:uploads.map(file=>file.id),
+      text:'From the attached CSV, give me the exact total for settled invoices in the west region and show the included rows.'});
+    const done = await live.until(s=>!s.state?.running && s.state?.messages.some(m=>m.text?.includes('Verified settled west total: 11.15')),'native table total');
+    assert.equal(done.state.latestBundle?.Artifacts?.length || 0,0);
+    assert.ok(!done.state.approval);
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
 for (const contextWindow of [16384, 131072]) {
   test(`explicit calculation uses native tools on a ${contextWindow} context profile`, {timeout:45000}, async () => {
     const actual = [];

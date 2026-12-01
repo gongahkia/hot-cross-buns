@@ -482,7 +482,8 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	if previousRoot.Path() != "" {
 		tableRoots = append(tableRoots, workspace.NamedRoot{Name: "previous", Root: previousRoot})
 	}
-	surface = append(surface, tools.ExtractDocument{Root: work.Source, InputFiles: selectedInputs}, tools.InspectTable{Root: work.Source, NamedRoots: tableRoots, InputFiles: selectedInputs}, tools.Calculate{}, tools.CalculateOverlap{})
+	tableReader := tools.InspectTable{Root: work.Source, NamedRoots: tableRoots, InputFiles: selectedInputs}
+	surface = append(surface, tools.ExtractDocument{Root: work.Source, InputFiles: selectedInputs}, tableReader, tools.SumTable{InspectTable: tableReader}, tools.Calculate{}, tools.CalculateOverlap{})
 	knowledgeStore, err := knowledge.Open(request.StateDir)
 	if err != nil {
 		return outcome, fmt.Errorf("open personal knowledge: %w", err)
@@ -560,7 +561,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	surface = append(surface, tools.SuggestChange{Plans: plans, Notes: &knowledgeStore, ExcludedIDs: request.ExcludedKnowledgeIDs, Store: suggestions, GoalID: request.GoalID, ConversationID: conversation.ID, WorkID: request.RunID, SourcePath: request.SourcePath})
 	for i, tool := range surface {
 		switch tool.Definition().Name {
-		case "read_file", "extract_document", "inspect_table":
+		case "read_file", "extract_document", "inspect_table", "sum_table":
 			surface[i] = cataloguedTool{Tool: tool, catalog: catalog}
 		}
 	}

@@ -397,7 +397,7 @@ func (t cataloguedTool) Execute(ctx context.Context, raw json.RawMessage) (agent
 		return result, nil
 	}
 	name := t.Tool.Definition().Name
-	if (name == "extract_document" || name == "inspect_table") && strings.HasPrefix(input.Path, "input/") {
+	if (name == "extract_document" || name == "inspect_table" || name == "sum_table") && strings.HasPrefix(input.Path, "input/") {
 		return t.selectedInputResult(input.Path, result)
 	}
 	locator := "source/" + strings.TrimPrefix(input.Path, "source/")
