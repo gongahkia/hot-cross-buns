@@ -1094,7 +1094,7 @@ func ambiguousInteractivePrompt(prompt string, options workapp.RunOptions) bool 
 	if codingContinuation(lower, options.PreviousArtifacts) || codingFileRequest(lower) {
 		return false
 	}
-	if strings.HasSuffix(lower, "?") || containsAny(lower, "write ", "create ", "draft ", "produce ", "generate ", "prepare ", "build ", "reconcile ", "implement ", "fix ", "refactor ", "design ", ".md", ".json", ".csv", ".docx", ".xlsx", ".pdf", ".pptx", ".svg", ".html") {
+	if strings.HasSuffix(lower, "?") || requestsWorkArtifact(lower) || containsAny(lower, "implement ", "fix ", "refactor ", ".md", ".json", ".csv", ".docx", ".xlsx", ".pdf", ".pptx", ".svg", ".html") {
 		return false
 	}
 	if len(options.PreviousArtifacts) > 0 && containsAny(lower, "revise", "rewrite", "update it", "edit it", "tighten", "improve it") {
@@ -1134,17 +1134,9 @@ func inferInteractiveWork(prompt string, options workapp.RunOptions) (action.Mod
 	}
 	codeWork := codingFileRequest(lower) || containsAny(lower, "implement ", "fix ", "refactor ", "repair ", "add a test", "create a test", "write code", "write a script", "add a feature", "add support", "change the code", "update the code", "patch ")
 	named := namedArtifactPaths(prompt)
-	createWork := containsAny(lower, "write ", "create ", "draft ", "produce ", "generate ", "prepare ", "build ", "reconcile ", "turn this into", "make a ") ||
-		len(named) > 0
-	// A question or a connection choice can mention "Reports", JSON, or a
-	// retained filename without asking for a new deliverable.
-	readOnlyPrompt := strings.Fields(strings.TrimSpace(lower))
-	readOnlyLead := len(readOnlyPrompt) > 0 && slices.Contains([]string{"what", "why", "how", "when", "where", "who", "which", "explain", "summarize", "read", "extract", "inspect"}, readOnlyPrompt[0])
-	if !codeWork && !createWork && (readOnlyLead || strings.HasSuffix(strings.TrimSpace(lower), "?") || containsAny(lower, "select ", "use ") && containsAny(lower, "next message", "connection")) {
-		return action.Inspect, nil, nil
-	}
-	documentWork := containsAny(lower, "report", "brief", "memo", "document", "spreadsheet", "workbook", "csv", "json", "pdf", "docx", "presentation", "slide", "deck", "pptx", "poster", "svg", "html", "web page", "webpage", "dashboard")
-	if !codeWork && !createWork && !documentWork {
+	// Format words may describe a source. Require a creation cue or named
+	// output before sealing an artifact contract.
+	if !codeWork && !requestsWorkArtifact(lower) && len(named) == 0 {
 		return action.Inspect, nil, nil
 	}
 	if len(named) > 0 {
@@ -1161,6 +1153,10 @@ func inferInteractiveWork(prompt string, options workapp.RunOptions) (action.Mod
 		return action.Draft, nil, nil
 	}
 	return action.Draft, inferArtifactPaths(prompt), nil
+}
+
+func requestsWorkArtifact(lower string) bool {
+	return containsAny(lower, "write ", "create ", "draft ", "produce ", "generate ", "prepare ", "build ", "reconcile ", "design ", "export ", "turn this into", "make a ")
 }
 
 func codingContinuation(prompt string, previous []string) bool {
