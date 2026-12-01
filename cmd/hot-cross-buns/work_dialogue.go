@@ -163,6 +163,14 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 			}
 			return workrun.ConversationDecision{Kind: "clarify", Text: "Choose a working folder and model before starting the team."}, nil
 		}
+		if request.CanWork && !request.PlanFirst && !request.HasFiles && request.ReplyToTaskID == "" {
+			if _, err, matched := requestedReminder(request.Text, input.RunOptions, input.BeforeTime); matched {
+				if err != nil {
+					return workrun.ConversationDecision{Kind: "clarify", Text: err.Error()}, nil
+				}
+				return workrun.ConversationDecision{Kind: "work"}, nil
+			}
+		}
 		if decision, handled, err := routeIntroduction(ctx, stateDir, request, input); handled || err != nil {
 			return decision, err
 		}

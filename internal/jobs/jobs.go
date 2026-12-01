@@ -29,6 +29,7 @@ import (
 const Version = 2
 
 type Definition struct {
+	Reminder             bool                      `json:"reminder,omitempty"`
 	Trigger              *EventTrigger             `json:"trigger,omitempty"`
 	RuntimeEvents        []InputEvent              `json:"-"`
 	RuntimeScheduledAt   time.Time                 `json:"-"`
@@ -352,6 +353,11 @@ func (d Definition) Validate() error {
 	}
 	if d.Mode != action.Inspect && d.Mode != action.Draft {
 		return errors.New("scheduled jobs may only inspect or draft")
+	}
+	if d.Reminder && (d.RunAt.IsZero() || d.Mode != action.Inspect || d.Trigger != nil || d.GoalWatch || d.ChangeOnly ||
+		d.EnableCode || d.Routine != nil || d.AlertWhen != "" || len(d.ConnectorIDs)+len(d.WebOrigins)+len(d.Contract.Artifacts) != 0 ||
+		d.Contract.AllowOptionalArtifacts || len(d.Objective) > 128 || strings.ContainsAny(d.Objective, "\r\n")) {
+		return errors.New("a reminder requires a single time and literal text without Work capabilities")
 	}
 	if d.Contract.AllowOptionalArtifacts && d.Mode != action.Draft {
 		return errors.New("optional scheduled drafts require draft mode")

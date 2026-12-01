@@ -11,6 +11,36 @@ async function events(app){
 }
 async function action(app,body){const response=await fetch(app.url+'/api/action',{method:'POST',headers:{Origin:app.url,'Content-Type':'application/json'},body:JSON.stringify(body)});return {status:response.status,value:await response.json()};}
 
+test('an exact reminder opens review and saves a literal one-time job without inference',{timeout:35000},async()=>{
+ const app=await fixture({introductionStatus:'skipped'});let live;
+ try{
+  live=await events(app);
+  const initial=await live.until(s=>s.state?.primary);const context=initial.context;
+  const text='Remind me tomorrow at 7:20 PM Asia/Singapore to water the basil. Ask me before saving.';
+  const send={op:'send',context,id:randomUUID(),text,files:[]};
+  assert.equal((await action(app,send)).status,200);
+  const pending=await live.until(s=>s.state?.approval?.scheduling);
+  const review=pending.state.approval;
+  assert.match(JSON.stringify(review.result.sections),/water the basil/);
+  assert.match(JSON.stringify(review.result.sections),/19:20|7:20 PM/);
+  assert.doesNotMatch(JSON.stringify(review.result.sections),/tokens|Execution:|work steps/);
+  assert.equal(pending.scheduled?.entries?.length||0,0);
+  assert.equal((await action(app,{op:'approve',context,id:review.id,approved:true,permission_choice:'once'})).status,200);
+  const saved=await live.until(s=>!s.state?.running&&s.scheduled?.entries?.length===1);
+  assert.ok(saved.state.messages.some(m=>m.text?.includes('Reminder saved for')));
+  assert.equal(saved.scheduled.entries[0].kind,'once');
+  const stateRoot=join(dirname(dirname(dirname(app.draftFile))),'state','hot-cross-buns');
+  const id=saved.scheduled.entries[0].id;
+  const record=JSON.parse(await readFile(join(stateRoot,'jobs','definitions',id+'.json'),'utf8'));
+  assert.equal(record.reminder,true);
+  assert.equal(record.objective,'water the basil');
+  assert.equal(record.timezone,'Asia/Singapore');
+  assert.match(record.run_at,/T19:20:00\+08:00$/);
+  assert.equal((await action(app,send)).status,200);
+  assert.equal(app.payloads.length,0);
+ }finally{live?.close();await app.close();}
+});
+
 for(const choice of ['once','always','deny'])test(`chat schedule ${choice} uses an inline exact-action review and retains permission scope`,{timeout:35000},async()=>{
  const app=await fixture({startInSide:true,schedulingTask:true});let live;
  try{

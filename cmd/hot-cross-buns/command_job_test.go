@@ -164,6 +164,37 @@ func TestJobWorkUsesCanonicalWorkHistory(t *testing.T) {
 	}
 }
 
+func TestDueReminderDeliversLiteralTextOnceWithoutWork(t *testing.T) {
+	stateDir := t.TempDir()
+	store, err := jobs.Open(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Now().UTC().Truncate(time.Minute)
+	const text = "bring the passport"
+	if _, err := store.Save(jobs.Definition{
+		Name: text, Enabled: true, RunAt: due, Timezone: "UTC", Missed: "run_once", Reminder: true,
+		SourcePath: t.TempDir(), Objective: text, Mode: action.Inspect, Contract: artifact.InspectionContract(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	neverExecute := func(context.Context, jobs.Definition, string, ...string) (jobResult, error) {
+		t.Fatal("literal reminder started model-backed Work")
+		return jobResult{}, nil
+	}
+	for i := 0; i < 2; i++ {
+		runDueJobsContextWith(context.Background(), store, stateDir, false, due, neverExecute)
+	}
+	mailbox, err := inbox.Open(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := mailbox.List(false, 20)
+	if err != nil || len(entries) != 1 || entries[0].Summary != text || entries[0].Status != "completed" {
+		t.Fatalf("inbox entries = %+v, err = %v", entries, err)
+	}
+}
+
 func TestScheduledInboxIsQuietForRepeatedResult(t *testing.T) {
 	state := t.TempDir()
 	store, err := jobs.Open(state)

@@ -29,6 +29,7 @@ type AppQuery struct {
 
 type AppChange struct {
 	ConversationID string          `json:"-"`
+	Reminder       bool            `json:"-"`
 	Summary        string          `json:"-"`
 	Setting        string          `json:"setting"`
 	Value          json.RawMessage `json:"value"`
@@ -134,31 +135,12 @@ func (t appTool) Execute(ctx context.Context, args json.RawMessage) (agent.ToolR
 		}
 		change.Summary = prepared.Summary
 		if prepared.ScheduleReview != nil {
-			if prepared.ApplySchedule == nil || prepared.AfterReply || prepared.AfterRun {
-				return agent.ToolResult{}, errors.New("invalid scheduling mutation")
-			}
-			choice := ""
-			if prepared.Review {
-				if t.request.ApproveScheduleChange == nil {
-					return agent.ToolResult{}, errors.New("this schedule change requires review in the foreground app")
-				}
-				choice, err = t.request.ApproveScheduleChange(ctx, *prepared.ScheduleReview)
-				if err != nil {
-					return agent.ToolResult{}, err
-				}
-				if choice == "deny" {
-					return appResult(map[string]any{"status": "declined", "setting": change.Setting})
-				}
-				if !scheduleaccess.ValidChoice(choice) {
-					return agent.ToolResult{}, errors.New("invalid scheduling permission choice")
-				}
-			}
-			result, err = prepared.ApplySchedule(ctx, choice)
+			result, applied, err := applySchedulingMutation(ctx, t.request, change, prepared)
 			if err != nil {
 				return agent.ToolResult{}, err
 			}
-			if t.request.OnAppChange != nil {
-				t.request.OnAppChange(change)
+			if !applied {
+				return appResult(map[string]any{"status": "declined", "setting": change.Setting})
 			}
 			return appResult(map[string]any{"status": "applied", "setting": change.Setting, "result": result})
 		}
@@ -203,6 +185,34 @@ func (t appTool) Execute(ctx context.Context, args json.RawMessage) (agent.ToolR
 		return agent.ToolResult{}, err
 	}
 	return appResult(result)
+}
+
+func applySchedulingMutation(ctx context.Context, request Request, change AppChange, prepared AppMutation) (any, bool, error) {
+	if prepared.ScheduleReview == nil || prepared.ApplySchedule == nil || prepared.AfterReply || prepared.AfterRun {
+		return nil, false, errors.New("invalid scheduling mutation")
+	}
+	choice := ""
+	if prepared.Review || change.Reminder {
+		if request.ApproveScheduleChange == nil {
+			return nil, false, errors.New("this schedule change requires review in the foreground app")
+		}
+		var err error
+		choice, err = request.ApproveScheduleChange(ctx, *prepared.ScheduleReview)
+		if err != nil || choice == "deny" {
+			return nil, false, err
+		}
+		if !scheduleaccess.ValidChoice(choice) {
+			return nil, false, errors.New("invalid scheduling permission choice")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	result, err := prepared.ApplySchedule(ctx, choice)
+	if err == nil && request.OnAppChange != nil {
+		request.OnAppChange(change)
+	}
+	return result, err == nil, err
 }
 
 func appResult(value any) (agent.ToolResult, error) {

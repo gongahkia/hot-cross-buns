@@ -31,6 +31,7 @@ import (
 )
 
 type RunResult struct {
+	ApplicationOnly bool
 	ResumeRejected  bool
 	Recovery        *worksession.RequestRecovery
 	AppScreen       *ControlScreen

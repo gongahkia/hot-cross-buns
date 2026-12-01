@@ -797,6 +797,16 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 	if dialogue != nil {
 		currentGoal = dialogueGoal
 	}
+	reference := requestedAt
+	if dialogue != nil {
+		reference = dialogue.BeforeTime
+	}
+	if reminder, err, matched := requestedReminder(prompt, options, reference); matched {
+		if err != nil {
+			return workapp.RunResult{ApplicationOnly: true, FinalText: err.Error()}
+		}
+		return runRequestedReminder(ctx, stateDir, source, conversationID, options, reminder)
+	}
 	var mode action.Mode
 	var contract artifact.Contract
 	var decisionOrigin, decisionReason, resumeID string

@@ -525,6 +525,15 @@ func executeJobContextWith(ctx context.Context, definition jobs.Definition, atte
 		attempt.Status, attempt.Summary, attempt.FinishedAt = "expired", "This check reached its reviewed end date.", time.Now().UTC()
 		return attempt
 	}
+	if definition.Reminder {
+		attempt.FinishedAt = time.Now().UTC()
+		if err := ctx.Err(); err != nil {
+			attempt.Status, attempt.Error = "interrupted", err.Error()
+		} else {
+			attempt.Status, attempt.Summary = "completed", definition.Objective
+		}
+		return attempt
+	}
 	var result jobResult
 	var runErr error
 	store, runErr := jobs.Open(stateDir)

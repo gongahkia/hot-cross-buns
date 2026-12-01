@@ -331,7 +331,7 @@ func (m Model) updateInteraction(value workrun.Interaction) (tea.Model, tea.Cmd)
 func (m Model) updateRunDone(value runDone) (tea.Model, tea.Cmd) {
 	if value.WorkID != "" {
 		m.lastWorkID = value.WorkID
-	} else if m.operation != nil {
+	} else if m.operation != nil && !value.ApplicationOnly {
 		m.lastWorkID = m.operation.RunID
 	}
 	wasCancelling := m.cancelling

@@ -188,6 +188,11 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 		payload, _ := json.Marshal(canonical)
 		digest := sha256.Sum256([]byte(identity + "\n" + change.ConversationID + "\n" + string(payload)))
 		next = jobs.Definition{Version: jobs.Version, ID: fmt.Sprintf("job-chat-%x", digest[:16]), Name: strings.TrimSpace(*v.Title), Objective: strings.TrimSpace(*v.Prompt), Enabled: true, SourcePath: filepath.Clean(c.request.SourcePath), OriginConversationID: change.ConversationID, Timezone: settings.JobDefaults.Timezone, Missed: "run_once", Limits: agent.Limits{ModelRequests: 32, Tokens: 100000, WallSeconds: 300}, Mode: action.Inspect, Contract: artifact.InspectionContract(), MaxSteps: 24, Provider: settings.Defaults.Provider, Model: settings.Defaults.Model, RefreshSnapshot: true, CreatedAt: now, UpdatedAt: now}
+		if change.Reminder {
+			next.Reminder = true
+			next.Provider, next.Model = "", ""
+			next.RefreshSnapshot = false
+		}
 		if v.Cron == nil && v.RunAt == nil && v.Trigger == nil {
 			return workrun.AppMutation{}, errors.New("choose a future run_at, recurring cron, or explicit event trigger")
 		}
@@ -293,18 +298,28 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 	if err := next.Validate(); err != nil {
 		return workrun.AppMutation{}, err
 	}
-	lines := []string{"When: " + next.Timing(), "Prompt: " + next.Objective, "Workspace: " + next.SourcePath, "Missed runs: " + missedCheckLabel(next.Missed), fmt.Sprintf("Limits: Up to %d work steps per run. Existing task budgets, accounts and permissions stay in force.", next.MaxSteps)}
-	upcoming, _ := next.Upcoming(now, 3)
-	for i, at := range upcoming {
+	lines := []string{"When: " + next.Timing()}
+	if next.Reminder {
+		lines = append(lines, "Reminder: "+next.Objective, "Delivery: Your Hot Cross Buns inbox.")
+		if next.Missed == "run_once" {
+			lines = append(lines, "If HCB is offline: Deliver once when it returns.")
+		} else {
+			lines = append(lines, "If HCB is offline: Skip the missed reminder.")
+		}
+	} else {
+		lines = append(lines, "Prompt: "+next.Objective, "Workspace: "+next.SourcePath, "Missed runs: "+missedCheckLabel(next.Missed), fmt.Sprintf("Limits: Up to %d work steps per run. Existing task budgets, accounts and permissions stay in force.", next.MaxSteps))
+		upcoming, _ := next.Upcoming(now, 3)
 		location, _ := time.LoadLocation(next.Timezone)
-		lines = append(lines, fmt.Sprintf("Upcoming %d: %s", i+1, at.In(location).Format("Mon Jan 2, 2006 at 3:04 PM MST")))
+		for i, at := range upcoming {
+			lines = append(lines, fmt.Sprintf("Upcoming %d: %s", i+1, at.In(location).Format("Mon Jan 2, 2006 at 3:04 PM MST")))
+		}
+		lines = append(lines, accessLines...)
+		modelLabel := strings.Trim(next.Provider+"/"+next.Model, "/")
+		if modelLabel == "" {
+			modelLabel = "Profile default"
+		}
+		lines = append(lines, "Model: "+modelLabel)
 	}
-	lines = append(lines, accessLines...)
-	modelLabel := strings.Trim(next.Provider+"/"+next.Model, "/")
-	if modelLabel == "" {
-		modelLabel = "Profile default"
-	}
-	lines = append(lines, "Model: "+modelLabel)
 	if v.Action != "create" {
 		lines = append([]string{"Task: " + next.ID, "Scope: this saved task only. Run history and the original chat are retained."}, lines...)
 	}
@@ -317,6 +332,9 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 		}
 		if err := c.followupConversation(change.ConversationID); err != nil {
 			return nil, err
+		}
+		if v.RunAt != nil && !next.RunAt.After(time.Now()) {
+			return nil, errors.New("the reviewed time has passed; choose a new time")
 		}
 		fresh := next
 		_, currentAccess, err := c.prepareScheduledAccess(ctx, &fresh, v)
@@ -349,5 +367,5 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 		}
 		return map[string]any{"saved": true, "id": saved.ID, "note": "Saved; refresh Scheduled tasks for its current state."}, nil
 	}
-	return c.withSchedulingPermission(workrun.AppMutation{Review: accessChanged || v.Trigger != nil, Summary: "Schedule " + v.Action + ": " + next.Name, Apply: apply}, scheduleaccess.Review{Action: v.Action, Title: next.Name, Lines: lines})
+	return c.withSchedulingPermission(workrun.AppMutation{Review: next.Reminder || accessChanged || v.Trigger != nil, Summary: "Schedule " + v.Action + ": " + next.Name, Apply: apply}, scheduleaccess.Review{Action: v.Action, Title: next.Name, Lines: lines})
 }
