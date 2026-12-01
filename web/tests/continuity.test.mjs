@@ -52,6 +52,24 @@ test('a new main chat uses conversational routing before starting any task',{tim
  try{live=await events(app);const state=await live.until(value=>value.state?.primary);const done=await say(app,live,state.context,'Hello, how are we doing today?');assert.equal(done.context,state.context);assert.equal(done.state.running,false);assert.equal(routed(app).length,1);assert.equal(app.payloads.length,1);assert.equal(done.state.dialogue.length,1);}finally{live?.close();await app.close();}
 });
 
+test('a mixed route and prose get a bounded tool-free repair before any task starts',{timeout:30000},async()=>{
+ const question='Give me one line of advice for my first pottery class.';
+ const reply='Start with an easy shape and enjoy learning how the clay moves.';
+ const app=await fixture({contextWindow:8192,introductionStatus:'skipped',inlineWork:true,respond(request,{system}){
+  if(request.messages.at(-1).content!==question || request.tools?.length) return;
+  if(system.includes('The last response mixed a routing marker with prose.')) return {role:'assistant',content:reply};
+  return {role:'assistant',content:'[HCB:WORK]\nI checked the class schedule.'};
+ }});let live;
+ try{
+  live=await events(app);const initial=await live.until(value=>value.state?.primary);
+  const done=await say(app,live,initial.context,question);
+  assert.equal(done.state.dialogue.find(turn=>turn.text===question).response,reply);
+  assert.equal(done.state.running,false);
+  assert.equal(app.payloads.length,2);
+  assert.ok(app.payloads.every(payload=>!payload.tools?.length&&payload.messages.at(-1).content===question));
+ }finally{live?.close();await app.close();}
+});
+
 test('compact chat puts an edited saved fact after the old answer',{timeout:30000},async()=>{
  const before='I prefer the North Studio for my workshops.';
  const after='I prefer the East Studio for my workshops.';

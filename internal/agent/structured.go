@@ -146,8 +146,8 @@ func CompleteStructured[T any](ctx context.Context, model Model, request TurnReq
 
 // CompleteText submits one tool-free turn and validates its final text before
 // recording the attempt as successful.
-func CompleteText[T any](ctx context.Context, model Model, request TurnRequest, decode func(string) (T, error)) (T, error) {
-	value, _, err := completeChecked(ctx, model, request, 1, func(turn Turn) (T, error) {
+func CompleteText[T any](ctx context.Context, model Model, request TurnRequest, attempt int, decode func(string) (T, error)) (T, error) {
+	value, _, err := completeChecked(ctx, model, request, attempt, func(turn Turn) (T, error) {
 		if len(turn.ToolCalls) != 0 {
 			var zero T
 			return zero, errors.New("unexpected tool call in a text response")

@@ -16,6 +16,7 @@ import (
 type conversationModel struct {
 	deadline time.Time
 	turn     agent.Turn
+	turns    []agent.Turn
 	err      error
 	request  agent.TurnRequest
 	calls    int
@@ -24,6 +25,9 @@ type conversationModel struct {
 func (model *conversationModel) Complete(ctx context.Context, request agent.TurnRequest) (agent.Turn, error) {
 	model.deadline, _ = ctx.Deadline()
 	model.request, model.calls = request, model.calls+1
+	if model.calls <= len(model.turns) {
+		return model.turns[model.calls-1], model.err
+	}
 	return model.turn, model.err
 }
 
@@ -97,8 +101,6 @@ func TestPlainConversationDispatchesStandalonePermittedIntents(t *testing.T) {
 		call             bool
 	}{
 		{name: "memory or reminder work", text: plainWork, kind: "work", work: true},
-		{name: "work marker with unverified answer", text: plainWork + "\nThe appointment is free.", kind: "work", work: true},
-		{name: "plan marker with unverified answer", text: plainPlan + "\r\nI changed the settings.", kind: "plan", start: true},
 		{name: "work preamble leaves action unavailable", text: plainWork + "\nI scheduled it."},
 		{name: "separate task when needed", text: plainWork, kind: "task", start: true},
 		{name: "review before implementation", text: plainPlan, kind: "plan", start: true},
@@ -118,6 +120,32 @@ func TestPlainConversationDispatchesStandalonePermittedIntents(t *testing.T) {
 			result, err := RouteConversation(context.Background(), model, request)
 			if model.calls != 1 || result.Kind != tc.kind || (err == nil) != (tc.kind != "") || tc.kind != "reply" && result.Text != "" {
 				t.Fatalf("unexpected response %+v, err %v, requests %d", result, err, model.calls)
+			}
+		})
+	}
+}
+
+func TestPlainConversationRepairsMixedRoutesWithoutPublishingProse(t *testing.T) {
+	for _, tc := range []struct {
+		name, mixed, repaired, kind string
+	}{
+		{"direct writing", plainWork + "\nHere's a draft.", "Here is one way to start.", "reply"},
+		{"actual work", plainWork + "\nI already saved it.", plainWork, "work"},
+		{"reviewed planning", plainPlan + "\r\nI made the change.", plainPlan, "plan"},
+		{"repeated mixed reply", plainWork + "\nIt is booked.", plainWork + "\nIt is booked.", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := ConversationRequest{Text: "Help me with this.", LocalModel: true, PreferPlainReply: true, CanWork: true, CanStart: true}
+			model := &conversationModel{turns: []agent.Turn{{Text: tc.mixed}, {Text: tc.repaired}}}
+			decision, err := RouteConversation(context.Background(), model, request)
+			if model.calls != 2 || decision.Kind != tc.kind || (err == nil) != (tc.kind != "") {
+				t.Fatalf("unexpected decision %+v, error %v, requests %d", decision, err, model.calls)
+			}
+			if (tc.kind == "reply" && decision.Text != tc.repaired) || (tc.kind != "reply" && decision.Text != "") {
+				t.Fatalf("unexpected published content: %+v", decision)
+			}
+			if model.request.Output != nil || len(model.request.Tools) != 0 || len(model.request.Messages) != 1 || model.request.Messages[0].Content != request.Text {
+				t.Fatalf("repair changed the current request or its scope: %+v", model.request)
 			}
 		})
 	}
