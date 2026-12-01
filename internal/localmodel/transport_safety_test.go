@@ -53,16 +53,25 @@ func TestLocalTransportRedirectsAndProxyIsolation(t *testing.T) {
 }
 
 func TestLocalChatAllowsCPUInferenceTimeWithoutExtendingStatusWaits(t *testing.T) {
-	for _, test := range []struct {
-		path string
-		want time.Duration
-	}{{"", 5 * time.Second}, {"/v1/chat/completions", 5 * time.Minute}} {
-		client, err := HTTPClient(DefaultBaseURL + test.path)
+	for _, client := range []func(string) (*http.Client, error){HTTPClient, SelfHostedHTTPClient} {
+		status, err := client(DefaultBaseURL)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := client.Transport.(localTransport).transport.ResponseHeaderTimeout; got != test.want {
-			t.Errorf("response header timeout for %q = %v, want %v", test.path, got, test.want)
+		if got := status.Transport.(localTransport).transport.ResponseHeaderTimeout; got != 5*time.Second {
+			t.Errorf("runtime status timeout = %v, want 5s", got)
+		}
+	}
+	for _, test := range []struct {
+		endpoint   string
+		selfHosted bool
+	}{{DefaultBaseURL + "/v1/chat/completions", false}, {DefaultBaseURL + "/chat", false}, {"http://192.168.1.2/chat", true}} {
+		client, err := ChatHTTPClient(test.endpoint, test.selfHosted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := client.Transport.(localTransport).transport.ResponseHeaderTimeout; got != 5*time.Minute {
+			t.Errorf("response header timeout for %q = %v, want 5m", test.endpoint, got)
 		}
 	}
 }

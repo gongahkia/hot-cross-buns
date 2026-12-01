@@ -61,32 +61,32 @@ func inferenceURL(raw string, private bool) (*url.URL, error) {
 	return u, nil
 }
 
-// HTTPClient pins all requests to this origin, refuses redirects and bypasses proxies.
-// It is also used by the separately constructed managed Chat Completions adapter.
+// HTTPClient pins runtime control requests to this origin, refuses redirects and bypasses proxies.
 func HTTPClient(raw string) (*http.Client, error) {
-	return httpClient(raw, nil, false)
+	return httpClient(raw, nil, false, 5*time.Second)
 }
 
 func SelfHostedHTTPClient(raw string) (*http.Client, error) {
-	return httpClient(raw, nil, true)
+	return httpClient(raw, nil, true, 5*time.Second)
+}
+
+// ChatHTTPClient allows time for nonstreaming inference on an explicitly configured endpoint.
+// The caller's request context can still impose a shorter deadline.
+func ChatHTTPClient(raw string, selfHosted bool) (*http.Client, error) {
+	return httpClient(raw, nil, selfHosted, 5*time.Minute)
 }
 
 // VerifiedHTTPClient checks a connected peer before any HTTP data is written.
 // The owned controller uses this for its separate child listener.
 func VerifiedHTTPClient(raw string, verify func() error) (*http.Client, error) {
-	return httpClient(raw, verify, false)
+	return httpClient(raw, verify, false, 5*time.Second)
 }
-func httpClient(raw string, verify func() error, private bool) (*http.Client, error) {
+func httpClient(raw string, verify func() error, private bool, headerTimeout time.Duration) (*http.Client, error) {
 	u, err := inferenceURL(raw, private)
 	if err != nil {
 		return nil, err
 	}
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
-	headerTimeout := 5 * time.Second
-	if strings.HasSuffix(u.Path, "/chat/completions") {
-		// Local nonstreaming chat can take minutes to load and generate on CPUs.
-		headerTimeout = 5 * time.Minute
-	}
 	transport := &http.Transport{Proxy: nil, MaxResponseHeaderBytes: 64 * 1024, MaxConnsPerHost: 2, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, IdleConnTimeout: 10 * time.Second, ResponseHeaderTimeout: headerTimeout, DisableCompression: true,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			host, _, e := net.SplitHostPort(address)

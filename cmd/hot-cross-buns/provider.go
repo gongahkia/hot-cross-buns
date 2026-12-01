@@ -191,7 +191,7 @@ func newCustomExecutorConfiguration(settings config.Settings, provider config.Cu
 		}
 		backend.Config.BaseURL = endpoint.String()
 		backend.Config.NativeStructured = true
-		backend.Config.Client, err = localmodel.HTTPClient(endpoint.String())
+		backend.Config.Client, err = localmodel.ChatHTTPClient(endpoint.String(), false)
 		if err != nil {
 			return nativeExecutorConfiguration{}, err
 		}
@@ -238,11 +238,7 @@ func newCustomExecutorConfiguration(settings config.Settings, provider config.Cu
 			return nativeExecutorConfiguration{}, err
 		}
 		backend.Config.BaseURL = endpoint.String()
-		if provider.SelfHosted && baseURL == provider.BaseURL {
-			backend.Config.Client, err = localmodel.SelfHostedHTTPClient(endpoint.String())
-		} else {
-			backend.Config.Client, err = localmodel.HTTPClient(endpoint.String())
-		}
+		backend.Config.Client, err = localmodel.ChatHTTPClient(endpoint.String(), provider.SelfHosted && baseURL == provider.BaseURL)
 		if err != nil {
 			return nativeExecutorConfiguration{}, err
 		}
