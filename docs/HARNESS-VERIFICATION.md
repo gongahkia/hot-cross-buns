@@ -2,6 +2,8 @@
 
 The [T3 browser field trials](verification/t3-field-trials-2026-11-29.md)
 record realistic task results, fixes and remaining product gaps.
+The [everyday reliability checklist](verification/everyday-reliability.md)
+tracks the live browser release checks and their verification limits.
 
 `make harness-check` builds the real runtime, runs the harness packages with the
 Go race detector, and exercises recovery, steering, restart continuity, review
