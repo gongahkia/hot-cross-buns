@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gongahkia/hot-cross-buns/internal/action"
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/attachment"
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
@@ -20,6 +21,11 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 		var names []string
 		if deferred && request.reviewedPlan == nil && len(surface) > 24 {
 			names = initialWorkTools(surface, false)
+			if RequestsCalculation(request.Objective) && slices.ContainsFunc(surface, func(tool agent.Tool) bool {
+				return tool.Definition().Name == "calculate"
+			}) {
+				names = append(names, "calculate")
+			}
 		}
 		turn := agent.TurnRequest{System: systemPrompt(request, false) + knowledge, Messages: initial}
 		for _, tool := range surface {
@@ -47,7 +53,14 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 	// The next turn includes the discovery schema, the tool call and a JSON
 	// evidence page. Escaping can make that page larger than its raw bytes.
 	startupLimit := limit - max(2048, limit/6)
-	for _, name := range append(taskWorkTools(request), initialWorkTools(surface, true)...) {
+	candidates := append(taskWorkTools(request), "read_file")
+	if request.Mode == action.Inspect && request.reviewedPlan == nil && RequestsCalculation(request.Objective) {
+		system += "\nFor an instant versus a time range, call calculate with operation, start, other_start and other_end only. Include the date and offset on all three times. Ask when a required value is missing. Base your answer on the successful result. Other permitted tools are available through discovery.\n"
+		turn.System = system
+	} else {
+		candidates = append(candidates, initialWorkTools(surface, true)...)
+	}
+	for _, name := range candidates {
 		if definition, available := definitions[name]; available && !slices.Contains(names, name) {
 			turn.Tools = append(turn.Tools, definition)
 			if policy.RequestTokens(turn) > startupLimit {
@@ -62,6 +75,9 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 
 func taskWorkTools(request Request) []string {
 	var names []string
+	if RequestsCalculation(request.Objective) {
+		names = append(names, "calculate")
+	}
 	objective := strings.ToLower(request.Objective)
 	document := strings.Contains(objective, ".pdf") || strings.Contains(objective, ".docx") || strings.Contains(objective, ".odt") || strings.Contains(objective, ".pptx")
 	table := strings.Contains(objective, ".csv") || strings.Contains(objective, ".xlsx")
@@ -80,6 +96,9 @@ func taskWorkTools(request Request) []string {
 	}
 	if table {
 		names = append(names, "inspect_table")
+		if !slices.Contains(names, "calculate") {
+			names = append(names, "calculate")
+		}
 	}
 	if (tables >= 2 || strings.Contains(objective, "reconcil")) && len(request.Contract.Artifacts) != 0 {
 		names = append(names, "reconcile_tables")

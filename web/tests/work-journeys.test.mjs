@@ -58,6 +58,47 @@ function send(app, context, text) {
   return action(app,{op:'send',context,id:randomUUID(),text,files:[]});
 }
 
+for (const contextWindow of [16384, 131072]) {
+  test(`explicit calculation uses native tools on a ${contextWindow} context profile`, {timeout:45000}, async () => {
+    const actual = [];
+    const app = await fixture({contextWindow, introductionStatus:'skipped', inlineWork:true,
+      respond(request, {classification, decision}) {
+        assert.equal(decision, false, 'an explicit directive reached conversational routing');
+        assert.equal(classification, false, 'a read-only calculation reached mode classification');
+        const current = request.messages.findLastIndex(message => message.role === 'user');
+        const result = request.messages.slice(current + 1).find(message => message.role === 'tool');
+        if (result) {
+          const output = JSON.parse(result.content);
+          assert.equal(output.ok, true);
+          actual.push(output.result);
+          return {role:'assistant', content:output.result.overlaps ? 'The visit overlaps.' : 'The corrected intervals do not overlap.'};
+        }
+        assert.ok(request.tools.some(tool => tool.function.name === 'calculate'), 'calculator unavailable at startup');
+        const corrected = request.messages[current].content.includes('11:30');
+        return {role:'assistant', tool_calls:[{id:corrected ? 'corrected' : 'original',type:'function',function:{
+          name:'calculate',arguments:JSON.stringify({operation:'overlap',start:'2031-09-21T09:30:00+05:30',
+            other_start:corrected ? '2031-09-21T11:30:00+05:30' : '2031-09-21T09:00:00+05:30',
+            other_end:corrected ? '2031-09-21T12:00:00+05:30' : '2031-09-21T10:00:00+05:30'}),
+        }}]};
+      },
+    });
+    let live;
+    try {
+      live = await events(app);
+      const initial = await live.until(s => s.state?.primary, 'initial chat');
+      await send(app, initial.context, 'Use the calculate tool to check whether 09:30 conflicts with 09:00 to 10:00 on September 21, 2031 at +05:30.');
+      await live.until(s => !s.state?.running && s.state?.messages.some(m => m.text?.includes('The visit overlaps.')), 'first conflict check');
+      await send(app, initial.context, 'Correction: the visit is from 11:30 to noon. Please use `calculate` again with the same proposed time, date, and zone.');
+      await live.until(s => !s.state?.running && s.state?.messages.some(m => m.text?.includes('The corrected intervals do not overlap.')), 'corrected conflict check');
+      assert.deepEqual(actual.map(result => [result.overlaps, result.other_start]), [
+        [true, '2031-09-21T09:00:00+05:30'], [false, '2031-09-21T11:30:00+05:30']]);
+    } finally {
+      live?.close();
+      await app.close();
+    }
+  });
+}
+
 test('an explicit team starts two assigned specialists before the manager', {timeout:45000}, async () => {
   const app = await fixture({
     chatCount:1,

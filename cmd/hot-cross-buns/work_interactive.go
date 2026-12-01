@@ -1027,6 +1027,9 @@ func resolveInteractiveWork(ctx context.Context, prompt string, options workapp.
 	if err != nil {
 		return "", nil, "", "", err
 	}
+	if mode == action.Inspect && workrun.RequestsCalculation(prompt) {
+		return mode, paths, "auto", "The user requested the calculator.", nil
+	}
 	if !ambiguousInteractivePrompt(prompt, options) {
 		origin := "auto"
 		if options.Mode != "" && options.Mode != "auto" || len(options.Artifacts) > 0 {

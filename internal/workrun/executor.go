@@ -482,7 +482,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	if previousRoot.Path() != "" {
 		tableRoots = append(tableRoots, workspace.NamedRoot{Name: "previous", Root: previousRoot})
 	}
-	surface = append(surface, tools.ExtractDocument{Root: work.Source, InputFiles: selectedInputs}, tools.InspectTable{Root: work.Source, NamedRoots: tableRoots, InputFiles: selectedInputs})
+	surface = append(surface, tools.ExtractDocument{Root: work.Source, InputFiles: selectedInputs}, tools.InspectTable{Root: work.Source, NamedRoots: tableRoots, InputFiles: selectedInputs}, tools.Calculate{})
 	knowledgeStore, err := knowledge.Open(request.StateDir)
 	if err != nil {
 		return outcome, fmt.Errorf("open personal knowledge: %w", err)

@@ -130,7 +130,7 @@ func (s Store) Agenda(scope string, now, until time.Time) (Agenda, error) {
 		}
 		for j := range result.Items {
 			b := result.Items[j]
-			if i != j && b.Step.EndsAt.After(now) && a.Step.StartsAt.Before(b.Step.EndsAt) && b.Step.StartsAt.Before(a.Step.EndsAt) {
+			if i != j && b.Step.EndsAt.After(now) && TimeBlocksOverlap(a.Step.StartsAt, a.Step.EndsAt, b.Step.StartsAt, b.Step.EndsAt) {
 				a.Conflicts = append(a.Conflicts, agendaReference(b))
 			}
 		}

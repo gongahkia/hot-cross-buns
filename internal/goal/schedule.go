@@ -6,6 +6,11 @@ import (
 	"time"
 )
 
+// TimeBlocksOverlap compares two validated half-open time intervals.
+func TimeBlocksOverlap(start, end, otherStart, otherEnd time.Time) bool {
+	return start.Before(otherEnd) && otherStart.Before(end)
+}
+
 func validateSchedule(start, end time.Time, dependencies []string) error {
 	if start.IsZero() != end.IsZero() || !start.IsZero() && (!end.After(start) || end.Sub(start) > 31*24*time.Hour) {
 		return errors.New("scheduled steps need an explicit start and later end, at most 31 days apart")

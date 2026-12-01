@@ -169,6 +169,9 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 		if decision, ok := workrun.QuickAcknowledgement(request); ok {
 			return decision, nil
 		}
+		if input.RunOptions.ReplyToUpdateID == "" && request.RoutesToCalculation() {
+			return workrun.ConversationDecision{Kind: "work"}, nil
+		}
 		provider, model, err := resolveConfiguredProvider(input.RunOptions.ModelProvider, input.RunOptions.ModelName)
 		if err != nil {
 			return workrun.ConversationDecision{}, err
