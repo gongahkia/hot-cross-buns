@@ -50,7 +50,8 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 		definitions[definition.Name] = definition
 	}
 	explicitCalculation := request.Mode == action.Inspect && request.reviewedPlan == nil && RequestsCalculation(request.Objective)
-	startupLimit := limit - max(2048, limit/6)
+	// Leave room for tool calls and evidence before adding optional schemas.
+	startupLimit := limit - max(2048, limit/4)
 	if focused, names := scopedInspectionStartup(request, initial, definitions, policy, startupLimit, explicitCalculation); names != nil {
 		return focused, names
 	}

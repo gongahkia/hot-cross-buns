@@ -272,6 +272,9 @@ test('ordinary chat reconciles selected exports through the compact Work surface
     const memo = await (await action(app,{op:'download',context:done.context,ref:ref('exceptions.md')})).text();
     assert.match(memo, /input\/2\/export-b\.csv/);
     assert.match(memo, /difference 3/);
+    const exchanges = app.payloads.filter(payload => payload.tools?.length)
+      .map(payload => payload.messages.at(-1)?.tool_call_id ?? null);
+    assert.deepEqual(exchanges, [null, 'left', 'right', 'compare']);
     assert.ok(app.payloads.every(payload => !payload.messages.some(message => message.tool_calls?.some(call=>call.function.name==='discover_tools'))));
   } finally {
     live?.close();
