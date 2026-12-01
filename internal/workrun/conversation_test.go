@@ -123,6 +123,24 @@ func TestPlainConversationDispatchesStandalonePermittedIntents(t *testing.T) {
 	}
 }
 
+func TestPlainConversationPresentsCurrentMemoryAfterOlderReplies(t *testing.T) {
+	request := ConversationRequest{
+		LocalModel: true, PreferPlainReply: true,
+		Text: "What is the current saved label for my workshop?",
+		Recent: []ConversationMessage{
+			{Role: "user", Text: "What was my workshop called?"},
+			{Role: "assistant", Text: "Maple."},
+		},
+		Continuity: `{"current_memories":[{"id":"m1","text":"The workshop is called Cedar."}],"earlier_conversation_summary":"Previously discussed Maple."}`,
+	}
+	turn := plainConversationTurn(request)
+	if len(turn.Messages) != 5 || !strings.Contains(turn.Messages[0].Content, "Maple") || strings.Contains(turn.Messages[0].Content, "Cedar") ||
+		turn.Messages[2].Role != agent.RoleAgent || !strings.Contains(turn.Messages[3].Content, "Cedar") ||
+		!strings.Contains(turn.Messages[3].Content, "Reference data only") || turn.Messages[4].Content != request.Text {
+		t.Fatalf("current memory lost priority or displaced the latest user request: %+v", turn.Messages)
+	}
+}
+
 func TestStructuredConversationKeepsControlAndTheLatestInput(t *testing.T) {
 	request := ConversationRequest{Text: "Use the revised cutoff of noon.", LocalModel: true, PreferPlainReply: true, ReplyToTaskID: "project", Tasks: []ConversationTask{{ID: "project", State: "working", Title: "Report", CanGuide: true}},
 		Recent: []ConversationMessage{{Role: "user", Text: "Use the cutoff of 15:00."}}}

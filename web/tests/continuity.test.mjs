@@ -52,6 +52,38 @@ test('a new main chat uses conversational routing before starting any task',{tim
  try{live=await events(app);const state=await live.until(value=>value.state?.primary);const done=await say(app,live,state.context,'Hello, how are we doing today?');assert.equal(done.context,state.context);assert.equal(done.state.running,false);assert.equal(routed(app).length,1);assert.equal(app.payloads.length,1);assert.equal(done.state.dialogue.length,1);}finally{live?.close();await app.close();}
 });
 
+test('compact chat puts an edited saved fact after the old answer',{timeout:30000},async()=>{
+ const before='I prefer the North Studio for my workshops.';
+ const after='I prefer the East Studio for my workshops.';
+ const question='Which studio do I prefer for workshops?';
+ const correctedQuestion='Which studio is in my current saved workshop preference?';
+ const app=await fixture({contextWindow:8192,introductionStatus:'skipped',memories:[before],respond(request){
+  const messages=request.messages;
+  const latest=messages.at(-1).content;
+  const current=messages.at(-2).content;
+  assert.match(current,/^Current saved memory,/);
+  if(latest===question){
+   assert.match(current,/North Studio/);
+   return {role:'assistant',content:'North Studio.'};
+  }
+  assert.equal(latest,correctedQuestion);
+  assert.match(current,/East Studio/);
+  assert.doesNotMatch(current,/North Studio/);
+  assert.ok(messages.slice(0,-2).some(message=>message.role==='assistant'&&message.content==='North Studio.'));
+  return {role:'assistant',content:'East Studio.'};
+ }});let live;
+ try{
+  live=await events(app);const state=await live.until(value=>value.state?.primary);
+  await say(app,live,state.context,question);
+  const catalog=await action(app,{op:'memory',action:'list',context:state.context});
+  const item=catalog.entries.find(entry=>entry.text===before);
+  assert.ok(item);
+  await action(app,{op:'memory',action:'correct',context:state.context,id:item.id,revision:item.revision,text:after});
+  const done=await say(app,live,state.context,correctedQuestion);
+  assert.equal(done.state.dialogue.find(turn=>turn.text===correctedQuestion).response,'East Studio.');
+ }finally{live?.close();await app.close();}
+});
+
 test('main chat can discuss a completed delegated result after its worker has closed',{timeout:45000},async()=>{
  const app=await fixture({conversationalReplies:true});let live;
  try{
