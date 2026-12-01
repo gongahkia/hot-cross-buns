@@ -27,6 +27,8 @@ func TestInferInteractiveWorkKeepsConversationNatural(t *testing.T) {
 		{name: "file question with follow-up instruction", prompt: "What does page two of brief.pdf say? Quote the heading.", mode: action.Inspect},
 		{name: "summarize existing document", prompt: "Summarize the contents of brief.pdf", mode: action.Inspect},
 		{name: "unnamed table source", prompt: "From the attached CSV, add up posted food amounts only. Include refunds. Show the total and the rows you counted, without changing the file.", mode: action.Inspect},
+		{name: "sum named source", prompt: "Add up the settled amounts in expenses.csv and tell me the total.", mode: action.Inspect},
+		{name: "sum source and create destination", prompt: "Add up the settled amounts in expenses.csv and write totals.json.", mode: action.Draft, paths: []string{"totals.json"}},
 		{name: "source with a different format", prompt: "Using the workbook the team shared, identify duplicated supplier codes and show the three highest spend amounts.", mode: action.Inspect},
 		{name: "file format in a prepositional phrase", prompt: "In the attached PDF, find the renewal date and point me to the page.", mode: action.Inspect},
 		{name: "unnamed exported deliverable", prompt: "Export the transactions as a CSV.", mode: action.Draft, paths: []string{"results.csv"}},

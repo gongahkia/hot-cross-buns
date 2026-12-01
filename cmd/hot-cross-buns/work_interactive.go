@@ -1198,6 +1198,7 @@ func containsAny(value string, needles ...string) bool {
 func namedArtifactPaths(prompt string) []string {
 	var paths []string
 	var seeking, source, afterName, list, destination bool
+	var previous string
 	for _, field := range strings.Fields(prompt) {
 		candidate := strings.Trim(field, "`'\".,:;()[]{}")
 		word := strings.ToLower(candidate)
@@ -1206,6 +1207,10 @@ func namedArtifactPaths(prompt string) []string {
 			seeking, source, afterName, list = true, false, false, false
 		case "analyze", "analyse", "synthesize", "summarize", "turn", "convert", "extract":
 			seeking, source, afterName, list = true, true, false, false
+		case "up":
+			if previous == "add" {
+				seeking, afterName, list = false, false, false
+			}
 		case "from", "use", "using", "existing", "input", "source", "about", "of", "based":
 			source, afterName, list = true, false, false
 		case "cite", "read", "reference", "inspect", "compare", "mention", "explain", "check", "see", "tell", "verify", "review", "attach", "include", "optional", "optionally":
@@ -1235,6 +1240,7 @@ func namedArtifactPaths(prompt string) []string {
 		if strings.HasSuffix(field, ".") || strings.HasSuffix(field, ";") || strings.HasSuffix(field, "?") || strings.HasSuffix(field, "!") {
 			seeking, afterName, list = false, false, false
 		}
+		previous = word
 		destination = slices.Contains([]string{"as", "in", "to", "into", "called", "named"}, word)
 	}
 	return paths
