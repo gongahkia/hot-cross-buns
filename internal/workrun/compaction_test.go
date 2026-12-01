@@ -23,7 +23,7 @@ func TestCompactRetainedContextKeepsRecentWorkHistory(t *testing.T) {
 		messages = append(messages, agent.Message{Role: agent.RoleUser, Content: strings.Repeat(string(rune('a'+index%26)), 8*1024)})
 	}
 	model := &compactionModel{}
-	compacted, summary, didCompact, err := compactRetainedContext(context.Background(), agent.WithContextPolicy(model, agent.ContextPolicy{Window: 65536, OutputReserve: 8192}), messages)
+	compacted, summary, didCompact, err := compactRetainedContext(context.Background(), agent.WithContextPolicy(model, agent.ContextPolicy{Window: 65536, OutputReserve: 8192}), messages, nil)
 	if err != nil {
 		t.Fatalf("compact retained context: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestLargerModelRetainsTheSameWorkWithoutCompacting(t *testing.T) {
 		messages = append(messages, agent.Message{Role: agent.RoleUser, Content: strings.Repeat("context", 1200)})
 	}
 	model := &compactionModel{}
-	_, _, changed, err := compactRetainedContext(context.Background(), agent.WithContextPolicy(model, agent.ContextPolicy{Window: 262144, OutputReserve: 8192}), messages)
+	_, _, changed, err := compactRetainedContext(context.Background(), agent.WithContextPolicy(model, agent.ContextPolicy{Window: 262144, OutputReserve: 8192}), messages, nil)
 	if err != nil || changed || len(model.requests) != 0 {
 		t.Fatal("larger model compacted fitting history", changed, err)
 	}

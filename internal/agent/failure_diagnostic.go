@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"syscall"
 	"time"
 )
 
@@ -61,6 +63,10 @@ func DescribeFailure(err error) *FailureDiagnostic {
 		result.Reason = "malformed_tool_call"
 	case errors.As(err, &status):
 		result.Reason = "provider_http_status"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		result.Reason = "connection_refused"
+	case IsTransient(err) && (errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)):
+		result.Reason = "connection_interrupted"
 	case IsTimeout(err):
 		result.Reason = "http_timeout"
 	}

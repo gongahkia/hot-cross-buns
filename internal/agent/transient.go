@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -85,6 +86,58 @@ func (e TransientError) Unwrap() error {
 func IsTransient(err error) bool {
 	var transient TransientError
 	return errors.As(err, &transient)
+}
+
+// RetryDiagnostic records the host decision to retry inference on the same
+// provider. It carries no provider prose or request content.
+type RetryDiagnostic struct {
+	Decision   string `json:"decision"`
+	Reason     string `json:"reason"`
+	DelayMS    int64  `json:"delay_ms,omitempty"`
+	HTTPStatus int    `json:"http_status,omitempty"`
+}
+
+func retryProvider(ctx context.Context, err error, attempt, limit int, partial bool, event Event, sink EventSink) (bool, error) {
+	if !IsTransient(err) {
+		return false, nil
+	}
+	var status ProviderHTTPError
+	errors.As(err, &status)
+	delay := time.Duration(attempt) * 250 * time.Millisecond
+	var retryAfter RetryAfterError
+	if errors.As(err, &retryAfter) && retryAfter.Delay > 0 {
+		delay = retryAfter.Delay
+	}
+	decision := "scheduled"
+	deadline, bounded := ctx.Deadline()
+	switch {
+	case ctx.Err() != nil:
+		decision = "cancelled"
+	case partial:
+		decision = "partial_response"
+	case attempt >= limit:
+		decision = "exhausted"
+	case delay > time.Minute:
+		decision = "delay_limit"
+	case bounded && time.Until(deadline) <= delay:
+		decision = "deadline"
+	}
+	if sink != nil {
+		event.Kind = EventProviderRetry
+		event.Retry = &RetryDiagnostic{Decision: decision, Reason: DescribeFailure(err).Reason, DelayMS: delay.Milliseconds(), HTTPStatus: status.Status}
+		sink(event)
+	}
+	if decision != "scheduled" {
+		return false, ctx.Err()
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false, ctx.Err()
+	case <-timer.C:
+		return ctx.Err() == nil, ctx.Err()
+	}
 }
 
 // HTTPStatusError preserves diagnostic metadata even for retryable failures.

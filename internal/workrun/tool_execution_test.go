@@ -73,6 +73,79 @@ func TestCompactWorkExposesTaskToolsAcrossFamilies(t *testing.T) {
 	}
 }
 
+func TestWorkManagerCanChooseDirectWorkOrDelegate(t *testing.T) {
+	for _, check := range []struct {
+		name     string
+		window   int
+		disabled bool
+		delegate bool
+	}{
+		{name: "small direct", window: 8192},
+		{name: "compact handoff", window: 16384, delegate: true},
+		{name: "full direct", window: 131072},
+		{name: "full handoff", window: 131072, delegate: true},
+		{name: "delegation disabled", window: 16384, disabled: true},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			const marker = "RELEASE-351"
+			policy := agent.ContextPolicy{Window: check.window}
+			worker := &scriptedModel{turns: []agent.Turn{
+				dynamicCall("read_file", map[string]any{"path": "source/facts.md"}),
+				{Text: "The verified marker in source/facts.md is " + marker},
+			}}
+			manager := agent.WithContextPolicy(guidedDraftModel(func(turn agent.TurnRequest) (agent.Turn, error) {
+				if len(turn.Messages) == 1 {
+					names := []string{"read_file"}
+					if check.window >= 16384 {
+						names = append(names, "list_agents", "delegate_agents")
+					}
+					for _, name := range names {
+						visible := slices.ContainsFunc(turn.Tools, func(tool agent.ToolDefinition) bool { return tool.Name == name })
+						if want := name == "read_file" || !check.disabled; visible != want {
+							t.Errorf("initial visibility of %s = %t, want %t", name, visible, want)
+						}
+					}
+					if guided := strings.Contains(turn.System, workDelegationGuidance); guided == check.disabled {
+						t.Error("model received guidance inconsistent with its delegation access")
+					}
+					if policy.RequestTokens(turn) > policy.InputLimit() {
+						t.Error("initial tool surface exceeds the context budget")
+					}
+					if check.delegate {
+						return dynamicCall("list_agents", struct{}{}), nil
+					}
+					return dynamicCall("read_file", map[string]any{"path": "source/facts.md"}), nil
+				}
+				last := turn.Messages[len(turn.Messages)-1].Content
+				if check.delegate && len(turn.Messages) == 3 {
+					if !strings.Contains(last, `"name":"source_researcher"`) {
+						t.Fatalf("roster omitted the source specialist: %s", last)
+					}
+					return dynamicCall("delegate_agents", map[string]any{"tasks": []map[string]string{{"agent": "source_researcher", "task": "Verify the exact marker in facts.md"}}}), nil
+				}
+				if !strings.Contains(last, marker) {
+					t.Fatalf("manager did not receive evidence: %s", last)
+				}
+				return agent.Turn{Text: marker}, nil
+			}), policy)
+			out, err := (Executor{Model: manager, DeferredTools: true, RoleModels: map[string]agent.Model{"source_researcher": worker}}).Execute(context.Background(), Request{
+				StateDir: t.TempDir(), SourcePath: dynamicSource(t, marker), Objective: "Verify the release marker independently if needed.",
+				Mode: action.Inspect, Contract: artifact.InspectionContract(), MaxSteps: 4, DisableBrowser: true, DisableDelegation: check.disabled,
+			})
+			if err != nil || out.Result.FinalText != marker {
+				t.Fatalf("manager failed to verify the marker: %q, %v", out.Result.FinalText, err)
+			}
+			if check.delegate {
+				if len(out.Manifest.Subagents) != 1 || out.Manifest.Subagents[0].Status != "completed" || len(worker.requests) != 2 {
+					t.Fatalf("handoff was not verified: %+v, %d specialist requests", out.Manifest.Subagents, len(worker.requests))
+				}
+			} else if len(out.Manifest.Subagents) != 0 || len(worker.requests) != 0 {
+				t.Fatalf("direct route started a specialist: %+v", out.Manifest.Subagents)
+			}
+		})
+	}
+}
+
 func TestCompactWorkReadsLargeSelectedTextOnDemand(t *testing.T) {
 	const reference = "input/1/project notes.txt"
 	content := []byte("Decision: Monday pilot.\n" + strings.Repeat("Unrelated earlier discussion.\n", 750))

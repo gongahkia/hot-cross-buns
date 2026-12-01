@@ -381,6 +381,9 @@ func resolveDialogueExecutionScope(stateDir, source, conversation, text string, 
 	if inline && (decision.Kind != "work" || input.RunOptions.PlanFirst) {
 		return nil, goal.Record{}, errors.New("invalid inline execution decision")
 	}
+	if inline && workrun.ValidWorkToolHint(decision.Tool) {
+		input.WorkToolHint = decision.Tool
+	}
 	if !inline && decision.Kind == "continue" {
 		original, err := store.ReadDialogue(options.DialogueParent, origin.TurnID)
 		if err != nil {

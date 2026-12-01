@@ -51,6 +51,31 @@ func TestStructuredTraceRecordsValidationRejectionBeforeRetry(t *testing.T) {
 	}
 }
 
+func TestToolFreeRecoverySharesLimitWithOutputRepair(t *testing.T) {
+	var events []Event
+	ctx := WithStructuredTrace(context.Background(), func(event Event) { events = append(events, event) }, time.Now, 1)
+	busy := HTTPStatusErrorWithRetry(503, errors.New("private provider detail"), time.Millisecond)
+	model := &scriptedModel{failures: []error{busy}, turns: []Turn{{Text: `invalid`}, {Text: `{"kind":"ok"}`}}}
+	contract := OutputContract{Name: "fixture", Schema: json.RawMessage(`{"type":"object"}`)}
+	got, err := CompleteStructured[map[string]string](ctx, model, TurnRequest{}, contract, nil)
+	if err != nil || got["kind"] != "ok" || len(model.requests) != 3 {
+		t.Fatalf("got %v with %d calls: %v", got, len(model.requests), err)
+	}
+	if len(events) != 7 || events[2].Retry == nil || events[2].Retry.Decision != "scheduled" || events[2].Retry.HTTPStatus != 503 || events[6].Attempt != 3 {
+		t.Fatalf("missing retry and attempt evidence: %+v", events)
+	}
+	if len(model.requests[0].Messages) != len(model.requests[1].Messages) || len(model.requests[2].Messages) != len(model.requests[1].Messages)+1 {
+		t.Fatal("transport retry changed the request or consumed the output repair")
+	}
+	for _, limit := range []int{1, 2} {
+		contract.MaxAttempts = limit
+		model = &scriptedModel{failures: []error{busy, busy}}
+		if _, err := CompleteStructured[map[string]string](context.Background(), model, TurnRequest{}, contract, nil); !IsTransient(err) || len(model.requests) != limit {
+			t.Fatalf("explicit %d-call limit returned %v with %d calls", limit, err, len(model.requests))
+		}
+	}
+}
+
 func TestCompletionEnvelopeDoesNotTurnPartialWorkIntoSuccess(t *testing.T) {
 	result := CompletionResult("Some findings", []string{"source/a.md", "source/a.md"}, errors.New("provider failed"))
 	if result.Status != "partial" || !result.FollowUpRequired || len(result.Evidence) != 1 {

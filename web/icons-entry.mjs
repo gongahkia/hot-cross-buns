@@ -1,7 +1,7 @@
 import {
   Mic, AudioLines, ExternalLink, Bot, createElement, MessageCircle, Plus, ArrowUp, X, ChevronDown, ChevronRight, ChevronLeft, Clock, Workflow,
   FileText, FolderSearch, Search, Globe, Terminal, Code, Pencil, NotebookPen,
-  Table, Presentation, ChartNoAxesCombined, CalendarDays, Mail, Brain,
+  Table, Presentation, ChartNoAxesCombined, CalendarDays, Mail, Brain, Minimize2,
   Lightbulb, ListChecks, BookOpen, Check, CircleDashed, CircleAlert, Pause,
   Square, WifiOff, Copy, LoaderCircle, Link, Bookmark, Settings, Eye, History,
   Quote, Reply, GitFork, Smile, Cpu, Trash2, RotateCcw, RefreshCw, Play, ArrowDown, ChevronUp, Power, Download,
@@ -19,7 +19,7 @@ const catalog = {
   search: Search, globe: Globe, terminal: Terminal, code: Code, pencil: Pencil,
   'notebook-pen': NotebookPen, table: Table, presentation: Presentation,
   'chart-no-axes-combined': ChartNoAxesCombined, 'calendar-days': CalendarDays, mail: Mail,
-  brain: Brain, lightbulb: Lightbulb, 'list-checks': ListChecks, 'book-open': BookOpen,
+  brain: Brain, 'minimize-2': Minimize2, lightbulb: Lightbulb, 'list-checks': ListChecks, 'book-open': BookOpen,
   check: Check, 'circle-dashed': CircleDashed, 'circle-alert': CircleAlert, pause: Pause,
   square: Square, 'wifi-off': WifiOff, copy: Copy, 'loader-circle': LoaderCircle,
   link: Link, bookmark: Bookmark, settings: Settings, eye: Eye, history: History,

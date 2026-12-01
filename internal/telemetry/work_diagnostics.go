@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/gongahkia/hot-cross-buns/internal/agent"
 )
 
 // WorkDiagnostics summarizes timing and host-defined reasons. Raw errors,
@@ -11,6 +13,8 @@ import (
 type WorkDiagnostics struct {
 	Attempts, FailedAttempts, FailedTools, BlockedCompletions  int
 	ValidationRejections, GuidedFallbacks                      int
+	ProviderRetries                                            int
+	ScheduledRetryWait                                         time.Duration
 	ModelTime, ToolTime, Loading, PromptProcessing, Generation time.Duration
 	PreparationTime, ApprovalTime                              time.Duration
 	lastModel, lastFailure, lastFallback, lastValidation       Span
@@ -18,6 +22,7 @@ type WorkDiagnostics struct {
 	loadingReported, promptReported, generationReported        bool
 	lastReconcileFailure                                       int
 	lastReadFailure, lastBlock, lastStep                       int
+	lastRetry                                                  *agent.RetryDiagnostic
 }
 
 func (t *Trace) WorkDiagnostics() WorkDiagnostics {
@@ -77,6 +82,12 @@ func SummarizeWork(spans []Span) WorkDiagnostics {
 		case span.Name == "guided_fallback":
 			d.GuidedFallbacks++
 			d.lastFallback = span
+		case span.Name == string(agent.EventProviderRetry) && span.Retry != nil:
+			d.lastRetry = span.Retry
+			if span.Retry.Decision == "scheduled" {
+				d.ProviderRetries++
+				d.ScheduledRetryWait += time.Duration(span.Retry.DelayMS) * time.Millisecond
+			}
 		case span.Name == "work_preparation":
 			d.PreparationTime += elapsed
 		case span.Name == "approval":
@@ -118,7 +129,7 @@ func (d WorkDiagnostics) Feedback() string {
 }
 
 func (d WorkDiagnostics) Summary() string {
-	if d.Attempts == 0 && d.ToolTime == 0 && d.FailedTools == 0 && d.BlockedCompletions == 0 && d.lastFailure.Failure == nil {
+	if d.Attempts == 0 && d.ToolTime == 0 && d.FailedTools == 0 && d.BlockedCompletions == 0 && d.lastFailure.Failure == nil && d.lastRetry == nil {
 		return ""
 	}
 	summary := fmt.Sprintf("Main task recorded %d model attempts (%d failed, %s total), %s summed across tool spans, %d tool failures, and %d blocked completion checks.",
@@ -135,6 +146,10 @@ func (d WorkDiagnostics) Summary() string {
 	}
 	if d.lastFallback.Failure != nil {
 		summary += fmt.Sprintf(" The latest guided extraction fallback was due to %s (%d total).", readable(d.lastFallback.Failure.Reason), d.GuidedFallbacks)
+	}
+	if d.lastRetry != nil {
+		summary += fmt.Sprintf(" Scheduled %d provider retries with %s in backoff. Latest retry decision was %s (%s).",
+			d.ProviderRetries, d.ScheduledRetryWait, readable(d.lastRetry.Decision), readable(d.lastRetry.Reason))
 	}
 	if timing := d.lastModel.Timing; timing != nil && timing.HTTPMS != nil {
 		phase := readable(timing.HTTPPhase)

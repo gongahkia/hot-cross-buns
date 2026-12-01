@@ -148,7 +148,7 @@ func (m Model) Complete(ctx context.Context, turn agent.TurnRequest) (result age
 		if source == "" && m.Config.APIKeySource != nil {
 			source = "dynamic"
 		}
-		return agent.Turn{}, agent.HTTPStatusError(response.StatusCode, providerhttp.NewError(cmp.Or(m.Config.ProviderID, "openai-compatible"), m.providerName(), m.Config.Model, source, request, response, contents, started, apiKey))
+		return agent.Turn{}, agent.HTTPStatusErrorWithRetry(response.StatusCode, providerhttp.NewError(cmp.Or(m.Config.ProviderID, "openai-compatible"), m.providerName(), m.Config.Model, source, request, response, contents, started, apiKey), providerhttp.RetryAfter(response.Header, time.Now()))
 	}
 	return decodeResponse(contents, m.providerName())
 }

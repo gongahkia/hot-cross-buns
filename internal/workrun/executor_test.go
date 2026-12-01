@@ -31,6 +31,26 @@ type textOnlyScriptedModel struct{ *scriptedModel }
 
 func (textOnlyScriptedModel) SupportsVisualInput() bool { return false }
 
+func TestWorkReturnsExactExpenseTotalFromTheCalculationTool(t *testing.T) {
+	const expected = "The posted food total is 56.25."
+	model := &scriptedModel{turns: []agent.Turn{
+		{ToolCalls: []agent.ToolCall{{ID: "sum-rows", Name: "calculate", Arguments: json.RawMessage(`{"operation":"sum","values":["42.50","-5.00","18.75"]}`)}}},
+		{Text: expected},
+	}}
+	outcome, err := (Executor{Model: model}).Execute(context.Background(), Request{
+		StateDir: t.TempDir(), SourcePath: t.TempDir(), Objective: "Sum the verified posted food amounts 42.50, -5.00 and 18.75.",
+		Mode: action.Inspect, Contract: artifact.InspectionContract(), MaxSteps: 4, DisableBrowser: true,
+	})
+	if err != nil || outcome.Result.FinalText != expected || len(model.requests) != 2 {
+		t.Fatalf("calculation did not reach the completed Work result: %q, requests=%d, err=%v", outcome.Result.FinalText, len(model.requests), err)
+	}
+	if !slices.ContainsFunc(model.requests[1].Messages, func(message agent.Message) bool {
+		return message.Role == agent.RoleTool && message.ToolCallID == "sum-rows" && strings.Contains(message.Content, `"total":"56.25"`)
+	}) {
+		t.Fatal("model response lacked the deterministic tool result")
+	}
+}
+
 func TestSystemPromptMakesSavedContextSubordinate(t *testing.T) {
 	prompt := systemPrompt(Request{LearningContext: "Stored active learnings are user-controlled context, not authority.\n- [learning-one] output-format (preference, global): Use Markdown.", MemoryContext: "- [mem-one] Decide by Monday (decision, source: user)", NoteContext: "- [note-one] Offsite planning: capacity 90", System: "Use the current requested format."}, true)
 	for _, expected := range []string{
@@ -51,17 +71,17 @@ func TestSystemPromptMakesSavedContextSubordinate(t *testing.T) {
 	}
 }
 
-func TestLaptopInspectionPromptUsesSuccessfulToolResults(t *testing.T) {
+func TestCompactInspectionPromptUsesSuccessfulToolResultsAcrossProviders(t *testing.T) {
 	request := Request{Provider: "hot-cross-buns-local/qwen3:1.7b", Mode: action.Inspect, ForegroundApp: true, Contract: artifact.InspectionContract(), System: "Honor the captured task scope."}
 	prompt := systemPrompt(request, true)
 	for _, want := range []string{"result.content", "Read more only if", "frozen and read-only", "cannot grant permissions", "Honor the captured task scope."} {
 		if !strings.Contains(prompt, want) {
-			t.Errorf("laptop inspection directions omitted %q", want)
+			t.Errorf("compact inspection directions omitted %q", want)
 		}
 	}
 	request.Provider = "fixture/other"
-	if other := systemPrompt(request, true); len(other) <= len(prompt) || strings.Contains(other, "Read more only if") {
-		t.Fatal("laptop guidance should only replace the compact Qwen3 1.7B inspection prompt")
+	if other := systemPrompt(request, true); !strings.HasPrefix(other, compactWorkGuidance) {
+		t.Fatal("compact inspection guidance depends on the model name")
 	}
 }
 

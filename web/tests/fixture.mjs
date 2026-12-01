@@ -8,11 +8,12 @@ import { fileURLToPath } from "node:url";
 import { createHash } from 'node:crypto';
 import { startWeb } from "../server.mjs";
 
-export async function fixture({ respond, prepareWorkspace, settings = {}, queuedRequests = [], providerFaults = [], taskTitle = "", inlineWork = false, modelWindows, contextWindow=262144, nativeStructured = false, startScheduler = false, introductionReplies = false, schedulingTask = false, introductionStatus = "", voiceOptions, memories = [], chatCount = 0, dialogueCount = 0, runtimePath, draftsEnabled = true, designateMain = true, startInSide = false, conversationalReplies = false, planningQuestions = false, filesystemTask = false } = {}) {
+export async function fixture({ respond, prepareWorkspace, settings = {}, queuedRequests = [], providerFaults = [], conversationFaults = [], taskTitle = "", inlineWork = false, modelWindows, contextWindow=262144, nativeStructured = false, startScheduler = false, introductionReplies = false, schedulingTask = false, introductionStatus = "", voiceOptions, memories = [], chatCount = 0, dialogueCount = 0, runtimePath, draftsEnabled = true, designateMain = true, startInSide = false, conversationalReplies = false, planningQuestions = false, filesystemTask = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), "hcb-web-"));
   const workspace = join(root, "workspace");
   const payloads = [];
   const faults = [...providerFaults];
+  const routingFaults = [...conversationFaults];
   let release, blocked = false, afterTool = false;
   const provider = createServer(async (req, res) => {
     const chunks = [];
@@ -27,9 +28,16 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
     let routed;
     try { routed = JSON.parse(value.messages.findLast(item => item.role === 'user').content); } catch {}
     const decision = system.includes("conversation") && system.includes("reply") && !value.tools?.length && routed?.can_start_task !== undefined;
-    if (!classification && !decision && value.tools?.length && faults.length) {
-      const status = faults.shift();
-      res.writeHead(status, {"Content-Type":"application/json"});
+    const plainChat = !value.tools?.length && system.includes("Answer the latest user message directly");
+    const fault = decision || plainChat ? routingFaults.shift() : !classification && value.tools?.length ? faults.shift() : undefined;
+    if (fault === 'disconnect') {
+      res.destroy();
+      return;
+    }
+    if (fault) {
+      const headers = {"Content-Type":"application/json"};
+      if (fault.retryAfter) headers['Retry-After'] = fault.retryAfter;
+      res.writeHead(fault.status ?? fault, headers);
       res.end(JSON.stringify({error:{message:"Injected harness test failure"}}));
       return;
     }
@@ -44,7 +52,7 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
     const changedSchedule=value.messages.some(item=>item.role==='tool'&&item.content.includes('"setting":"schedule"'));
     const scheduleMessage=scheduleTool&&!changedSchedule?{role:'assistant',tool_calls:[{id:inspectedSchedules?'create-schedule':'inspect-schedules',type:'function',function:{name:inspectedSchedules?'hot_cross_buns_app_update':'hot_cross_buns_app_inspect',arguments:JSON.stringify(inspectedSchedules?{setting:'schedule',value:{action:'create',title:'Fixture scheduled reminder',prompt:'Remind me to inspect the garden.',...(schedulingTask==='event'?{trigger:{types:['issue'],match:{repository:'fixture'}}}:{run_at:new Date(Math.floor(Date.now()/60000)*60000+3600000).toISOString().replace('.000Z','Z')}),timezone:'Asia/Singapore'}}:{topic:'schedules'})}}]}:undefined;
     const introductionResponse=introductionReplies && system.includes('one-time onboarding conversation') ? routed.message.includes('Alice') ? {kind:'reply',reply:'Nice to meet you, Alice. How would you like me to reply?'} : routed.message.includes('skip') ? {kind:'skip'} : {kind:'propose',answers:{'profile.name':'My name is Alice.','preference.tone':'Casual and concise','profile.projects':'A garden project'}} : undefined;
-    const scripted = respond?.(value, {system, prompt, classification, decision, routed});
+    const scripted = await respond?.(value, {system, prompt, classification, decision, routed});
     const message = scripted ?? (scheduleMessage ? scheduleMessage : introductionResponse ? {role:"assistant",content:JSON.stringify(introductionResponse)} : fileRead ? {role:"assistant",tool_calls:[{id:"live-file",type:"function",function:{name:"filesystem",arguments:JSON.stringify({operation:"read",path:join(workspace,"note.md")})}}]} : review ? {
       role: "assistant", tool_calls: [{ id: "exact-local-review", type: "function", function: {
         name: "web_access", arguments: JSON.stringify({ action: "request", scope: "sites", origins: [prompt.includes('Use a different site.') ? 'https://corrected.invalid' : "https://example.invalid"], reason: "Review this fixture request." }),
@@ -129,6 +137,7 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
   }
   return {
     get url() {return app.url;}, payloads, workspace, seededChats, draftFile, historyCache: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns/cache/conversations-v1.sqlite'),
+    traceDirectory: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns', 'traces'),
     get backendProcessId() {return app.backendProcessId;},
     crashBackend(pid = app.backendProcessId) {
       if (!pid) throw new Error("The fixture has no running backend");

@@ -201,6 +201,10 @@ kbd { font: .7rem system-ui; color: #9b9a97; margin-left: .3rem; }
 @keyframes caret-arrival { 0%, 60% { opacity: .8; } 100% { opacity: 0; } }
 .activity-group { margin: .6rem 0 1.1rem; font-size: .84rem; color: var(--muted); }
 .activity-group > summary { display: flex; align-items: center; gap: .6rem; width: fit-content; padding-block: .3rem; list-style: none; }
+.activity-group[data-compacting="true"] > summary { width: 100%; }
+.activity-group[data-compacting="true"] > summary::before,
+.activity-group[data-compacting="true"] > summary::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.activity-group[data-compacting="true"] > summary .activity-duration { display: none; }
 .activity-group > summary::-webkit-details-marker, .activity-entry > summary::-webkit-details-marker { display: none; }
 .disclosure-icon { flex: 0 0 auto; transition: rotate 180ms cubic-bezier(.2,0,0,1); }
 details[open] > summary > .disclosure-icon { rotate: 90deg; }
@@ -421,6 +425,9 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .progress-body { padding: .1rem .1rem .2rem; max-height: min(22rem, 45dvh); overflow-y: auto; scrollbar-width: thin; }
 .progress-body .task-steps { margin: .1rem 0 .25rem; }
 .progress-body .hint { margin: .2rem 0 .4rem; font-size: .76rem; }
+.progress-failure { padding: .15rem 0 .4rem; font-size: .8rem; overflow-wrap: anywhere; }
+.progress-failure .issue { margin: .15rem 0; }
+.progress-failure button { padding-inline: 0; }
 .composer-progress[data-state="running"] > summary .task-check { animation: activity-breathe 1.5s ease-in-out infinite; }
 .composer-progress[data-state="completed"] > summary .task-check { border: 0; }
 .composer-progress[data-state="waiting"] .task-check, .composer-progress[data-state="stopping"] .task-check { animation: none; }

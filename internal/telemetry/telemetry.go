@@ -23,6 +23,7 @@ import (
 
 type Span struct {
 	Timing             *agent.ModelTiming        `json:"timing,omitempty"`
+	Retry              *agent.RetryDiagnostic    `json:"retry,omitempty"`
 	Failure            *agent.FailureDiagnostic  `json:"failure,omitempty"`
 	Outcome            string                    `json:"outcome,omitempty"`
 	ProviderDiagnostic *agent.ProviderDiagnostic `json:"provider_diagnostic,omitempty"`
@@ -152,7 +153,7 @@ func (t *Trace) Record(event agent.Event) {
 		t.open[key] = len(t.Spans)
 	}
 	t.Spans = append(t.Spans, Span{ID: ID(fmt.Sprintf("%s/%d", t.ID, len(t.Spans)), 16), Parent: parent, Name: name,
-		ProviderDiagnostic: event.ProviderDiagnostic, Failure: event.Failure, Timing: event.Timing, Usage: event.Usage,
+		ProviderDiagnostic: event.ProviderDiagnostic, Failure: event.Failure, Timing: event.Timing, Retry: event.Retry, Usage: event.Usage,
 		Start: event.At, End: event.At, Task: event.TaskID, Step: event.Step, Attempt: event.Attempt, Outcome: event.Outcome})
 }
 
@@ -237,6 +238,14 @@ func ExportOTLP(ctx context.Context, client *http.Client, endpoint string, trace
 		integer("hcb.step", int64(span.Step))
 		integer("hcb.attempt", int64(span.Attempt))
 		text("hcb.outcome", span.Outcome)
+		if retry := span.Retry; retry != nil {
+			text("hcb.retry.decision", retry.Decision)
+			text("hcb.retry.reason", retry.Reason)
+			integer("hcb.retry.delay_ms", retry.DelayMS)
+			if retry.HTTPStatus != 0 {
+				integer("hcb.provider.http_status", int64(retry.HTTPStatus))
+			}
+		}
 		if failure := span.Failure; failure != nil {
 			text("hcb.failure.reason", failure.Reason)
 			if bounds := failure.Context; bounds != nil {

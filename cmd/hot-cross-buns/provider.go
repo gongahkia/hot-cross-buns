@@ -137,30 +137,38 @@ func newCustomExecutorConfiguration(settings config.Settings, provider config.Cu
 	if strings.TrimSpace(modelName) == "" {
 		modelName = provider.DefaultModel
 	}
+	backend, err := newCustomModelBackend(settings, provider, modelName, baseURL)
+	if err != nil {
+		return nativeExecutorConfiguration{}, err
+	}
+	return executorConfigurationWithExtensions(backend, settings, provider.ID+"/"+modelName)
+}
+
+func newCustomModelBackend(settings config.Settings, provider config.CustomProvider, modelName, baseURL string) (agent.Model, error) {
 	if !customProviderSupportsModel(provider, modelName) {
-		return nativeExecutorConfiguration{}, fmt.Errorf("model %q is not configured for custom provider %q", modelName, provider.ID)
+		return nil, fmt.Errorf("model %q is not configured for custom provider %q", modelName, provider.ID)
 	}
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = provider.BaseURL
 	}
 	isLocal := localInferenceEndpoint(provider, baseURL)
 	if settings.LocalOnly() && !isLocal && provider.ID != localmodel.ProviderID {
-		return nativeExecutorConfiguration{}, errLocalInference
+		return nil, errLocalInference
 	}
 	if provider.ID == localmodel.ProviderID {
 		client, err := localmodel.NewClientFromChatCompletionsURL(baseURL)
 		if err != nil {
-			return nativeExecutorConfiguration{}, fmt.Errorf("managed local provider endpoint: %w", err)
+			return nil, fmt.Errorf("managed local provider endpoint: %w", err)
 		}
 		if localmodel.ManagedRuntimeStopped(client.BaseURL()) {
-			return nativeExecutorConfiguration{}, errors.New("the app-owned Ollama runtime is stopped; start it in Models under On this computer")
+			return nil, errors.New("the app-owned Ollama runtime is stopped; start it in Models under On this computer")
 		}
 		reviewed, found := localmodel.Resolve(modelName)
 		if !found {
-			return nativeExecutorConfiguration{}, fmt.Errorf("managed local provider model %q is not in Hot Cross Buns's reviewed catalog", modelName)
+			return nil, fmt.Errorf("managed local provider model %q is not in Hot Cross Buns's reviewed catalog", modelName)
 		}
 		if err := requireLocalInferenceEligibility(reviewed, client, provider.ModelDigests[modelName]); err != nil {
-			return nativeExecutorConfiguration{}, err
+			return nil, err
 		}
 	}
 	apiKey := ""
@@ -184,17 +192,17 @@ func newCustomExecutorConfiguration(settings config.Settings, provider config.Cu
 	}}
 	if provider.ID == localmodel.ProviderID {
 		if provider.APIKeyEnv != "" {
-			return nativeExecutorConfiguration{}, fmt.Errorf("managed local provider cannot use a credential environment variable")
+			return nil, fmt.Errorf("managed local provider cannot use a credential environment variable")
 		}
 		endpoint, err := localmodel.LocalURL(baseURL)
 		if err != nil {
-			return nativeExecutorConfiguration{}, err
+			return nil, err
 		}
 		backend.Config.BaseURL = endpoint.String()
 		backend.Config.NativeStructured = true
 		backend.Config.Client, err = localmodel.ChatHTTPClient(endpoint.String(), false)
 		if err != nil {
-			return nativeExecutorConfiguration{}, err
+			return nil, err
 		}
 		if modelName == "qwen3:1.7b" {
 			// Keep the laptop model on its instruction and tool-following path.
@@ -209,25 +217,25 @@ func newCustomExecutorConfiguration(settings config.Settings, provider config.Cu
 		if provider.ModelDigests[modelName] == "" {
 			root, err := state.ResolveDir("")
 			if err != nil {
-				return nativeExecutorConfiguration{}, err
+				return nil, err
 			}
 			receipt, err := localmodel.NewSelectionReceipts(root).Read()
 			if err != nil {
-				return nativeExecutorConfiguration{}, fmt.Errorf("local selection receipt is unavailable; inspect and repair explicitly")
+				return nil, fmt.Errorf("local selection receipt is unavailable; inspect and repair explicitly")
 			}
 			if receipt != nil && receipt.Tag == modelName && receipt.Endpoint == strings.TrimSuffix(endpoint.String(), "/v1/chat/completions") {
-				return nativeExecutorConfiguration{}, fmt.Errorf("native local digest binding is missing; review and select this model again")
+				return nil, fmt.Errorf("native local digest binding is missing; review and select this model again")
 			}
 		}
 		var localBackend agent.Model = localmodel.TextOnlyModel{Backend: backend}
 		if digest := provider.ModelDigests[modelName]; digest != "" {
 			client, err := localmodel.NewClientFromChatCompletionsURL(endpoint.String())
 			if err != nil {
-				return nativeExecutorConfiguration{}, err
+				return nil, err
 			}
 			localBackend = localmodel.DigestCheckedModel{Backend: localBackend, Client: client, Tag: modelName, Digest: digest}
 		}
-		return executorConfigurationWithExtensions(localBackend, settings, provider.ID+"/"+modelName)
+		return localBackend, nil
 	}
 	if isLocal && (settings.LocalOnly() || provider.SelfHosted || strings.HasSuffix(baseURL, "/chat/completions")) {
 		backend.Config.NativeStructured = provider.NativeStructured
@@ -236,17 +244,17 @@ func newCustomExecutorConfiguration(settings config.Settings, provider config.Cu
 			endpoint, err = localmodel.SelfHostedURL(baseURL)
 		}
 		if err != nil {
-			return nativeExecutorConfiguration{}, err
+			return nil, err
 		}
 		backend.Config.BaseURL = endpoint.String()
 		backend.Config.Client, err = localmodel.ChatHTTPClient(endpoint.String(), provider.SelfHosted && baseURL == provider.BaseURL)
 		if err != nil {
-			return nativeExecutorConfiguration{}, err
+			return nil, err
 		}
 	} else {
 		backend.Config.Client = &http.Client{Transport: inferenceTransport{}, Timeout: 5 * time.Minute}
 	}
-	return executorConfigurationWithExtensions(backend, settings, provider.ID+"/"+modelName)
+	return backend, nil
 }
 
 func executorConfigurationWithExtensions(backend agent.Model, settings config.Settings, labels ...string) (nativeExecutorConfiguration, error) {

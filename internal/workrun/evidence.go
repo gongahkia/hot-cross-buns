@@ -447,7 +447,6 @@ func (t cataloguedTool) selectedInputResult(locator string, result agent.ToolRes
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	envelope["evidence"], _ = json.Marshal(entry)
 	envelope["evidence_references"], _ = json.Marshal(evidenceReferences(entry))
 	data, err := json.Marshal(envelope)
 	result.Content = string(data)

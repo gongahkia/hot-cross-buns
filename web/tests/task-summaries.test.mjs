@@ -75,6 +75,19 @@ test('new activity and pending plans never reuse steps or a summary from an earl
   assert.equal(taskSummaries(host)[0].active, false);
 });
 
+test('a failed Work run exposes its own public reason alongside successful tools', () => {
+  const owner = { state: { conversation_id: 'work', dialogue_task: { summary: 'An older outcome' },
+    messages: [{ activity: { ...finished, state: 'failed' }, text: 'The model connection failed after reading the file.' }],
+  } };
+  const host = fixture([owner]);
+  const [failure] = taskSummaries(host);
+  assert.equal(failure.state, 'failed');
+  assert.equal(failure.error, 'The model connection failed after reading the file.');
+  assert.equal(failure.steps[0].state, 'completed');
+  owner.state.running = true;
+  assert.equal(taskSummaries(host)[0].error, undefined);
+});
+
 test('open completed task conversations remain inspectable under the robot without becoming active agents', () => {
   const parent={state:{conversation_id:'main'}};
   const child={closed:false,state:{conversation_id:'research',title:'Report',dialogue_task:{parent_id:'main',task_emoji:'🥧'},messages:[{text:'A result',activity:finished}]}};

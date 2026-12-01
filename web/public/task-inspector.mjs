@@ -162,7 +162,22 @@ export function taskInspector({ openChat, openOutput, description = '', title: h
 
 function disclosureIcon() { const node = icon('chevron-right'); node.classList.add('disclosure-icon'); return node; }
 
-export function composerProgress() {
+export function composerTask(tasks, state) {
+  const candidates = tasks.filter(task => task.current || task.parent && task.parent === state.conversation_id);
+  const active = candidates.find(task => task.active && task.current) || candidates.find(task => task.active);
+  if (active) return active;
+  const retained = candidates.find(task => task.current) || candidates[0];
+  const turn = state.dialogue?.at(-1);
+  const turnTime = Date.parse(turn?.created_at);
+  const workTime = Date.parse(retained?.finished_at || retained?.started_at) || 0;
+  if (!Number.isFinite(turnTime) || turnTime <= workTime || retained?.state === 'queued') return retained;
+  if (turn.state === 'failed' && turn.issue) return {
+    id: state.conversation_id, dialogue_id: turn.id, state: 'failed', error: turn.issue,
+    started_at: turn.created_at, finished_at: turn.updated_at,
+  };
+}
+
+export function composerProgress({ openFailure } = {}) {
   const root = element('details', undefined, 'composer-progress'); root.hidden = true;
   const summary = element('summary');
   const mark = element('span', undefined, 'task-check'); mark.setAttribute('aria-hidden', 'true');
@@ -178,18 +193,19 @@ export function composerProgress() {
     connected = options.connected !== false; latest = task;
     root.hidden = !task;
     if (!task) { stepRows.clear(); key = ''; rendering = ''; wasActive = false; body.replaceChildren(); return; }
-    const next = task.id + ':' + (task.started_at || 'pending');
-    if (next !== key) { stepRows.clear(); key = next; root.open = !!task.active; }
-    if (wasActive && !task.active) root.open = false;
-    wasActive = !!task.active;
     const state = !connected ? 'disconnected' : task.state;
+    const next = (task.dialogue_id || task.id) + ':' + (task.started_at || 'pending');
+    if (next !== key) { stepRows.clear(); key = next; root.open = !!task.active || state === 'failed'; }
+    if (wasActive && !task.active) root.open = state === 'failed';
+    wasActive = !!task.active;
     root.dataset.state = state;
     const current = groupedSteps(task.steps).findLast(step => step.state === 'running');
-    label.textContent = state === 'running' ? current?.text || (current?.tool && activityEntryLabel(current)) || 'Working on it' : labels[state] || 'Working on it';
+    label.textContent = state === 'failed' ? task.dialogue_id ? 'Message failed' : 'Work failed'
+      : state === 'running' ? current?.text || (current?.tool && activityEntryLabel(current)) || 'Working on it' : labels[state] || 'Working on it';
     setIcon(mark, stepIcon(current, state));
     summary.querySelector(".brand-mark")?.remove();
     if (current?.brand) label.before(brandIcon(current.brand, "workflow"));
-    const contentKey = JSON.stringify([task.steps, task.plans, state, task.active]);
+    const contentKey = JSON.stringify([next, task.steps, task.plans, state, task.active, task.error]);
     if (contentKey !== rendering) {
       rendering = contentKey;
       const focused = body.contains(document.activeElement) ? document.activeElement : null;
@@ -204,7 +220,19 @@ export function composerProgress() {
         const dot = element('span', undefined, 'task-check'); dot.append(icon('circle-dashed')); dot.setAttribute('aria-hidden', 'true');
         item.append(dot, element('span', text), element('span', 'Proposed', 'sr-only')); list.append(item);
       }
-      body.replaceChildren(list);
+      const contents = [];
+      if (state === 'failed') {
+        const failure = element('div', undefined, 'progress-failure');
+        failure.append(element('p', task.error || 'Work failed before a reason was saved.', 'issue'));
+        if (openFailure) {
+          const inspect = element('button', task.dialogue_id ? 'Show message' : 'View task details', 'quiet');
+          inspect.type = 'button'; inspect.addEventListener('click', () => openFailure(task));
+          failure.append(inspect);
+        }
+        contents.push(failure);
+      }
+      if (list.childNodes.length) contents.push(list);
+      body.replaceChildren(...contents);
       if (!list.childNodes.length && state === 'waiting') body.append(element('p', 'Your review is needed in the conversation.', 'hint'));
       if (focused?.isConnected) focused.focus({ preventScroll: true });
 

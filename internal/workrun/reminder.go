@@ -132,14 +132,7 @@ func ParseOneTimeReminder(text string, reference time.Time, defaultZone string) 
 			return result, errors.New("Choose a valid reminder date."), true
 		}
 	}
-	clock = strings.ToUpper(strings.ReplaceAll(clock, " ", ""))
-	var minute time.Time
-	for _, layout := range []string{"15:04", "3:04PM", "3PM"} {
-		minute, err = time.Parse(layout, clock)
-		if err == nil {
-			break
-		}
-	}
+	minute, err := parseWallClock(clock)
 	if err != nil {
 		return result, errors.New("Choose a valid reminder time, such as 19:20 or 7:20 PM."), true
 	}
@@ -162,4 +155,16 @@ func ParseOneTimeReminder(text string, reference time.Time, defaultZone string) 
 	}
 	result.At = at
 	return result, nil, true
+}
+
+func parseWallClock(clock string) (time.Time, error) {
+	clock = strings.ToUpper(strings.ReplaceAll(clock, " ", ""))
+	var err error
+	for _, layout := range []string{"15:04", "3:04PM", "3PM"} {
+		var minute time.Time
+		if minute, err = time.Parse(layout, clock); err == nil {
+			return minute, nil
+		}
+	}
+	return time.Time{}, err
 }

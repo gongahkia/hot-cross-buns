@@ -38,6 +38,7 @@ type Trace struct {
 	State       string     `json:"state"`
 	Entries     []Entry    `json:"entries"`
 	Truncated   bool       `json:"truncated,omitempty"`
+	Compacting  bool       `json:"compacting,omitempty"`
 	textIndex   int
 	textBytes   int
 	detailBytes int
@@ -90,6 +91,11 @@ func (t *Trace) Record(event agent.Event) {
 		at = time.Now()
 	}
 	switch event.Kind {
+	case agent.EventContextCompactionStarted:
+		t.closeText(at)
+		t.Compacting = true
+	case agent.EventContextRejected:
+		t.Compacting = false
 	case agent.EventModelAttemptStarted, agent.EventTurnStarted:
 		t.closeText(at)
 	case agent.EventTextDelta, agent.EventText:
@@ -169,6 +175,7 @@ func (t *Trace) Record(event agent.Event) {
 		t.closeText(at)
 		label := "Applied your guidance"
 		if event.Kind == agent.EventContextCompacted {
+			t.Compacting = false
 			label = "Condensed earlier context"
 		}
 		if event.Kind == agent.EventCompletionBlocked {
@@ -204,7 +211,7 @@ func (t *Trace) Finish(at time.Time, state, finalText string) {
 			t.Entries[i].FinishedAt = &at
 		}
 	}
-	t.State, t.FinishedAt = state, &at
+	t.State, t.FinishedAt, t.Compacting = state, &at, false
 }
 
 func (t *Trace) Clone() *Trace {

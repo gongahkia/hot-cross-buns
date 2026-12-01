@@ -204,7 +204,7 @@ const compactedContextPrefix = "Hot Cross Buns compacted context from earlier tu
 
 // CompactContext chooses complete user turns. An assistant tool call and its
 // results cannot straddle the summary boundary. The current user turn is kept.
-func CompactContext(ctx context.Context, model Model, r TurnRequest, task ...string) (TurnRequest, string, error) {
+func CompactContext(ctx context.Context, model Model, r TurnRequest, task string, onStart func()) (TurnRequest, string, error) {
 	p := ContextFor(model)
 	count, limit := p.RequestTokens(r), p.InputLimit()
 	if count <= limit {
@@ -233,13 +233,13 @@ func CompactContext(ctx context.Context, model Model, r TurnRequest, task ...str
 	}
 	recentFor := func(split int) []Message {
 		var recent []Message
-		if len(task) > 0 && task[0] != "" {
+		if task != "" {
 			found := false
 			for _, m := range r.Messages[split:] {
-				found = found || m.Role == RoleUser && m.Content == task[0]
+				found = found || m.Role == RoleUser && m.Content == task
 			}
-			if !found && r.Messages[anchor].Content != task[0] {
-				recent = append(recent, Message{Role: RoleUser, Content: "Current user task, preserved verbatim:\n" + task[0]})
+			if !found && r.Messages[anchor].Content != task {
+				recent = append(recent, Message{Role: RoleUser, Content: "Current user task, preserved verbatim:\n" + task})
 			}
 		}
 		if anchor < split {
@@ -266,6 +266,9 @@ func CompactContext(ctx context.Context, model Model, r TurnRequest, task ...str
 	}
 	if split == 0 {
 		return r, "", contextLimitError{"selected model context cannot be compacted without losing the current task", ContextBounds{count, limit}}
+	}
+	if onStart != nil {
+		onStart()
 	}
 	// Bound each summary call to this deployment's input/output capacity.
 	summaryLimit := min(4096, max(128, (p.InputLimit()-p.RequestTokens(mandatory))/3))

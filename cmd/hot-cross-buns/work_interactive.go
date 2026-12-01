@@ -819,7 +819,11 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 		requestedAt = saved.RequestedAt
 	} else {
 		var paths []string
-		mode, paths, decisionOrigin, decisionReason, err = resolveInteractiveWork(ctx, prompt, options)
+		var toolHint string
+		if dialogue != nil {
+			toolHint = dialogue.WorkToolHint
+		}
+		mode, paths, decisionOrigin, decisionReason, err = resolveInteractiveWork(ctx, prompt, options, toolHint)
 		if err != nil {
 			return workapp.RunResult{Error: err.Error()}
 		}
@@ -876,6 +880,7 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 		OnEvent:                 options.OnEvent, Steering: options.Steering,
 	}
 	if dialogue != nil {
+		request.ToolHint = dialogue.WorkToolHint
 		request.OriginConversationID = options.DialogueParent
 		request.TraceWorkflow = options.DialogueParent + "\x00" + options.DialogueTurn
 		request.TraceParent = telemetry.ID(request.TraceWorkflow, 32)
@@ -1023,7 +1028,7 @@ func interactiveWorkContract(mode action.Mode, paths []string) (artifact.Contrac
 // resolveInteractiveWork spends one model request only when explicit controls
 // and clear language leave the desired output uncertain. A failed classifier
 // degrades to inspection; it cannot select act or connected capabilities.
-func resolveInteractiveWork(ctx context.Context, prompt string, options workapp.RunOptions) (action.Mode, []string, string, string, error) {
+func resolveInteractiveWork(ctx context.Context, prompt string, options workapp.RunOptions, toolHint string) (action.Mode, []string, string, string, error) {
 	if team, _, err := workrun.ParseTeamRequest(prompt); len(team) > 0 || err != nil {
 		if err != nil {
 			return "", nil, "", "", err
@@ -1039,6 +1044,9 @@ func resolveInteractiveWork(ctx context.Context, prompt string, options workapp.
 	}
 	if mode == action.Inspect && workrun.RequestsCalculation(prompt) {
 		return mode, paths, "auto", "The user requested the calculator.", nil
+	}
+	if mode == action.Inspect && toolHint != "" && workrun.ValidWorkToolHint(toolHint) {
+		return mode, paths, "model", "The conversation routed a read-only tool for this request.", nil
 	}
 	if !ambiguousInteractivePrompt(prompt, options) {
 		origin := "auto"
@@ -1208,7 +1216,7 @@ func containsAny(value string, needles ...string) bool {
 func namedArtifactPaths(prompt string) []string {
 	var paths []string
 	var seeking, source, afterName, list, destination bool
-	var previous string
+	var previous, penultimate string
 	for _, field := range strings.Fields(prompt) {
 		candidate := strings.Trim(field, "`'\".,:;()[]{}")
 		word := strings.ToLower(candidate)
@@ -1223,7 +1231,11 @@ func namedArtifactPaths(prompt string) []string {
 			}
 		case "from", "use", "using", "existing", "input", "source", "about", "of", "based":
 			source, afterName, list = true, false, false
-		case "cite", "read", "reference", "inspect", "compare", "mention", "explain", "check", "see", "tell", "verify", "review", "attach", "include", "optional", "optionally":
+		case "review":
+			if previous != "for" && !(penultimate == "for" && (previous == "my" || previous == "your")) {
+				seeking, afterName, list = false, false, false
+			}
+		case "cite", "read", "reference", "inspect", "compare", "mention", "explain", "check", "see", "tell", "verify", "attach", "include", "optional", "optionally":
 			seeking, afterName, list = false, false, false
 		}
 		switch strings.ToLower(filepath.Ext(word)) {
@@ -1250,7 +1262,7 @@ func namedArtifactPaths(prompt string) []string {
 		if strings.HasSuffix(field, ".") || strings.HasSuffix(field, ";") || strings.HasSuffix(field, "?") || strings.HasSuffix(field, "!") {
 			seeking, afterName, list = false, false, false
 		}
-		previous = word
+		penultimate, previous = previous, word
 		destination = slices.Contains([]string{"as", "in", "to", "into", "called", "named"}, word)
 	}
 	return paths

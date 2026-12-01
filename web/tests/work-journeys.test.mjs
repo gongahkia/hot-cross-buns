@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
 import { parseUnifiedDiff } from '../public/unified-diff.mjs';
-import { journeyPrompts, workJourneyFixture } from './work-journey-fixture.mjs';
+import { journeyPrompts, scheduleCorrection, workJourneyFixture } from './work-journey-fixture.mjs';
 import { fixture } from './fixture.mjs';
 
 async function events(app) {
@@ -58,6 +58,95 @@ function send(app, context, text) {
   return action(app,{op:'send',context,id:randomUUID(),text,files:[]});
 }
 
+function routeWork(tool) {
+  return {role:'assistant',content:JSON.stringify({kind:'work',text:'',tool})};
+}
+
+async function finishedJourney(app, live, text) {
+  const done = await live.until(s => !s.state?.running && s.state?.messages?.some(m => m.text?.includes(text) || m.activity?.state === 'failed'), text);
+  const message = done.state.messages.find(m => m.text?.includes(text));
+  assert.ok(message,JSON.stringify(done.state.messages.slice(-3).map(m=>m.text)));
+  const bundle = message.bundle || done.state.latestBundle;
+  assert.ok(bundle?.Path);
+  const trace = JSON.parse(await readFile(join(app.traceDirectory,bundle.Path.split('/').at(-1),'trace.json'),'utf8'));
+  return {state:done.state,context:done.context,bundle,spans:trace.spans};
+}
+
+test('schedule recovery journey applies a late correction before drafting', {timeout:50000}, async () => {
+  const ready = Promise.withResolvers(), resume = Promise.withResolvers();
+  const app = await workJourneyFixture({scheduleHold:{ready:ready.resolve,resume:resume.promise}});
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s=>s.state?.primary,'initial chat');
+    await action(app,{op:'send',context:initial.context,id:randomUUID(),text:journeyPrompts.scheduleRecovery,files:[],preferSteering:true});
+    const active = await live.until(s=>s.state?.running&&s.control?.stop,'active scheduling run');
+    await Promise.race([ready.promise,new Promise((_,reject)=>AbortSignal.timeout(18000).addEventListener('abort',()=>reject(new Error('Both schedule inputs were not read')),{once:true}))]);
+    await action(app,{op:'send',context:active.context,id:randomUUID(),text:scheduleCorrection,files:[],preferSteering:true});
+    const guided = await live.until(s=>s.state?.dialogue?.some(turn=>turn.text===scheduleCorrection&&turn.state==='guided'),'correction steered');
+    assert.equal(guided.control.stop,active.control.stop);
+    resume.resolve();
+    const done = await finishedJourney(app,live,'Corrected meeting draft ready for review.');
+    const draft = await (await action(app,{op:'download',context:done.context,ref:{kind:'output',bundle:done.bundle.Path,path:'meeting.md'}})).text();
+    assert.match(draft,/14:25:00\+08:00\/2033-11-03T14:45:00\+08:00/);
+    assert.doesNotMatch(draft,/13:30–13:50/);
+    assert.equal(done.spans.filter(s=>s.name==='tool/check_availability'&&s.outcome==='completed').length,1);
+    assert.equal(done.spans.filter(s=>s.name==='tool/write_artifact'&&s.outcome==='completed').length,1);
+    assert.equal(done.spans.filter(s=>s.name==='approval').length,0);
+  } finally {
+    resume.resolve();
+    live?.close();
+    await app.close();
+  }
+});
+
+for (const recovery of [false,true]) test(`document recovery journey ${recovery?'repairs a missing companion once':'accepts complete outputs on the first pass'}`, {timeout:45000}, async () => {
+  const app = await workJourneyFixture();
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s=>s.state?.primary,'initial chat');
+    await send(app,initial.context,recovery?journeyPrompts.artifactRecovery:journeyPrompts.artifactDirect);
+    const done = await finishedJourney(app,live,'Verified workbook and exceptions note are ready.');
+    const ref = path=>({kind:'output',bundle:done.bundle.Path,path});
+    const workbook = await (await action(app,{op:'file-view',context:done.context,ref:ref('handover.xlsx')})).json();
+    const note = await (await action(app,{op:'download',context:done.context,ref:ref('exceptions.md')})).text();
+    assert.deepEqual(workbook.sheets,['Fees']);
+    assert.deepEqual(workbook.rows,[['Source','Posted total'],['charges.csv','26.5']]);
+    assert.match(note,/26\.50.*brief\.pdf page 2.*Second page/s);
+    assert.equal(done.spans.filter(s=>s.name==='completion_blocked').length,recovery?1:0);
+    assert.equal(done.spans.filter(s=>s.name==='tool/work_write_workbook'&&s.outcome==='completed').length,1);
+    const messages = app.payloads.flatMap(value=>value.messages);
+    assert.equal(messages.some(m=>m.role==='user'&&m.content.includes('exceptions.md failed')&&m.content.includes('useful authorized recovery step')),recovery);
+    assert.ok(!done.spans.some(s=>s.name==='tool/delegate_agents'));
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
+test('specialist recovery journey retains an independently verified patch', {timeout:45000}, async () => {
+  const app = await workJourneyFixture();
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s=>s.state?.primary,'initial chat');
+    await send(app,initial.context,journeyPrompts.handoffRecovery);
+    const done = await finishedJourney(app,live,'Verified specialist patch ready for review.');
+    const patch = done.bundle.Artifacts.find(file=>file.Path.endsWith('.patch'));
+    assert.ok(patch);
+    const candidate = await (await action(app,{op:'download',context:done.context,ref:{kind:'output',bundle:done.bundle.Path,path:patch.Path}})).text();
+    assert.match(candidate,/^\+export const greet = \(\) => "hello";$/m);
+    assert.equal(await readFile(join(app.workspace,'greeting.js'),'utf8'),'export const greet = () => "hi";\n');
+    assert.ok(done.spans.some(s=>s.name==='tool/run_command'&&s.task&&s.outcome==='completed'));
+    assert.equal(done.spans.filter(s=>s.name==='completion_blocked').length,1);
+    assert.equal(done.spans.filter(s=>s.name==='tool/delegate_agents').length,1);
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
+
 test('compact chat totals selected table rows with native evidence', {timeout:45000}, async () => {
   const app = await fixture({contextWindow:16384,introductionStatus:'skipped',inlineWork:true,
     settings:{inference_mode:'local_only'},respond(request,{classification,decision}) {
@@ -101,6 +190,72 @@ test('compact chat totals selected table rows with native evidence', {timeout:45
 });
 
 for (const contextWindow of [16384, 131072]) {
+  test(`natural availability checks use the full corrected slot on a ${contextWindow} context profile`, {timeout:45000}, async () => {
+    const requests = [];
+    const routedRequests = [];
+    const original = 'Will my proposed call from 10:20 to 10:40 run into the appointment from 10:00 to 10:20 on 2033-11-04 in Singapore?';
+    const correction = 'The earlier appointment actually moved to 10:30 to 10:35.';
+    const missing = 'Will those two calls run into each other? I need to send you the details for these different calls.';
+    const app = await fixture({contextWindow, introductionStatus:'skipped', inlineWork:true,nativeStructured:true,
+      respond(request, {system,classification,decision,routed}) {
+        if (decision) {
+          const message = routed.message;
+          routedRequests.push(message);
+          if (message === missing) {
+            const text = 'Which date, timezone, and times should I compare?';
+            return {role:'assistant', content:JSON.stringify({kind:'clarify',text})};
+          }
+          return routeWork('check_availability');
+        }
+        assert.ok(!classification, 'the read hint needed another classification call');
+        assert.ok(request.tools?.some(tool => tool.function.name === 'check_availability'));
+        const currentIndex = request.messages.findLastIndex(message => message.role === 'user');
+        const current = request.messages[currentIndex].content;
+        const corrected = current.includes(correction);
+        if (corrected) assert.ok(system.includes(original) || request.messages.slice(0,currentIndex).some(message=>message.content.includes(original)), 'lost the previous slot');
+        const receipt = request.messages.slice(currentIndex+1).find(message=>message.role==='tool'&&message.tool_call_id===(corrected?'corrected-slot':'initial-slot'));
+        if (receipt) {
+          const result = JSON.parse(receipt.content);
+          assert.ok(result.ok);
+          assert.deepEqual(result.result.conflicts,corrected?[0]:[]);
+          return {role:'assistant',content:corrected?'The slot overlaps these busy times.':'The slot does not overlap the supplied busy block.'};
+        }
+        const toTimestamp = time => `2033-11-04T${time}:00+08:00`;
+        const args = {
+          proposed_start:toTimestamp('10:20'), proposed_end:toTimestamp('10:40'),
+          busy:[{start:toTimestamp(corrected?'10:30':'10:00'), end:toTimestamp(corrected?'10:35':'10:20')}],
+        };
+        requests.push(args);
+        return {role:'assistant',tool_calls:[{id:corrected?'corrected-slot':'initial-slot',
+          type:'function',function:{name:'check_availability',arguments:JSON.stringify(args)}}]};
+      },
+    });
+    let live;
+    try {
+      live = await events(app);
+      const {context} = await live.until(s=>s.state?.primary,'initial chat');
+      await send(app,context,original);
+      const first = await finishedJourney(app,live,'does not overlap the supplied busy block');
+      await send(app,first.context,correction);
+      const second = await finishedJourney(app,live,'overlaps these busy times');
+      for (const run of [first,second]) {
+        assert.equal(run.spans.filter(span=>span.name==='model_attempt').length,2);
+        assert.equal(run.spans.filter(span=>span.name==='tool/check_availability'&&span.outcome==='completed').length,1);
+        assert.equal(run.spans.filter(span=>span.name==='approval').length,0);
+      }
+      assert.equal(requests.length,2);
+      assert.equal(requests[1].proposed_end,'2033-11-04T10:40:00+08:00');
+      assert.equal(requests[1].busy[0].start,'2033-11-04T10:30:00+08:00');
+      await send(app,second.context,missing);
+      await live.until(s=>!s.state?.running && s.state?.dialogue?.some(m=>m.response?.includes('Which date, timezone, and times should I compare?')),'requested missing inputs');
+      assert.equal(requests.length,2);
+      assert.deepEqual(routedRequests,[original,correction,missing]);
+    } finally {
+      live?.close();
+      await app.close();
+    }
+  });
+
   test(`explicit calculation uses native tools on a ${contextWindow} context profile`, {timeout:45000}, async () => {
     const actual = [];
     const app = await fixture({contextWindow, introductionStatus:'skipped', inlineWork:true,
@@ -115,16 +270,14 @@ for (const contextWindow of [16384, 131072]) {
           actual.push(output.result);
           return {role:'assistant', content:output.result.overlaps ? 'The visit overlaps.' : 'The corrected intervals do not overlap.'};
         }
-        const focused = contextWindow === 16384;
-        const name = focused ? 'calculate_overlap' : 'calculate';
+        const name = 'calculate';
         assert.ok(request.tools.some(tool => tool.function.name === name), 'calculator unavailable at startup');
         const corrected = request.messages[current].content.includes('11:30');
         const proposed = '2031-09-21T09:30:00+05:30';
         const otherStart = corrected ? '2031-09-21T11:30:00+05:30' : '2031-09-21T09:00:00+05:30';
         const otherEnd = corrected ? '2031-09-21T12:00:00+05:30' : '2031-09-21T10:00:00+05:30';
         return {role:'assistant', tool_calls:[{id:corrected ? 'corrected' : 'original',type:'function',function:{
-          name,arguments:JSON.stringify(focused ? {proposed,reference_start:otherStart,reference_end:otherEnd} :
-            {operation:'overlap',start:proposed,other_start:otherStart,other_end:otherEnd}),
+          name,arguments:JSON.stringify({operation:'overlap',start:proposed,other_start:otherStart,other_end:otherEnd}),
         }}]};
       },
     });
@@ -144,6 +297,46 @@ for (const contextWindow of [16384, 131072]) {
     }
   });
 }
+
+test('shared routing answers ordinary chat and prioritizes a local source read', {timeout:45000}, async () => {
+  const routes = [];
+  const greeting = 'Hi, could you suggest a friendly opening for a message to my neighbor?';
+  const read = 'What notice does the renewal memo give tenants?';
+  const app = await fixture({contextWindow:16384, introductionStatus:'skipped', inlineWork:true,nativeStructured:true,
+    prepareWorkspace:workspace=>writeFile(join(workspace,'terms.txt'),'Tenants must give 45 days of notice.'),
+    respond(request, {decision,classification,system,routed}) {
+      if (decision) {
+        const message = routed.message;
+        routes.push(message);
+        const reply = {kind:'reply',text:'Hi! I hope your week is going well.'};
+        return message===greeting?{role:'assistant',content:JSON.stringify(reply)}:routeWork('read_file');
+      }
+      assert.ok(!classification);
+      const result = request.messages.findLast(message=>message.role==='tool' && message.tool_call_id==='terms');
+      if (result) {
+        assert.match(result.content,/45 days/);
+        return {role:'assistant',content:'The renewal memo gives tenants 45 days.'};
+      }
+      assert.ok(request.tools.some(tool=>tool.function.name==='read_file'));
+      return {role:'assistant',tool_calls:[{id:'terms',type:'function',function:{name:'read_file',arguments:'{"path":"source/terms.txt"}'}}]};
+    },
+  });
+  let live;
+  try {
+    live = await events(app);
+    const {context} = await live.until(s=>s.state?.primary,'initial chat');
+    await send(app,context,greeting);
+    const answer = await live.until(s=>!s.state?.running && s.state?.dialogue?.some(m=>m.response?.includes('I hope your week is going well')),'ordinary chat');
+    assert.ok(!answer.state.latestBundle);
+    await send(app,answer.context,read);
+    const done = await finishedJourney(app,live,'The renewal memo gives tenants 45 days.');
+    assert.equal(done.spans.filter(span=>span.name==='tool/read_file'&&span.outcome==='completed').length,1);
+    assert.deepEqual(routes,[greeting,read]);
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});
 
 test('an explicit team starts two assigned specialists before the manager', {timeout:45000}, async () => {
   const app = await fixture({
@@ -214,13 +407,18 @@ test('foreground Work stages a source-grounded JSON extraction',{timeout:45000},
 });
 
 test('ordinary chat reconciles selected exports through the compact Work surface',{timeout:45000},async () => {
+  let routingCalls = 0;
   const app = await fixture({
     inlineWork:true,
     chatCount:1,
     introductionStatus:'skipped',
     contextWindow:16384,
     settings:{inference_mode:'local_only'},
-    respond(request) {
+    respond(request, {decision}) {
+      if (decision) {
+        routingCalls++;
+        return {role:'assistant',content:JSON.stringify({kind:'reply',text:'I will reconcile them.'})};
+      }
       if (!request.tools?.length) return undefined;
       const names = request.tools.map(tool => tool.function.name);
       assert.ok(names.includes('inspect_table'));
@@ -259,12 +457,13 @@ test('ordinary chat reconciles selected exports through the compact Work surface
       ({ uploads } = await response.json());
     }
     assert.equal(uploads.length,2);
-    await action(app,{op:'send',context,id:randomUUID(),files:uploads.map(file=>file.id),
-      text:'Reconcile these exports by reference and amount. Produce checked.xlsx and exceptions.md.'});
-    const done = await live.until(s => !s.state?.running && s.state?.messages.some(m =>
+    const text = 'Reconcile these exports by reference and amount. Produce checked.xlsx and exceptions.md.';
+    await action(app,{op:'send',context,id:randomUUID(),files:uploads.map(file=>file.id),text});
+    const done = await live.until(s => s.state?.dialogue?.some(turn=>turn.text===text && turn.state==='failed') || !s.state?.running && s.state?.messages.some(m =>
       m.activity?.state==='failed' || m.text?.startsWith('Both exports reconciled.') && (m.bundle || s.state.latestBundle)?.Artifacts?.length===2), 'reconciled exports');
     const message = done.state.messages.find(m => m.text?.startsWith('Both exports reconciled.'));
-    assert.ok(message,JSON.stringify(done.state.messages.slice(-3).map(m=>m.text)));
+    assert.ok(message,JSON.stringify({messages:done.state.messages.slice(-3).map(m=>m.text),dialogue:done.state.dialogue?.at(-1)?.issue,
+      toolResults:app.payloads.slice(-2).map(p=>p.messages.filter(m=>m.role==='tool').map(m=>[m.tool_call_id,m.content.slice(0,350)]))}));
     const bundle = message.bundle || done.state.latestBundle;
     const ref = path => ({kind:'output',bundle:bundle.Path,path});
     const view = await (await action(app,{op:'file-view',context:done.context,ref:ref('checked.xlsx')})).json();
@@ -275,6 +474,7 @@ test('ordinary chat reconciles selected exports through the compact Work surface
     const exchanges = app.payloads.filter(payload => payload.tools?.length)
       .map(payload => payload.messages.at(-1)?.tool_call_id ?? null);
     assert.deepEqual(exchanges, [null, 'left', 'right', 'compare']);
+    assert.equal(routingCalls,0);
     assert.ok(app.payloads.every(payload => !payload.messages.some(message => message.tool_calls?.some(call=>call.function.name==='discover_tools'))));
   } finally {
     live?.close();

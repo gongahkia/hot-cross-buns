@@ -483,7 +483,8 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		tableRoots = append(tableRoots, workspace.NamedRoot{Name: "previous", Root: previousRoot})
 	}
 	tableReader := tools.InspectTable{Root: work.Source, NamedRoots: tableRoots, InputFiles: selectedInputs}
-	surface = append(surface, tools.ExtractDocument{Root: work.Source, InputFiles: selectedInputs}, tableReader, tools.SumTable{InspectTable: tableReader}, tools.Calculate{}, tools.CalculateOverlap{})
+	surface = append(surface, tools.ExtractDocument{Root: work.Source, InputFiles: selectedInputs}, tableReader,
+		tools.SumTable{InspectTable: tableReader}, tools.Calculate{}, tools.CalculateOverlap{}, tools.CheckAvailability{})
 	knowledgeStore, err := knowledge.Open(request.StateDir)
 	if err != nil {
 		return outcome, fmt.Errorf("open personal knowledge: %w", err)
@@ -716,8 +717,8 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	var knowledgeEvidenceErr error
 	var recovery failureRecovery
 	emit := func(event agent.Event) {
-		if event.Kind == agent.EventToolFinished && event.ToolError != "" {
-			recovery.record()
+		if request.ForegroundApp && event.Kind == agent.EventToolFinished {
+			recovery.observeTool(event)
 		}
 		eventMu.Lock()
 		defer eventMu.Unlock()
@@ -838,8 +839,8 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		}
 	}
 	delegationSurface, closeSpecialists, err := e.subagentTools(ctx, request, work, previousRoot, team, emit, func(record orchestrator.Record) {
-		if record.Status == "failed" {
-			recovery.record()
+		if request.ForegroundApp && record.Status == "failed" {
+			recovery.recordSpecialistFailure()
 		}
 		stateMu.Lock()
 		defer stateMu.Unlock()
@@ -966,8 +967,11 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		check = recovery.completion(check)
 	}
 	beforeCompactionRefs, beforeCompactionOverflow := retainedKnowledgeReferences(initial)
-	initial, summary, compacted, compactErr := compactRetainedContext(ctx, e.Model, initial)
+	initial, summary, compacted, compactErr := compactRetainedContext(ctx, e.Model, initial, func() {
+		emit(agent.Event{Kind: agent.EventContextCompactionStarted, At: now()})
+	})
 	if compactErr != nil {
+		emit(agent.Event{Kind: agent.EventContextRejected, At: now(), Failure: agent.DescribeFailure(compactErr)})
 		return outcome, compactErr
 	}
 	if compacted {

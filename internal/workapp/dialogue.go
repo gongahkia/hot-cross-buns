@@ -20,6 +20,7 @@ import (
 // ConversationInput is the immutable envelope captured by admission. Public
 // conversation text is context, never replay, tool results or approval grants.
 type ConversationInput struct {
+	WorkToolHint     string                        `json:"-"`
 	TurnID           string                        `json:"-"`
 	PreferSteering   bool                          `json:"prefer_steering,omitempty"`
 	ConversationID   string                        `json:"conversation_id,omitempty"`

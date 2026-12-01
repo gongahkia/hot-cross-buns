@@ -31,6 +31,8 @@ func workProgress(event agent.Event) string {
 		return "Waiting for your approval"
 	case agent.EventSteeringApplied:
 		return "Applying your updated direction"
+	case agent.EventContextCompactionStarted:
+		return "Compacting context"
 	case agent.EventContextCompacted:
 		return "Continuing with retained task context"
 	case agent.EventRunFinished:

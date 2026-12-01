@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -77,15 +76,8 @@ func (g GenerateContent) Complete(ctx context.Context, turn agent.TurnRequest) (
 }
 
 func retryDelay(header http.Header, contents []byte) time.Duration {
-	if value := strings.TrimSpace(header.Get("Retry-After")); value != "" {
-		if seconds, err := strconv.ParseFloat(value, 64); err == nil && seconds > 0 {
-			return time.Duration(seconds * float64(time.Second))
-		}
-		if at, err := http.ParseTime(value); err == nil {
-			if delay := time.Until(at); delay > 0 {
-				return delay
-			}
-		}
+	if delay := providerhttp.RetryAfter(header, time.Now()); delay > 0 {
+		return delay
 	}
 	const hint = "Please retry in "
 	text := string(contents)

@@ -209,10 +209,17 @@ func TestAutomaticKnowledgeReferencesSurviveCompactionAndAnotherContinuation(t *
 		t.Fatal(err)
 	}
 	summaries, runs := 0, 0
+	compacting := false
 	service.Executor.Model = researchModel(func(request agent.TurnRequest) (agent.Turn, error) {
 		if strings.Contains(request.System, "compact older context") {
+			if !compacting {
+				t.Fatal("retained compaction requested a summary before publishing activity")
+			}
 			summaries++
 			return agent.Turn{Text: "An earlier task and long notes were inspected."}, nil
+		}
+		if compacting {
+			t.Fatal("retained compaction remained active when Work resumed")
 		}
 		runs++
 		if !strings.Contains(request.System, "The deadline is Wednesday.") {
@@ -221,6 +228,14 @@ func TestAutomaticKnowledgeReferencesSurviveCompactionAndAnotherContinuation(t *
 		return agent.Turn{Text: "The current saved deadline is supplied."}, nil
 	})
 	r := Request{RunID: "work-refresh-compacted", ConversationID: first.ConversationID, SourcePath: source, Objective: "Continue.", Mode: action.Inspect, Contract: artifact.InspectionContract(), MaxSteps: 2}
+	r.OnEvent = func(event agent.Event) {
+		switch event.Kind {
+		case agent.EventContextCompactionStarted:
+			compacting = true
+		case agent.EventContextCompacted:
+			compacting = false
+		}
+	}
 	second, err := service.Execute(context.Background(), r)
 	if err != nil {
 		t.Fatal(err)
@@ -319,9 +334,16 @@ func TestWithinRunCompactionRetainsDependenciesOfEarlierKnowledgeReads(t *testin
 		ids = append(ids, note.ID)
 	}
 	calls, compactions := 0, 0
+	compacting := false
 	model := agent.WithContextPolicy(researchModel(func(r agent.TurnRequest) (agent.Turn, error) {
 		if strings.Contains(r.System, "compact older context") {
+			if !compacting {
+				t.Fatal("in-run compaction requested a summary before publishing activity")
+			}
 			return agent.Turn{Text: "Earlier knowledge sources were read; do not infer approval."}, nil
+		}
+		if compacting {
+			t.Fatal("in-run compaction remained active when Work resumed")
 		}
 		if calls < len(ids) {
 			id := ids[calls]
@@ -332,7 +354,11 @@ func TestWithinRunCompactionRetainsDependenciesOfEarlierKnowledgeReads(t *testin
 	}), agent.ContextPolicy{Window: 131072, OutputReserve: 4096})
 	service := Service{Executor: Executor{Model: model, StateDir: state}}
 	outcome, err := service.Execute(context.Background(), Request{RunID: "work-within-run-summary", SourcePath: source, Objective: "Inspect the saved sources without changing them.", Mode: action.Inspect, Contract: artifact.InspectionContract(), MaxSteps: 6, OnEvent: func(e agent.Event) {
-		if e.Kind == agent.EventContextCompacted {
+		switch e.Kind {
+		case agent.EventContextCompactionStarted:
+			compacting = true
+		case agent.EventContextCompacted:
+			compacting = false
 			compactions++
 		}
 	}})

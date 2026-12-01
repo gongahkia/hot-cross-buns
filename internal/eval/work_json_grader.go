@@ -15,6 +15,9 @@ import (
 
 func validateStructuredGrader(g WorkGrader) error {
 	switch g.Kind {
+	case "work_route":
+		_, err := parseWorkRoute(g.Expected)
+		return err
 	case "tool_call_count":
 		count, err := strconv.Atoi(g.Expected)
 		if err != nil || count < 0 || count > 128 {
@@ -71,6 +74,13 @@ func validateStructuredGrader(g WorkGrader) error {
 		}
 		if _, err := regexp.Compile(g.Expected); err != nil {
 			return fmt.Errorf("invalid file grader regex: %w", err)
+		}
+	case "final_regex":
+		if g.Path != "" || len(g.Expected) == 0 || len(g.Expected) > 1024 {
+			return errors.New("final response grader requires a pattern within 1024 bytes")
+		}
+		if _, err := regexp.Compile(g.Expected); err != nil {
+			return fmt.Errorf("invalid final response regex: %w", err)
 		}
 	case "pptx_slide_contains", "pptx_slide_excludes":
 		index, err := strconv.Atoi(g.Locator)

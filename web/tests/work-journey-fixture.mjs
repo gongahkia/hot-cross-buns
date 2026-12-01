@@ -17,7 +17,13 @@ export const journeyPrompts = {
   coding: 'Fix greeting.js to return hello. Run the coding fixture.',
   interruption: 'Summarize the note. Run the interruption fixture.',
   dispatch: 'Publish the fixture release update. Run the dispatch fixture.',
+  scheduleRecovery: 'Read calendar.md and message.md. Draft a conflict-free 20-minute plan for my review in meeting.md. Run the schedule recovery fixture.',
+  artifactRecovery: 'Read page two of brief.pdf and total posted fees in charges.csv. Produce handover.xlsx and exceptions.md. Run the artifact recovery fixture.',
+  artifactDirect: 'Read page two of brief.pdf and total posted fees in charges.csv. Produce handover.xlsx and exceptions.md. Run the artifact direct fixture.',
+  handoffRecovery: 'Fix greeting.js to return hello, and provide a verified patch for review. Run the handoff recovery fixture.',
 };
+
+export const scheduleCorrection = 'Correction: do not start before 14:25 Singapore time. Keep the meeting 20 minutes long.';
 
 const answer = content => ({role:'assistant', content});
 const call = (id, name, args) => ({
@@ -25,7 +31,7 @@ const call = (id, name, args) => ({
   tool_calls:[{id, type:'function', function:{name, arguments:JSON.stringify(args)}}],
 });
 
-export async function workJourneyFixture(options = {}) {
+export async function workJourneyFixture({scheduleHold, ...options} = {}) {
   return fixture({
     inlineWork:true,
     chatCount:1,
@@ -36,9 +42,18 @@ export async function workJourneyFixture(options = {}) {
         writeFile(join(workspace,'greeting.js'),'export const greet = () => "hi";\n'),
         writeFile(join(workspace,'alpha.txt'),'ALPHA has 12 entries.\n'),
         writeFile(join(workspace,'beta.txt'),'BETA has 34 entries.\n'),
+        writeFile(join(workspace,'calendar.md'),'On 2033-11-03 (UTC+08:00), busy 13:00–13:30 and 14:00–14:25.\n'),
+        writeFile(join(workspace,'message.md'),'Mira can meet for 20 minutes between 13:30 and 15:00 Singapore time.\n'),
+        writeFile(join(workspace,'charges.csv'),'status,fee\nposted,18.25\npending,99.00\nposted,-4.25\nposted,12.50\n'),
       ]);
     },
-    respond(value, {system}) {
+    async respond(value, {system, classification, prompt, decision, routed}) {
+      if (decision && routed?.message === journeyPrompts.scheduleRecovery) {
+        return answer('{"kind":"work","text":"","tool":"check_availability"}');
+      }
+      if (classification && prompt.includes(journeyPrompts.scheduleRecovery)) {
+        return answer('{"mode":"draft"}');
+      }
       if (system.includes('Draft the requested evidence brief.')) {
         return answer(JSON.stringify({sections:[{heading:'Page two',sources:[2]}]}));
       }
@@ -60,6 +75,72 @@ export async function workJourneyFixture(options = {}) {
         const step = steps.find(([id]) => !results.has(id));
         return step ? send(...step) : answer(finish());
       };
+      if (task.includes('schedule recovery fixture')) {
+        const reads = [
+          ['calendar','read_file',{path:'source/calendar.md'}],
+          ['message','read_file',{path:'source/message.md'}],
+        ];
+        const unread = reads.find(([id]) => !results.has(id));
+        if (unread) return send(...unread);
+        if (!results.get('calendar').includes('14:25') || !results.get('message').includes('20 minutes')) {
+          return answer('Scheduling evidence is incomplete.');
+        }
+        if (!messages.some(message => message.role === 'user' && message.content.includes(scheduleCorrection))) {
+          const draft = {path:'meeting.md',content:'Draft 13:30–13:50.'};
+          if (!available.has('write_artifact')) return send('stale','write_artifact',draft);
+          if (scheduleHold) {
+            scheduleHold.ready();
+            await scheduleHold.resume;
+          }
+          return next([['stale','write_artifact',draft]], () => 'Initial meeting draft ready.');
+        }
+        const time = (clock) => `2033-11-03T${clock}:00+08:00`;
+        const proposed = `${time('14:25')}/${time('14:45')}`;
+        if (!results.has('availability')) return send('availability','check_availability',{
+          proposed_start:time('14:25'),duration_minutes:20,
+          busy:[{start:time('13:00'),end:time('13:30')},{start:time('14:00'),end:time('14:25')}],
+        });
+        const receipt = JSON.parse(results.get('availability'));
+        if (!receipt.ok || receipt.result.conflicts.length || receipt.result.busy.length !== 2) return answer('Could not verify availability.');
+        return next([['corrected','write_artifact',{path:'meeting.md',content:`# Meeting draft\n\n${proposed}\n\nMira requested 20 minutes. Checked both calendar blocks. For review.\n`}]], () => 'Corrected meeting draft ready for review.');
+      }
+      if (task.includes('artifact recovery fixture') || task.includes('artifact direct fixture')) {
+        const recovery = task.includes('artifact recovery fixture');
+        if (recovery && !results.has('missing-source')) return send('missing-source','extract_document',{path:'missing.pdf'});
+        if (!results.has('pdf-read')) return send('pdf-read','extract_document',{path:'brief.pdf'});
+        if (!results.has('fee-sum')) return send('fee-sum','sum_table',{path:'source/charges.csv',column:'fee',where:{status:'posted'}});
+        const total = JSON.parse(results.get('fee-sum')).result?.total;
+        if (!results.get('pdf-read').includes('Second page') || !total) return answer('Evidence is incomplete.');
+        if (!results.has('handover-book')) return send('handover-book','work_write_workbook',{path:'handover.xlsx',workbook:{sheets:[{
+          name:'Fees',columns:[{header:'Source'},{header:'Posted total'}],rows:[[{value:'charges.csv'},{value:Number(total)}]],
+        }]}});
+        if (recovery && !results.has('exceptions') && !messages.some(message => message.role === 'user' && message.content.includes('You cannot complete the task yet:'))) {
+          return answer('The workbook is ready.');
+        }
+        return next([['exceptions','write_artifact',{path:'exceptions.md',content:`# Exceptions\n\nPosted total ${total}. A pending fee was excluded. brief.pdf page 2 says “Second page”.\n`}]], () => 'Verified workbook and exceptions note are ready.');
+      }
+      if (task.includes('handoff recovery fixture')) {
+        const patch = 'diff --git a/greeting.js b/greeting.js\n--- a/greeting.js\n+++ b/greeting.js\n@@ -1 +1 @@\n-export const greet = () => "hi";\n+export const greet = () => "hello";\n';
+        if (system.includes('internal Hot Cross Buns Code specialist')) {
+          return next([
+            ['child-read','read_file',{path:'greeting.js'}],
+            ['child-edit','apply_patch',{patch}],
+            ['child-status','git_status',{}],
+            ['child-diff','git_diff',{}],
+            ['child-verify','run_command',{argv:['git','diff','--check']}],
+          ], () => 'Verified a staged greeting.js patch with git diff --check.');
+        }
+        if (!results.has('blocked-attempt')) return send('blocked-attempt','read_file',{path:'source/missing-greeting.js'});
+        if (!messages.some(message => message.role === 'user' && message.content.includes('useful authorized recovery step'))) {
+          return answer('I could not find the source.');
+        }
+        if (!results.has('available-workers')) return send('available-workers','list_agents',{});
+        if (!results.get('available-workers').includes('"name":"code"')) return answer('The code specialist is unavailable.');
+        if (!results.has('handoff')) return send('handoff','delegate_agents',{tasks:[{agent:'code',task:journeyPrompts.handoffRecovery}]});
+        const worker = JSON.parse(results.get('handoff')).results?.[0];
+        return answer(worker?.status === 'completed' && worker.result?.ArtifactPath
+          ? 'Verified specialist patch ready for review.' : 'The specialist did not return a verified patch. '+(worker?.error || 'Missing patch receipt.'));
+      }
       if (task.includes('fixture alpha') || task.includes('fixture beta')) {
         const name = task.includes('fixture alpha') ? 'alpha' : 'beta';
         return next([['source','read_file',{path:'source/'+name+'.txt'}]], () => {

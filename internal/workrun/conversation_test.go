@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,93 @@ func TestConversationRoutingHonorsHostTimeoutAndParentDeadline(t *testing.T) {
 	}
 	if !strings.Contains(model.request.System, conversationRoutingSystem) {
 		t.Fatal("planning lost the full routing prompt")
+	}
+}
+
+func TestRoutingUsesOneModelTurnAcrossDomains(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, kind, tool string
+	}{
+		{"chat", "Could you make this sentence less stiff?", "reply", ""},
+		{"advice", "How would I save a reminder for tomorrow?", "reply", ""},
+		{"availability", "Would my 20-minute call run into the appointment?", "work", "check_availability"},
+		{"calculation", "What's left from 74.55 once I reimburse 22.90 and pay 13.15?", "work", "calculate"},
+		{"document", "What did the attached renewal notice say about the notice period?", "work", "extract_document"},
+		{"reminder", "At noon tomorrow, give me a nudge to check the oven.", "work", ""},
+		{"missing input", "Can you tell if those two calls would run into each other?", "clarify", ""},
+	} {
+		for _, plain := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/plain=%t", tc.name, plain), func(t *testing.T) {
+				want := ConversationDecision{Kind: tc.kind, Tool: tc.tool}
+				if tc.kind == "reply" || tc.kind == "clarify" {
+					want.Text = "What should I use?"
+				}
+				encoded, _ := json.Marshal(want)
+				turn := agent.Turn{Text: string(encoded)}
+				if plain {
+					turn.Text = want.Text
+					if tc.kind == "work" {
+						turn.Text = plainWork
+						want.Tool = ""
+					} else {
+						// A plain clarification uses conversational text.
+						want.Kind = "reply"
+					}
+				}
+				request := ConversationRequest{Text: tc.input, CanWork: true, LocalModel: plain, PreferPlainReply: plain}
+				model := &conversationModel{turn: turn}
+				got, err := RouteConversation(context.Background(), model, request)
+				if err != nil || got != want || model.calls != 1 || len(model.request.Tools) != 0 {
+					t.Fatalf("decision=%+v, error=%v, calls=%d, tools=%d", got, err, model.calls, len(model.request.Tools))
+				}
+				if request.RoutesToCalculation() {
+					t.Fatal("natural language unexpectedly bypassed the shared router")
+				}
+			})
+		}
+	}
+}
+
+func TestRoutingRejectsUnauthorizedAndMixedToolHints(t *testing.T) {
+	request := ConversationRequest{Text: "Handle this", CanWork: true}
+	for _, decision := range []ConversationDecision{
+		{Kind: "work", Tool: "send_email"},
+		{Kind: "reply", Text: "Done", Tool: "read_file"},
+		{Kind: "guide", Target: "current", Instruction: "Use the latest notes", Tool: "calculate"},
+	} {
+		if err := decision.Validate(request); err == nil {
+			t.Fatalf("accepted inappropriate hint %+v", decision)
+		}
+	}
+	for _, text := range []string{"I'll read it.\n" + plainWork, plainWork + " now"} {
+		if _, err := decodePlainConversation(request, text); !errors.Is(err, errMixedPlainRoute) {
+			t.Fatalf("accepted or leaked %q: %v", text, err)
+		}
+	}
+}
+
+func TestPlainRoutingRepairsMixedReplyUsingStructuredDecision(t *testing.T) {
+	request := ConversationRequest{Text: "Suggest a friendly opening sentence.", CanWork: true, LocalModel: true, PreferPlainReply: true}
+	model := &conversationModel{turns: []agent.Turn{
+		{Text: plainWork + "\nHere's a line."},
+		{Text: `{"kind":"reply","text":"I hope your week is going well."}`},
+	}}
+	got, err := RouteConversation(context.Background(), model, request)
+	if err != nil || got.Kind != "reply" || got.Text != "I hope your week is going well." ||
+		model.calls != 2 || len(model.request.Tools) != 0 || model.request.Messages[0].Content != request.Text {
+		t.Fatalf("answer=%+v, error=%v, requests=%d", got, err, model.calls)
+	}
+}
+
+func TestPlainRoutingRepairKeepsUserRequestAsWorkInput(t *testing.T) {
+	request := ConversationRequest{Text: "Verify the exact total.", CanWork: true, LocalModel: true, PreferPlainReply: true}
+	model := &conversationModel{turns: []agent.Turn{
+		{Text: plainWork + "\nI'll look at the total."},
+		{Text: `{"kind":"work","text":"Use my rewritten objective instead."}`},
+	}}
+	got, err := RouteConversation(context.Background(), model, request)
+	if err != nil || got != (ConversationDecision{Kind: "work"}) || model.calls != 2 {
+		t.Fatalf("decision=%+v, error=%v, requests=%d", got, err, model.calls)
 	}
 }
 

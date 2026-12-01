@@ -684,7 +684,11 @@ func (t taskTool) Definition() agent.ToolDefinition {
 		schema = `{"type":"object","additionalProperties":false,"required":["agent","task","continue"],"properties":{"agent":{"type":"string"},"task":{"type":"string"},"dependencies":{"type":"array","maxItems":8,"items":{"type":"string"}},"parent":{"type":"string"},"continue":{"type":"string","description":"Required: empty string for a fresh assignment; exact completed task ID for a follow-up. Writing continue=ID in task text does not resume a worker."},"baseline_patch":{"type":"string"},"fallbacks":{"type":"array","maxItems":2,"items":{"type":"string"},"description":"Ordered configured alternatives, only when the user permits provider substitution. Fresh read-only work only; host retries only confirmed pre-execution failures."}}}`
 	}
 	if t.name == "list_agents" {
-		schema = `{"type":"object","additionalProperties":false,"properties":{}}`
+		return agent.ToolDefinition{
+			Name:        t.name,
+			Description: "List available specialist roles, their capabilities, running tasks and remaining delegation budget. Check this before choosing or reporting an unavailable specialist.",
+			Parameters:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
+		}
 	}
 	if t.name == "steer_agent" {
 		schema = `{"type":"object","additionalProperties":false,"required":["id","message"],"properties":{"id":{"type":"string"},"message":{"type":"string","maxLength":8192}}}`

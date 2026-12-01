@@ -82,6 +82,7 @@ type Request struct {
 	// immutable dialogue task origin. Execution ownership remains ConversationID.
 	OriginConversationID  string `json:"-"`
 	ConversationContext   string
+	ToolHint              string             `json:",omitempty"` // advisory startup ordering
 	TaskPlan              *TaskPlanReference `json:",omitempty"`
 	reviewedPlan          *worksession.TaskPlan
 	ExternalAgents        []cliagent.Config

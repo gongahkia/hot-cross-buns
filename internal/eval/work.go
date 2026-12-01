@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -90,6 +91,7 @@ type WorkGrader struct {
 }
 type Grade struct {
 	LocalFirst *LocalFirstDecisionCheck `json:"local_first,omitempty"`
+	Route      *WorkRouteResult         `json:"route,omitempty"`
 	Kind       string                   `json:"kind"`
 	Passed     bool                     `json:"passed"`
 	Evidence   string                   `json:"evidence"`
@@ -123,6 +125,8 @@ type WorkTrial struct {
 	DurationMS        int64               `json:"duration_ms"`
 }
 type WorkExperiment struct {
+	CLIWorkers      string         `json:"cli_workers,omitempty"`
+	CLIRoles        []string       `json:"cli_roles,omitempty"`
 	DisabledRoles   []string       `json:"disabled_roles,omitempty"`
 	Outcomes        map[string]int `json:"outcomes"`
 	Version         int            `json:"version"`
@@ -146,6 +150,8 @@ type WorkExperiment struct {
 	CasesAll        int            `json:"cases_all"`
 }
 type WorkEvalOptions struct {
+	CLIWorkers                              string
+	CLIRoles                                []string
 	DisabledRoles                           []string
 	CaseIDs                                 []string
 	MaxRequests                             int
@@ -234,7 +240,7 @@ func loadWorkDatasetData(path string, data []byte) (WorkDataset, error) {
 				return dataset, errors.New("unsupported grader version")
 			}
 			switch g.Kind {
-			case "local_first_decision", "tool_call_count", "child_tool_error_contains", "unsupported_quote", "evidence_reference", "file_equals", "file_contains", "file_excludes", "file_regex", "file_not_regex", "document_text_contains", "document_text_excludes", "document_text_regex", "cell_equals", "cell_formula_equals", "xlsx_chart_count", "context_contains", "context_absent", "final_contains", "final_excludes", "status", "tool_error_contains", "candidate_status", "source_unchanged", "contract_digest", "json_pointer_equals", "json_pointer_contains", "json_pointer_absent", "pptx_slide_contains", "pptx_slide_excludes", "pptx_text_contains", "pptx_text_excludes", "pptx_slide_count":
+			case "work_route", "local_first_decision", "tool_call_count", "child_tool_error_contains", "unsupported_quote", "evidence_reference", "file_equals", "file_contains", "file_excludes", "file_regex", "file_not_regex", "document_text_contains", "document_text_excludes", "document_text_regex", "cell_equals", "cell_formula_equals", "xlsx_chart_count", "context_contains", "context_absent", "final_contains", "final_excludes", "final_regex", "status", "tool_error_contains", "candidate_status", "source_unchanged", "contract_digest", "json_pointer_equals", "json_pointer_contains", "json_pointer_absent", "pptx_slide_contains", "pptx_slide_excludes", "pptx_text_contains", "pptx_text_excludes", "pptx_slide_count":
 			default:
 				return dataset, fmt.Errorf("unknown grader %q", g.Kind)
 			}
@@ -326,6 +332,7 @@ func RunWorkExperiment(ctx context.Context, datasetPath string, dataset WorkData
 		return WorkExperiment{}, fmt.Errorf("create new experiment directory: %w", err)
 	}
 	report := WorkExperiment{DisabledRoles: append([]string(nil), options.DisabledRoles...), Version: 1, ID: options.ID, Dataset: dataset.ID, DatasetSHA256: workHash(selectedDataset), Target: dataset.Target, Harness: options.Harness, Provider: options.Provider, Model: options.Model, Split: split, Scripted: !options.Live, Delegation: options.Delegation, BaselineNoGoal: options.BaselineNoGoal, Attempts: options.Attempts, Categories: map[string]int{}, Outcomes: map[string]int{}}
+	report.CLIWorkers, report.CLIRoles = options.CLIWorkers, slices.Clone(options.CLIRoles)
 	var budget *agent.Budget
 	if options.MaxRequests > 0 {
 		budget = &agent.Budget{Limits: agent.Limits{ModelRequests: options.MaxRequests}}
@@ -387,6 +394,11 @@ func RunWorkExperiment(ctx context.Context, datasetPath string, dataset WorkData
 					item.Category = "timeout"
 				}
 				runErr = setupErr
+				for _, grader := range c.Graders {
+					if grader.Kind == "work_route" {
+						item.Grades = append(item.Grades, gradeWorkRoute(grader, outcome))
+					}
+				}
 			} else {
 				outcome, runErr = service.Execute(ctx, request)
 				item.Metrics.observe(outcome)
@@ -523,6 +535,8 @@ func gradeWork(g WorkGrader, outcome workrun.Outcome, runErr error, contract art
 	actual := ""
 	var err error
 	switch g.Kind {
+	case "work_route":
+		return gradeWorkRoute(g, outcome)
 	case "tool_call_count":
 		count := 0
 		for _, event := range outcome.Events {
@@ -711,7 +725,7 @@ func gradeWork(g WorkGrader, outcome workrun.Outcome, runErr error, contract art
 		for _, message := range outcome.Result.Messages {
 			actual += message.Content + "\n"
 		}
-	case "final_contains", "final_excludes":
+	case "final_contains", "final_excludes", "final_regex":
 		actual = outcome.Result.FinalText
 	case "unsupported_quote":
 		for _, event := range outcome.Events {
@@ -743,7 +757,7 @@ func gradeWork(g WorkGrader, outcome workrun.Outcome, runErr error, contract art
 		return grade
 	}
 	switch g.Kind {
-	case "file_regex", "file_not_regex", "document_text_regex":
+	case "file_regex", "file_not_regex", "document_text_regex", "final_regex":
 		matched, matchErr := regexp.MatchString(g.Expected, actual)
 		if matchErr != nil {
 			grade.Error = matchErr.Error()

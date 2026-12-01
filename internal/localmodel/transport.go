@@ -10,7 +10,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/gongahkia/hot-cross-buns/internal/agent"
 )
 
 // LocalURL canonicalizes localhost without DNS and accepts only literal loopback HTTP.
@@ -63,25 +66,25 @@ func inferenceURL(raw string, private bool) (*url.URL, error) {
 
 // HTTPClient pins runtime control requests to this origin, refuses redirects and bypasses proxies.
 func HTTPClient(raw string) (*http.Client, error) {
-	return httpClient(raw, nil, false, 5*time.Second)
+	return httpClient(raw, nil, false, false, 5*time.Second)
 }
 
 func SelfHostedHTTPClient(raw string) (*http.Client, error) {
-	return httpClient(raw, nil, true, 5*time.Second)
+	return httpClient(raw, nil, true, false, 5*time.Second)
 }
 
 // ChatHTTPClient allows time for nonstreaming inference on an explicitly configured endpoint.
 // The caller's request context can still impose a shorter deadline.
 func ChatHTTPClient(raw string, selfHosted bool) (*http.Client, error) {
-	return httpClient(raw, nil, selfHosted, 5*time.Minute)
+	return httpClient(raw, nil, selfHosted, true, 5*time.Minute)
 }
 
 // VerifiedHTTPClient checks a connected peer before any HTTP data is written.
 // The owned controller uses this for its separate child listener.
 func VerifiedHTTPClient(raw string, verify func() error) (*http.Client, error) {
-	return httpClient(raw, verify, false, 5*time.Second)
+	return httpClient(raw, verify, false, false, 5*time.Second)
 }
-func httpClient(raw string, verify func() error, private bool, headerTimeout time.Duration) (*http.Client, error) {
+func httpClient(raw string, verify func() error, private, inference bool, headerTimeout time.Duration) (*http.Client, error) {
 	u, err := inferenceURL(raw, private)
 	if err != nil {
 		return nil, err
@@ -110,7 +113,7 @@ func httpClient(raw string, verify func() error, private bool, headerTimeout tim
 			return nil, err
 		}
 	}
-	return &http.Client{Transport: localTransport{origin: u.Host, scheme: u.Scheme, token: token, transport: transport}, Timeout: 10 * time.Minute,
+	return &http.Client{Transport: localTransport{origin: u.Host, scheme: u.Scheme, token: token, transport: transport, inference: inference}, Timeout: 10 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("local transport refuses redirects") }}, nil
 }
 
@@ -119,6 +122,7 @@ type localTransport struct {
 	scheme    string
 	token     string
 	transport *http.Transport
+	inference bool
 }
 
 func (t localTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -143,6 +147,15 @@ func (t localTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		var timeout net.Error
 		if errors.As(err, &timeout) && timeout.Timeout() {
 			return nil, os.ErrDeadlineExceeded
+		}
+		if t.inference && r.Method == http.MethodPost {
+			// Return only stable causes. The network error may contain paths,
+			// addresses or incidental transport details.
+			for _, cause := range []error{syscall.ECONNREFUSED, syscall.ECONNRESET, syscall.EPIPE, io.EOF, io.ErrUnexpectedEOF} {
+				if errors.Is(err, cause) {
+					return nil, agent.TransientError{Err: cause}
+				}
+			}
 		}
 		return nil, errors.New("local transport failed")
 	}

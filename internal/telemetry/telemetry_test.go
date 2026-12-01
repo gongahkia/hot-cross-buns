@@ -87,6 +87,8 @@ func TestWorkDiagnosticsUseOnlyBoundedHostObservations(t *testing.T) {
 		Timing: &agent.ModelTiming{GenerationMS: agent.Milliseconds(250 * time.Millisecond)}})
 	trace.Record(agent.Event{Kind: agent.EventToolCalled, At: at.Add(time.Second), Step: 1, ToolCall: call})
 	trace.Record(agent.Event{Kind: agent.EventToolFinished, At: at.Add(time.Second), Step: 1, ToolCall: call, ToolError: "private error body"})
+	trace.Record(agent.Event{Kind: agent.EventProviderRetry, At: at.Add(time.Second), Step: 2, Attempt: 1,
+		Retry: &agent.RetryDiagnostic{Decision: "scheduled", Reason: "provider_http_status", HTTPStatus: 503, DelayMS: 250}})
 	trace.Record(agent.Event{Kind: agent.EventTurnStarted, At: at.Add(time.Second), Step: 2})
 	restored := New("diagnostic-test", at)
 	restored.RestoreCheckpointSpans(trace.CheckpointSpans())
@@ -96,7 +98,7 @@ func TestWorkDiagnosticsUseOnlyBoundedHostObservations(t *testing.T) {
 		t.Fatalf("feedback = %q", feedback)
 	}
 	if summary := diagnostics.Summary(); !strings.Contains(summary, "generation 250ms") ||
-		!strings.Contains(summary, "1 tool failures") || strings.Contains(summary, "private") || strings.Contains(summary, "loading") {
+		!strings.Contains(summary, "1 tool failures") || !strings.Contains(summary, "1 provider retries with 250ms in backoff") || strings.Contains(summary, "private") || strings.Contains(summary, "loading") {
 		t.Fatalf("summary = %q", summary)
 	}
 }
@@ -112,6 +114,8 @@ func TestLinkedTraceExportsSafeUsageAndLifecycleMetadata(t *testing.T) {
 	done(context.Canceled)
 	work.Record(agent.Event{Kind: agent.EventModelAttemptStarted, Step: 2, Attempt: 3, At: time.Now()})
 	work.Record(agent.Event{Kind: agent.EventModelAttemptFinished, Step: 2, Attempt: 3, At: time.Now(), Outcome: "failed", Usage: &agent.Usage{InputTokens: 123, OutputTokens: 7, Reported: true}, ProviderDiagnostic: &agent.ProviderDiagnostic{Status: 429, Endpoint: "https://private.invalid/PRIVATE_ERROR"}})
+	work.Record(agent.Event{Kind: agent.EventProviderRetry, Step: 2, Attempt: 3, At: time.Now(),
+		Retry: &agent.RetryDiagnostic{Decision: "exhausted", Reason: "provider_http_status", HTTPStatus: 429}})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
 		text := string(data)
@@ -120,7 +124,7 @@ func TestLinkedTraceExportsSafeUsageAndLifecycleMetadata(t *testing.T) {
 				t.Error("private metadata exported")
 			}
 		}
-		for _, field := range []string{"gen_ai.usage.input_tokens", "123", "hcb.attempt", "hcb.provider.http_status", "429", "hcb.outcome"} {
+		for _, field := range []string{"gen_ai.usage.input_tokens", "123", "hcb.attempt", "hcb.provider.http_status", "429", "hcb.outcome", "hcb.retry.decision", "hcb.retry.reason", "exhausted"} {
 			if !strings.Contains(text, field) {
 				t.Errorf("missing %s", field)
 			}

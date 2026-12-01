@@ -137,10 +137,12 @@ export function activityView(key = '', { remember = true, autoExpand = true } = 
     if (!options) return;
     const { active, waiting, stopping, disconnected } = options;
     const current = latest.entries?.findLast(entry => entry.kind === 'tool' && ['running', 'waiting'].includes(entry.state));
+    const compacting = active && latest.compacting && !disconnected && !stopping && !waiting && current?.state !== 'waiting';
     let text = 'Thinking';
     if (disconnected) text = 'Connection lost';
     else if (stopping) text = 'Stopping';
     else if (waiting || current?.state === 'waiting') text = 'Waiting for approval';
+    else if (compacting) text = 'Compacting context';
     else if (current) text = activityEntryLabel(groupActivityEntries(latest.entries).find(entry => entry.calls?.some(call => call.id === current.id)) || current);
     else if (latest.entries?.at(-1)?.kind === 'text') text = 'Writing response';
     const paused = waiting || current?.state === "waiting";
@@ -150,8 +152,10 @@ export function activityView(key = '', { remember = true, autoExpand = true } = 
     if (label.textContent !== nextLabel) label.textContent = nextLabel;
     duration.textContent = active ? time : '';
     root.dataset.state = disconnected ? 'disconnected' : stopping ? 'stopping' : paused ? 'waiting' : active ? 'running' : latest.state || 'completed';
-    icon.dataset.active = String(active && !paused && !stopping && !disconnected);
-    setBrandIcon(icon, active && !paused && !stopping && !disconnected ? current?.brand : "", disconnected ? 'wifi-off' : stopping ? 'square' : paused ? 'pause' : active ? current ? activityIcon(current.tool, current.icon) : 'brain' : latest.state === 'failed' ? 'circle-alert' : latest.state === 'stopped' ? 'square' : 'check');
+    root.dataset.compacting = String(!!compacting);
+    const animate = active && !paused && !stopping && !disconnected;
+    icon.dataset.active = String(animate);
+    setBrandIcon(icon, animate && !compacting ? current?.brand : '', disconnected ? 'wifi-off' : stopping ? 'square' : paused ? 'pause' : compacting ? 'minimize-2' : active ? current ? activityIcon(current.tool, current.icon) : 'brain' : latest.state === 'failed' ? 'circle-alert' : latest.state === 'stopped' ? 'square' : 'check');
   }
   function update(activity = {}, state = {}) {
     latest = activity;

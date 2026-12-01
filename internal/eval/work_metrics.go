@@ -123,6 +123,33 @@ func WorkSummary(report WorkExperiment) string {
 	}
 	var output strings.Builder
 	fmt.Fprintf(&output, "%s: %d/%d scored trials; %d cases pass at least once; %d cases pass every trial.\nSplit: %s. Grading categories: %v\nExecution outcomes: %v\nTransaction: history=%v verification=%v delivery=%v recovery=%v external_actions=%v\nRequests: %d (%d without token usage); retries: %d; tool-surface fallbacks: %d; interventions: %d; tool failures: %d.\nArtifact checks: %d (%d failed); unsupported exact quotations: %d; semantic entailment is not scored by quote matching.\nReported tokens: %d input, %d output; total latency: %d ms; cost: unknown.\nScripted: %t; delegation: %t; baseline without goal state: %t; provider/model: %s/%s; harness: %s; disabled roles: %v.\n", report.ID, report.Passed, report.Total, report.CasesAtLeastOne, report.CasesAll, report.Split, report.Categories, report.Outcomes, history, verification, delivery, recovery, external, usage.ModelRequests, usage.UnknownRequests, retries, fallbacks, interventions, tools, checks, failed, unsupported, usage.InputTokens, usage.OutputTokens, latency, report.Scripted, report.Delegation, report.BaselineNoGoal, report.Provider, report.Model, report.Harness, report.DisabledRoles)
+	if report.CLIWorkers != "" {
+		fmt.Fprintf(&output, "CLI workers: %s; configured roles: %v.\n", report.CLIWorkers, report.CLIRoles)
+	}
+	var routeTotal, choices, verified, routeSetupBlocked int
+	var routes strings.Builder
+	for _, trial := range report.Trials {
+		for _, grade := range trial.Grades {
+			if route := grade.Route; route != nil {
+				if trial.Transaction.Work.State == "" {
+					routeSetupBlocked++
+					fmt.Fprintf(&routes, "%s: manager unavailable before Work (%s)\n", trial.CaseID, trial.ExecutionCategory)
+					continue
+				}
+				routeTotal++
+				if route.ChoiceCorrect {
+					choices++
+				}
+				if grade.Passed {
+					verified++
+				}
+				fmt.Fprintf(&routes, "%s: %s; correct choice=%t; verified route=%t\n", trial.CaseID, grade.Evidence, route.ChoiceCorrect, grade.Passed)
+			}
+		}
+	}
+	if routeTotal+routeSetupBlocked > 0 {
+		fmt.Fprintf(&output, "\nRouting\nCorrect choices: %d/%d; verified routes: %d/%d; blocked before Work: %d.\n%s", choices, routeTotal, verified, routeTotal, routeSetupBlocked, routes.String())
+	}
 	header := false
 	for _, trial := range report.Trials {
 		if trial.Status == "passed" {

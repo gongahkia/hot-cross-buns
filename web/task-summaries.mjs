@@ -27,6 +27,7 @@ export function taskSummaries(host) {
       canOpen: owner === host.backend || host.sessions.canOpen(state.conversation_id),
       parent: state.dialogue_task?.parent_id && (state.dialogue_task.parent_id === host.backend?.state?.conversation_id || host.sessions.canOpen(state.dialogue_task.parent_id)) ? state.dialogue_task.parent_id : undefined,
       summary: !active && !waiting && !state.queued ? String(state.dialogue_task?.summary || retained?.text || '').slice(0, 700) : '',
+      error: status === 'failed' && trace === retained?.activity ? String(retained.text || '').slice(0, 700) : undefined,
       started_at: trace?.started_at, finished_at: trace?.finished_at,
       steps: (trace?.entries || []).filter(entry => entry.kind === 'tool' || entry.kind === 'status').map(entry => ({
         id: entry.id, tool: entry.tool, icon: entry.icon, brand: entry.brand, text: entry.kind === 'status' ? entry.text : undefined,

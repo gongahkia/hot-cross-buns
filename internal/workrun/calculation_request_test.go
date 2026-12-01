@@ -50,7 +50,7 @@ func TestCompactOverlapKeepsConversationButDropsRetrievalTimestamps(t *testing.T
 	}
 	surface := []agent.Tool{tools.Calculate{}, tools.CalculateOverlap{}}
 	system, names := workBootstrap(request, nil, surface, agent.ContextPolicy{Window: 16384}, true, "")
-	if len(names) != 1 || names[0] != "calculate_overlap" {
+	if len(names) != 1 || names[0] != "calculate" {
 		t.Fatalf("compact tools = %v", names)
 	}
 	if !strings.Contains(system, "09:00 to 11:30") || strings.Contains(system, "2099-03-04") || strings.Contains(system, "Wrong task placeholder") {

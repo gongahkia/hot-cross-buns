@@ -64,14 +64,21 @@ func TestCompactionAdaptsToWindowAndPreservesCompleteToolInteractions(t *testing
 		request.Messages = append(request.Messages, Message{Role: RoleAgent, ToolCalls: []ToolCall{{ID: id, Name: "read", Arguments: json.RawMessage(`{}`)}}}, Message{Role: RoleTool, ToolCallID: id, Content: strings.Repeat("Reference evidence. ", 100)})
 	}
 	spy := &contextProbe{}
+	started := 0
+	onStart := func() {
+		if len(spy.requests) != 0 {
+			t.Fatal("compaction started after its first summary request")
+		}
+		started++
+	}
 	large := WithContextPolicy(spy, ContextPolicy{Window: 65536, OutputReserve: 1024})
-	unchanged, summary, err := CompactContext(context.Background(), large, request, "Inspect project.md; do not send anything.")
-	if err != nil || summary != "" || len(unchanged.Messages) != len(request.Messages) || len(spy.requests) > 0 {
+	unchanged, summary, err := CompactContext(context.Background(), large, request, "Inspect project.md; do not send anything.", onStart)
+	if err != nil || summary != "" || len(unchanged.Messages) != len(request.Messages) || len(spy.requests) > 0 || started != 0 {
 		t.Fatal("fitting large context was compacted", err)
 	}
 	small := WithContextPolicy(spy, ContextPolicy{Window: 8192, OutputReserve: 1024})
-	prepared, summary, err := CompactContext(context.Background(), small, request, "Inspect project.md; do not send anything.")
-	if err != nil || summary == "" || ContextFor(small).RequestTokens(prepared) > ContextFor(small).InputLimit() {
+	prepared, summary, err := CompactContext(context.Background(), small, request, "Inspect project.md; do not send anything.", onStart)
+	if err != nil || summary == "" || ContextFor(small).RequestTokens(prepared) > ContextFor(small).InputLimit() || started != 1 {
 		t.Fatal("small context was not fitted", err)
 	}
 	pending := map[string]bool{}
@@ -102,14 +109,16 @@ func TestFailedCompactionRetainsOriginalAndRefusesOversizedCurrentInput(t *testi
 	m := WithContextPolicy(spy, ContextPolicy{Window: 4096, OutputReserve: 512})
 	request := TurnRequest{Messages: []Message{{Role: RoleUser, Content: strings.Repeat("older ", 700)}, {Role: RoleAgent, Content: "Old result"}, {Role: RoleUser, Content: "Current exact request"}}}
 	before, _ := json.Marshal(request)
-	got, _, err := CompactContext(context.Background(), m, request)
+	started := 0
+	onStart := func() { started++ }
+	got, _, err := CompactContext(context.Background(), m, request, "", onStart)
 	after, _ := json.Marshal(got)
-	if err == nil || string(before) != string(after) {
+	if err == nil || string(before) != string(after) || started != 1 {
 		t.Fatal("failure altered original context", err)
 	}
 	spy.requests = nil
 	request.Messages = request.Messages[:1]
-	if _, _, err = CompactContext(context.Background(), m, request); err == nil || len(spy.requests) > 0 {
+	if _, _, err = CompactContext(context.Background(), m, request, "", onStart); err == nil || len(spy.requests) > 0 || started != 1 {
 		t.Fatal("oversized current input was summarized away", err)
 	}
 }
@@ -123,7 +132,7 @@ func TestCompactionPagesOversizedEarlierItemAndArchivesOriginal(t *testing.T) {
 		{Role: RoleAgent, Content: "The previous task ended."},
 		{Role: RoleUser, Content: "Keep this current request exactly."},
 	}}
-	got, summary, err := CompactContext(context.Background(), model, request)
+	got, summary, err := CompactContext(context.Background(), model, request, "", nil)
 	if err != nil || summary == "" || len(probe.requests) < 2 {
 		t.Fatal("large older item could not be compacted in fragments", err, len(probe.requests))
 	}

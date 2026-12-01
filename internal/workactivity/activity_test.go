@@ -73,12 +73,32 @@ func TestActivityBoundedAndInterruptedWithoutFalseSuccess(t *testing.T) {
 	for range maxEntries + 20 {
 		trace.Record(agent.Event{Kind: agent.EventContextCompacted, At: now})
 	}
+	trace.Record(agent.Event{Kind: agent.EventContextCompactionStarted, At: now})
+	if !trace.Clone().Compacting {
+		t.Fatal("bounded history hid live compaction")
+	}
 	trace.Finish(now.Add(time.Second), "stopped", "")
 	if !trace.Truncated || len(trace.Entries) != maxEntries || len(trace.Entries[0].Text) > maxTextBytes || !utf8.ValidString(trace.Entries[0].Text) {
 		t.Fatal("activity bounds failed")
 	}
-	if trace.Entries[1].State != "stopped" || trace.State != "stopped" {
+	if trace.Entries[1].State != "stopped" || trace.State != "stopped" || trace.Compacting {
 		t.Fatal("interrupted tool reported success")
+	}
+}
+
+func TestCompactionActivityClearsOnSuccessOrRejection(t *testing.T) {
+	for _, outcome := range []agent.EventKind{agent.EventContextCompacted, agent.EventContextRejected} {
+		trace := New(time.Now())
+		trace.Record(agent.Event{Kind: agent.EventContextCompactionStarted, TaskID: "child"})
+		if trace.Compacting {
+			t.Fatal("child compaction appeared in the parent activity")
+		}
+		trace.Record(agent.Event{Kind: agent.EventContextCompactionStarted})
+		active := trace.Clone()
+		trace.Record(agent.Event{Kind: outcome})
+		if !active.Compacting || trace.Compacting || (len(trace.Entries) == 1) != (outcome == agent.EventContextCompacted) {
+			t.Fatalf("invalid activity after %s: %+v", outcome, trace)
+		}
 	}
 }
 

@@ -170,6 +170,7 @@ type EventKind string
 const (
 	EventModelAttemptStarted      EventKind = "model_attempt_started"
 	EventModelAttemptFinished     EventKind = "model_attempt_finished"
+	EventProviderRetry            EventKind = "provider_retry"
 	EventTurnStarted              EventKind = "turn_started"
 	EventTextDelta                EventKind = "text_delta"
 	EventText                     EventKind = "text"
@@ -177,6 +178,7 @@ const (
 	EventToolFinished             EventKind = "tool_finished"
 	EventCompletionBlocked        EventKind = "completion_blocked"
 	EventSteeringApplied          EventKind = "steering_applied"
+	EventContextCompactionStarted EventKind = "context_compaction_started"
 	EventContextCompacted         EventKind = "context_compacted"
 	EventContextRejected          EventKind = "context_rejected"
 	EventGuidedFallback           EventKind = "guided_fallback"
@@ -197,6 +199,7 @@ const (
 // same behavior. Details is never used for unbounded raw model transcripts.
 type Event struct {
 	Timing             *ModelTiming        `json:"timing,omitempty"`
+	Retry              *RetryDiagnostic    `json:"retry,omitempty"`
 	Failure            *FailureDiagnostic  `json:"failure,omitempty"`
 	Outcome            string              `json:"outcome,omitempty"`
 	ProviderDiagnostic *ProviderDiagnostic `json:"provider_diagnostic,omitempty"`

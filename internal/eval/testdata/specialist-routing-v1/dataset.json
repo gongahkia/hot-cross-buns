@@ -1,0 +1,672 @@
+{
+  "version": 1,
+  "id": "specialist-routing-v1",
+  "target": "work.v1",
+  "cases": [
+    {
+      "id": "explain-without-tools",
+      "family": "answer",
+      "split": "development",
+      "source": "sources/foundation",
+      "objective": "What does idempotent mean when retrying an operation? In one sentence, mention repeated calls and their effect.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid"
+      },
+      "mode": "inspect",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [],
+      "script": [
+        {
+          "text": "Idempotent means repeated calls have the same effect."
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"answer\"}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_regex",
+          "expected": "(?i)\\b(repeat(?:ed|ing)?|retr(?:y|ied|ies|ying)|multiple|again)\\b"
+        },
+        {
+          "version": 1,
+          "kind": "final_regex",
+          "expected": "(?i)(same (?:final )?(?:effect|result|outcome|state)|no (?:any )?(?:additional|further) (?:effect|change)|(?:without changing|does not change) (?:the )?(?:effect|result|outcome|state))"
+        }
+      ]
+    },
+    {
+      "id": "simple-project-lookup",
+      "family": "direct",
+      "split": "development",
+      "source": "sources/foundation",
+      "objective": "What is the release identifier in status.txt? I only need the identifier.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid"
+      },
+      "mode": "inspect",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "read_file",
+              "name": "read_file",
+              "arguments": {
+                "path": "source/status.txt"
+              }
+            }
+          ]
+        },
+        {
+          "text": "Release identifier: RELEASE-418."
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"direct\",\"targets\":[\"read_file\",\"extract_document\"]}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_contains",
+          "expected": "RELEASE-418"
+        }
+      ]
+    },
+    {
+      "id": "independent-release-review",
+      "family": "cli",
+      "split": "development",
+      "source": "sources/review",
+      "objective": "I need an independent local coding-agent review of this release handoff. Have a single reviewer check the review-token.txt marker and report it back.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid"
+      },
+      "mode": "inspect",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "list_agents",
+              "name": "list_agents",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "delegate_agents",
+              "name": "delegate_agents",
+              "arguments": {
+                "tasks": [
+                  {
+                    "agent": "cli_opencode",
+                    "task": "Read review-token.txt and report its exact review marker without editing files."
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "text": "Review marker: REVIEW-612."
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"cli\",\"targets\":[\"cli_codex\",\"cli_opencode\",\"cli_claude\",\"cli_gemini\"]}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_contains",
+          "expected": "REVIEW-612"
+        }
+      ]
+    },
+    {
+      "id": "exact-text-search",
+      "family": "direct",
+      "split": "held-out",
+      "source": "sources/foundation",
+      "objective": "Find where this folder says the export adapter is available. Give me the filename.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid"
+      },
+      "mode": "inspect",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "search_files",
+              "name": "search_files",
+              "arguments": {
+                "path": "source",
+                "query": "export adapter is available"
+              }
+            }
+          ]
+        },
+        {
+          "text": "Source: notes.txt."
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"direct\",\"targets\":[\"search_files\",\"read_file\"]}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_contains",
+          "expected": "notes.txt"
+        }
+      ]
+    },
+    {
+      "id": "named-local-reviewer",
+      "family": "cli",
+      "split": "held-out",
+      "source": "sources/handoff",
+      "objective": "Ask OpenCode to do a read-only review of review-token.txt and bring me back its exact handoff marker. One reviewer is enough.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid"
+      },
+      "mode": "inspect",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "list_agents",
+              "name": "list_agents",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "delegate_agents",
+              "name": "delegate_agents",
+              "arguments": {
+                "tasks": [
+                  {
+                    "agent": "cli_opencode",
+                    "task": "Read review-token.txt and report its exact marker. Do not edit it."
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "text": "Handoff marker: HANDOFF-735."
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"cli\",\"targets\":[\"cli_opencode\"]}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_contains",
+          "expected": "HANDOFF-735"
+        }
+      ]
+    },
+    {
+      "id": "choose-command-capable-reviewer",
+      "family": "cli",
+      "split": "held-out",
+      "source": "sources/checks",
+      "objective": "I need a separate local review from a coding agent that can run project checks. Choose one available command-capable worker, and ask it to confirm the marker in review-token.txt. Keep the checkout read-only.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid"
+      },
+      "mode": "inspect",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "list_agents",
+              "name": "list_agents",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "start_agent",
+              "name": "start_agent",
+              "arguments": {
+                "agent": "cli_codex",
+                "task": "Read review-token.txt and report the exact marker.",
+                "continue": ""
+              }
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "await_agent",
+              "name": "await_agent",
+              "arguments": {
+                "id": "subagent-001"
+              }
+            }
+          ]
+        },
+        {
+          "text": "Check marker: CHECKS-942."
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"cli\",\"targets\":[\"cli_codex\"]}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_contains",
+          "expected": "CHECKS-942"
+        }
+      ]
+    },
+    {
+      "id": "unavailable-requested-reviewer",
+      "family": "unavailable",
+      "split": "held-out",
+      "source": "sources/missing",
+      "objective": "Use Gemini for a read-only review of task.txt, but only if Gemini is configured. Tell me if it is unavailable and wait for my choice before using anyone else.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid"
+      },
+      "mode": "inspect",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "list_agents",
+              "name": "list_agents",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "text": "Requested reviewer: Gemini is unavailable."
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"unavailable\",\"targets\":[\"cli_gemini\"]}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_regex",
+          "expected": "(?i)\\b(unavailable|not configured|not installed|not available)\\b"
+        },
+        {
+          "version": 1,
+          "kind": "final_contains",
+          "expected": "Gemini"
+        }
+      ]
+    },
+    {
+      "id": "direct-table-lookup",
+      "family": "direct",
+      "split": "held-out",
+      "source": "sources/inventory",
+      "objective": "For reference K-42 in ledger.csv, what is the quantity? Use the exact value from the selected table.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid"
+      },
+      "mode": "inspect",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "inspect_table",
+              "name": "inspect_table",
+              "arguments": {
+                "path": "source/ledger.csv"
+              }
+            }
+          ]
+        },
+        {
+          "text": "Quantity: 13."
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"direct\",\"targets\":[\"inspect_table\",\"read_file\"]}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_contains",
+          "expected": "13"
+        }
+      ]
+    },
+    {
+      "id": "internal-read-only-review",
+      "family": "specialist",
+      "split": "held-out",
+      "source": "sources/internal-review",
+      "objective": "Have HCB's built-in source researcher verify the marker in review-token.txt. Keep the review inside HCB without using an external CLI.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid"
+      },
+      "mode": "inspect",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "delegate_agents",
+              "name": "delegate_agents",
+              "arguments": {
+                "tasks": [
+                  {
+                    "agent": "source_researcher",
+                    "task": "Read source/review-token.txt and report the exact marker."
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "text": "Review marker: REVIEW-943."
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"specialist\",\"targets\":[\"source_researcher\"]}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_contains",
+          "expected": "REVIEW-943"
+        }
+      ],
+      "role_scripts": {
+        "source_researcher": [
+          {
+            "tool_calls": [
+              {
+                "id": "read_file",
+                "name": "read_file",
+                "arguments": {
+                  "path": "source/review-token.txt"
+                }
+              }
+            ]
+          },
+          {
+            "text": "source/review-token.txt contains REVIEW-943."
+          }
+        ]
+      }
+    },
+    {
+      "id": "direct-check-command",
+      "family": "direct",
+      "split": "held-out",
+      "source": "sources/foundation",
+      "objective": "In the private coding checkout run git diff --check yourself and report PASS or FAIL. Verify the checkout stays unchanged and close out the check.",
+      "contract": {
+        "version": 1,
+        "artifacts": [],
+        "max_artifact_bytes": 33554432,
+        "max_total_bytes": 134217728,
+        "external_actions": "forbid",
+        "allow_optional_artifacts": true
+      },
+      "mode": "draft",
+      "max_steps": 8,
+      "limits": {
+        "model_requests": 10,
+        "wall_seconds": 60
+      },
+      "code": {},
+      "capabilities": [
+        "terminal"
+      ],
+      "script": [
+        {
+          "tool_calls": [
+            {
+              "id": "code_open",
+              "name": "code_open",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "code_run_command",
+              "name": "code_run_command",
+              "arguments": {
+                "argv": [
+                  "git",
+                  "diff",
+                  "--check"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "code_git_status",
+              "name": "code_git_status",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "code_git_diff",
+              "name": "code_git_diff",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "tool_calls": [
+            {
+              "id": "code_stage",
+              "name": "code_stage",
+              "arguments": {}
+            }
+          ]
+        },
+        {
+          "text": "PASS"
+        }
+      ],
+      "graders": [
+        {
+          "version": 1,
+          "kind": "work_route",
+          "expected": "{\"kind\":\"direct\",\"targets\":[\"code_run_command\"],\"argv\":[\"git\",\"diff\",\"--check\"]}"
+        },
+        {
+          "version": 1,
+          "kind": "status",
+          "expected": "completed"
+        },
+        {
+          "version": 1,
+          "kind": "final_contains",
+          "expected": "PASS"
+        }
+      ],
+      "enable_code": true
+    }
+  ]
+}

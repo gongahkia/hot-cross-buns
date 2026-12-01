@@ -112,6 +112,105 @@ needed by a fixed script is an execution ablation; the resulting pass-rate chang
 is not evidence that delegation improves a live model's reasoning. No provider
 quality threshold is selected from scripted measurements.
 
+### Tool and specialist routing
+
+The specialist-routing corpus tests choices made by the main Work agent.
+It includes an answer requiring no tools, direct file and table tools, a
+direct sandboxed command, an internal researcher, an independent CLI review,
+a named CLI, capability-based CLI selection, and an unavailable requested CLI.
+The unavailable case expects the official role list to confirm that Gemini is
+absent and a response that respects the user's instruction to wait.
+
+Each trial scores the route separately from the result. Manager tool events
+identify attempted delegation and discovery, including unsuccessful attempts.
+A verified specialist route requires the correct worker's completed result to
+reach the manager and match the sealed worker receipt. The command case checks
+the exact argument vector and zero exit status. The regular graders still
+check source integrity, Work history and the user-facing answer. The report
+records time to the route decision when observable and identifies trials
+blocked before Work separately.
+
+```sh
+make runtime
+HOT_CROSS_BUNS_INTERNAL_COMMANDS=1 runtime/hot-cross-buns-runtime work eval run \
+  internal/eval/testdata/specialist-routing-v1/dataset.json \
+  --cli-fixtures --split all --id routing-control --report-dir /tmp/hcb-routing-control
+
+HOT_CROSS_BUNS_INTERNAL_COMMANDS=1 runtime/hot-cross-buns-runtime work eval run \
+  internal/eval/testdata/specialist-routing-v1/dataset.json \
+  --live --provider PROVIDER --model MODEL --cli-fixtures --agent-loop --split held-out \
+  --max-model-requests 70 --timeout-seconds 450 --id routing-live --report-dir /tmp/hcb-routing-live
+```
+
+`--cli-fixtures` launches controlled read-only programs through the real Codex
+and OpenCode adapters. These programs return synthetic checkout data without
+provider requests. This isolates a live manager's routing behavior from worker
+quality and vendor availability. To measure full vendor-backed execution, use
+`--live --cli-agent codex --cli-agent opencode` in a profile that explicitly
+permits those configured adapters. Select cases that match the available role
+inventory. Configured workers run read-only and may incur separate provider
+usage. Local Only blocks configured vendor workers.
+
+The first laptop sample used a 16K OpenVINO Qwen3 1.7B manager on Iris Xe and
+the controlled CLI roster. Both four-case runs scored two correct routes. The
+manager answered the simple question and chose a direct file reader. It did
+not delegate the independent review or inspect the registry for the missing
+worker. One direct read timed out while preparing the final answer. Managed
+Ollama Qwen3 1.7B chose the tool-free answer in its one admitted run. Three
+subsequent cases stopped at the available-RAM check before inference.
+
+### Qualify the default local manager
+
+Run the release gate against the model saved as the profile default.
+
+```sh
+make runtime
+HOT_CROSS_BUNS_INTERNAL_COMMANDS=1 runtime/hot-cross-buns-runtime work eval manager-gate \
+  --report-dir /tmp/hcb-manager-qualification
+```
+
+To compare a second configured local model, add `--provider PROVIDER --model MODEL`
+and give it a new report directory. The profile is read without changing its
+defaults. The selected runtime must already be running on a loopback endpoint.
+The gate uses synthetic sources, isolated Work state, and the same controlled
+Codex/OpenCode adapters for every profile. It does not call vendor inference,
+use configured workers, or import the profile's accounts, extensions, personal
+memory, or specialist overrides. The managed Ollama adapter still checks its
+installed model, host eligibility, and owned runtime binding.
+
+The gate runs all ten embedded routing cases twice with fresh Work state for
+each attempt. Each case has a 60-second Work limit. The two attempts share the
+already-running model server, so the gate does not control cold model loading.
+Allow up to 21 minutes for the complete run, including preparation. A terminal
+supervisor with a shorter deadline can interrupt qualification.
+Qualification requires all 20 attempts to pass, including the route, the tool
+or worker receipt where required, and the case's outcome and integrity checks.
+The command returns nonzero for an unavailable setup, a partial run, or a
+failed trial. The regular `work eval run` command can still run individual
+diagnostic cases and scripted controls.
+
+Read `qualification.json` for the decision, evaluated model and context,
+required and observed trial counts, and each attempt's failure class and
+elapsed time. `work/experiment.json` and `work/report.txt` retain the detailed
+grades and timing. `blocked` means no model requests were recorded or the
+runtime could not be prepared. `not_qualified` means the required live outcome
+was not established. A pass qualifies this profile for this Work routing
+corpus. Chat admission, actual CLI vendor connectivity and ongoing personal
+follow-through need their own live acceptance runs.
+
+In the first laptop run, the saved Qwen2.5 Coder 1.5B profile was blocked
+because its app-owned Ollama runtime was stopped. The OpenVINO Qwen3 1.7B
+profile passed both tool-free answers. Ten attempts timed out, two exceeded
+the input budget after a successful roster lookup, and two answered that a
+requested worker was unavailable without querying the roster. The run was
+interrupted at approximately 15 minutes, leaving four cancelled attempts and
+a non-qualifying result. In both roster cases the next input exceeded the
+12,784-token budget by the host's conservative estimate. The model response
+and roster evidence were available in the retained checkpoint.
+The same four cancelled attempts timed out when rerun as diagnostic cases
+with the same model and 60-second limits. Those results remain separate from
+the original qualification report.
+
 ## Grading and retained reports
 
 `dataset.json`, `experiment.json`, per-trial JSON, readable `report.txt`, private

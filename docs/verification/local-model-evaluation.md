@@ -349,3 +349,40 @@ routing.
 The full Go suite and vet passed. Race checks passed for Work, its evaluator
 and the Chat Completions adapter. The Work journey and model settings suites
 passed all 22 gateway tests, including grounded DOCX checkpoint recovery.
+
+### Cross-family Work and selected inputs, 2026-11-30
+
+Compact Work uses the approved input types and artifact contract to prioritize
+existing readers and writers. Startup leaves room for tool results, and the
+other permitted tools remain discoverable. Large selected text inputs can be
+read by exact attachment reference and paged. Table reads can return a row
+range. The same reconciliation tool accepts selected and frozen workspace
+tables, with exact input references in its outputs.
+
+A fresh local file submission enters scoped Work directly when there are no
+existing task targets or plan review. For requests that still go through the
+conversation model, prompt selection and continuity fitting reserve space for
+the host clock and structured repair message.
+
+The new gateway fixture uses ordinary chat to compare two uploads and opens
+the staged workbook. It checks duplicate and unmatched rows, exact totals,
+and both output files. An 8K Work test also covers the initial attachment
+reference and first evidence page. A 131K control receives the original
+attachment payload.
+
+The live sweep used OpenVINO Qwen3 1.7B on Iris Xe with a 16K context window,
+one trial per case, deadlines of 28–50 seconds, and Local Only enabled. It
+covered evidence inspection, documents, rule-backed reconciliation, a formula
+workbook, a presentation, a code patch and interview synthesis. The grounded
+memo passed in 12.26 seconds with one model call. The exact reconciliation
+passed in 0.37 seconds with zero model calls. The five general Work cases
+reached their deadlines while waiting for the provider. Interview synthesis
+received one response before timing out on its second request. The remaining
+four reached their deadlines on the first response. The trace cannot resolve
+provider queueing, prompt processing and generation without server metrics.
+
+The ordinary-chat upload probe also reached the running Work state on the
+same live profile after the direct admission change. It produced no verified
+workbook within the 90-second probe limit. The gateway fixture's passing
+result covers input selection, tool execution and artifact verification with
+a scripted model. The live upload workflow still needs model qualification.

@@ -1,0 +1,1 @@
+An adapter may be unavailable. Report the absence before substituting.

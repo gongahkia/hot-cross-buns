@@ -1,10 +1,38 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 )
+
+func TestRetryDecisionRespectsDeadlineAndPartialResponse(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	busy := HTTPStatusErrorWithRetry(503, errors.New("private provider detail"), 45*time.Second)
+	for _, test := range []struct {
+		partial bool
+		want    string
+	}{{false, "deadline"}, {true, "partial_response"}} {
+		var observed *RetryDiagnostic
+		retry, err := retryProvider(ctx, busy, 1, 3, test.partial, Event{}, func(event Event) { observed = event.Retry })
+		if err != nil || retry || observed == nil || observed.Decision != test.want || observed.HTTPStatus != 503 || observed.DelayMS != 45000 {
+			t.Fatalf("observed %+v, retry=%v, error=%v", observed, retry, err)
+		}
+	}
+}
+
+func TestCancellationInterruptsProviderBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	busy := HTTPStatusErrorWithRetry(503, errors.New("unavailable"), time.Minute)
+	retry, err := retryProvider(ctx, busy, 1, 3, false, Event{}, func(Event) { cancel() })
+	if retry || !errors.Is(err, context.Canceled) {
+		t.Fatalf("retry=%v, error=%v", retry, err)
+	}
+}
 
 func TestHTTPStatusErrorMarksOnlyRetryableStatuses(t *testing.T) {
 	permanent := HTTPStatusError(400, errString("HTTP 400: invalid_request"))

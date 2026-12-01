@@ -6,6 +6,12 @@ specialists can run concurrently; the default delegation budget is eight tasks.
 Dependencies and explicit continuation from a retained result are supported.
 Restarting does not silently replay interrupted tasks.
 
+The main Work model decides whether it can complete and verify a task directly.
+It can check the available specialists and hand off a focused part when it needs
+different tools, expertise, or independent verification. The manager checks
+the returned evidence and remains responsible for the answer. Specialist
+availability still depends on the task's permissions and inference settings.
+
 ## Create a specialist in conversation
 
 Ask Hot Cross Buns in ordinary chat, for example:

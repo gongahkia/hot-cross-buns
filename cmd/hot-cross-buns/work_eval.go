@@ -20,6 +20,9 @@ import (
 )
 
 func workEvalCommand(args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "manager-gate" {
+		return workManagerGateCommand(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "local-first" {
 		return workLocalFirstEvalCommand(args[1:], out)
 	}
@@ -30,7 +33,7 @@ func workEvalCommand(args []string, out io.Writer) error {
 		return workLearningEvalCommand(args[1:], out)
 	}
 	if len(args) < 2 {
-		return errors.New("usage: hot-cross-buns work eval validate|run|baseline|show|compare DATASET_OR_REPORT [options]\n       hot-cross-buns work eval learning validate|run|show DATASET_OR_REPORT [options]")
+		return errors.New("usage: hot-cross-buns work eval validate|run|baseline|show|compare DATASET_OR_REPORT [options]\n       hot-cross-buns work eval learning validate|run|show DATASET_OR_REPORT [options]\n       hot-cross-buns work eval manager-gate --report-dir NEW_DIR [--provider LOCAL_PROVIDER --model MODEL]")
 	}
 	action, path := args[0], args[1]
 	if action == "judge-rubric" || action == "calibrate-rubric" {
@@ -98,6 +101,9 @@ func workEvalCommand(args []string, out io.Writer) error {
 	flags.Var(&disabledRoles, "disable-role", "omit one specialist role for a matched ablation")
 	var caseIDs stringFlags
 	flags.Var(&caseIDs, "case", "run one case ID (repeat to select more)")
+	cliFixtures := flags.Bool("cli-fixtures", false, "use controlled local CLI workers for a routing evaluation")
+	var cliKinds stringFlags
+	flags.Var(&cliKinds, "cli-agent", "allow one explicitly configured worker kind for a live routing evaluation")
 	live := flags.Bool("live", false, "use real provider models")
 	agentLoop := flags.Bool("agent-loop", false, "run the open agent loop with the same Work completion checks")
 	baselineNoGoal := flags.Bool("baseline-no-goal", false, "same-model ablation without saved goal plan or memory context")
@@ -115,6 +121,13 @@ func workEvalCommand(args []string, out io.Writer) error {
 	if *live && (*requests < 1 || *seconds < 1 || *provider == "" || *model == "") {
 		return errors.New("live Work eval requires explicit provider, model, max-model-requests and timeout-seconds")
 	}
+	if *cliFixtures && len(cliKinds) > 0 || len(cliKinds) > 0 && !*live {
+		return errors.New("choose controlled CLI fixtures or opt in to configured workers for a live evaluation")
+	}
+	workers, err := configuredEvalCLIWorkers(cliKinds)
+	if err != nil {
+		return err
+	}
 	absolute, err := filepath.Abs(*reportDir)
 	if err != nil {
 		return err
@@ -126,14 +139,50 @@ func workEvalCommand(args []string, out io.Writer) error {
 		defer cancel()
 	}
 	options := eval.WorkEvalOptions{DisabledRoles: disabledRoles, CaseIDs: caseIDs, ID: *id, Harness: commit, Provider: *provider, Model: *model, ReportDir: absolute, Attempts: *attempts, Delegation: *delegation, Live: *live, BaselineNoGoal: *baselineNoGoal, MaxRequests: *requests, Split: *split}
+	if len(workers) > 0 {
+		options.CLIWorkers = "configured"
+		for _, worker := range workers {
+			options.CLIRoles = append(options.CLIRoles, worker.Role())
+		}
+	}
+	if *cliFixtures {
+		options.CLIWorkers, options.CLIRoles = "fixtures", []string{"cli_codex", "cli_opencode"}
+		restore, err := activateEvalCLIFixtures()
+		if err != nil {
+			return err
+		}
+		defer restore()
+	}
 	report, err := eval.RunWorkExperiment(ctx, path, dataset, options, func(c eval.WorkCase, state string) (workrun.Service, error) {
+		var service workrun.Service
+		var err error
 		if *live {
 			request := workrun.Request{}
-			service, err := configuredWorkService(*provider, *model, state, &request)
+			service, err = configuredWorkService(*provider, *model, state, &request)
 			service.Executor.DisableGuidedDrafts = *agentLoop
-			return service, err
+		} else {
+			service = scriptedWorkService(c, state)
+			if *cliFixtures && c.EnableCode {
+				service.Executor.CodeSession = (&nativeWorkBackend{}).codeSession(state)
+			}
 		}
-		return scriptedWorkService(c, state), nil
+		if err != nil {
+			return workrun.Service{}, err
+		}
+		selected := workers
+		if *cliFixtures {
+			selected, err = fixtureEvalCLIWorkers(state)
+			if err != nil {
+				return workrun.Service{}, err
+			}
+		}
+		if len(selected) > 0 {
+			if service.Defaults == nil {
+				service.Defaults = &workrun.Request{Provider: *provider + "/" + *model}
+			}
+			service.Defaults.ExternalAgents = selected
+		}
+		return service, nil
 	})
 	if err != nil {
 		return err

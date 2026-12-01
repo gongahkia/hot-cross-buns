@@ -10,7 +10,7 @@ import { answerContextRun, answerContextView, sourceChip } from './answer-contex
 import { activityView } from "./activity.mjs";
 import { memoryPane } from "./memory.mjs";
 import { memorySyncView } from "./memory-sync.mjs";
-import { taskConversations, composerProgress } from "./task-inspector.mjs";
+import { taskConversations, composerProgress, composerTask } from "./task-inspector.mjs";
 import { scheduledPane } from './scheduled.mjs';
 import { reviewQueue } from './review-queue.mjs';
 import { introduction } from './introduction.mjs';
@@ -123,7 +123,12 @@ document.body.append(models.element);
 $("attach").replaceChildren(icon("plus"));
 $("send").replaceChildren(icon("send"));
 $("model-picker").append(icon("chevron"));
-const progress = composerProgress();
+const progress = composerProgress({ openFailure: task => {
+  if (!task.dialogue_id) { void execute(() => showTaskDetails(task.id)); return; }
+  const issue = $('dialogue-issue-' + task.dialogue_id);
+  issue?.scrollIntoView({ block: 'center' });
+  issue?.focus({ preventScroll: true });
+} });
 document.querySelector('.composer-wrap').prepend(progress.element);
 const inspector = technicalActivity({ request: () => call({ op: 'technical-activity' }), openChat: openTaskConversation,
   openOutput: (task, trigger) => browser.openTerminal(task, { context: snapshot.context, trigger }),
@@ -172,9 +177,7 @@ document.querySelector('#send').before(voice.trigger);
 document.querySelector('.composer-wrap').prepend(voice.bar);
 
 function renderProgress() {
-  const candidates = (snapshot.tasks || []).filter(task => task.current || task.parent === snapshot.state?.conversation_id);
-  const current = candidates.find(task => task.active && task.current) || candidates.find(task => task.active) || candidates.find(task => task.current) || candidates[0];
-  progress.update(current, { connected: online });
+  progress.update(composerTask(snapshot.tasks || [], snapshot.state || {}), { connected: online });
   inspector.update(snapshot.agents, { connected: online, context: snapshot.context });
   browser.updateTerminals(snapshot.agents, { connected: online, context: snapshot.context });
   agents.update(snapshot.tasks || [], { connected: online, context: snapshot.context, current: snapshot.state?.conversation_id, primary: snapshot.state?.primary_conversation_id, activity: snapshot.activity });
@@ -956,7 +959,11 @@ function renderTranscript(state) {
       }
       nodes.push(request);
       if (value.response && !reaction && !(value.task_chat && value.response === "I’m following up in that task.") && !(value.task_chat && value.response.startsWith("I’ve started that as independent work")) && !(value.task_chat && value.response.startsWith("I've started that as independent work"))) { const answer = turn(value.response, false, "Hot Cross Buns"); answer.dataset.messageId = 'dialogue:' + value.id + ':response'; decorate(answer); nodes.push(answer); }
-      if (value.issue) nodes.push(element("p", value.issue, "hint"));
+      if (value.issue) {
+        const issue = element('p', value.issue, 'hint');
+        issue.id = 'dialogue-issue-' + value.id; issue.tabIndex = -1;
+        nodes.push(issue);
+      }
       if (value.task_chat) {
         const peer = (state.peers || []).find(item => item.conversation_id === value.task_chat && item.turn_id === value.id);
         const card=element('article',undefined,'turn assistant-task');card.setAttribute('aria-label','Task update');

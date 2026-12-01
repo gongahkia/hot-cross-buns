@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -16,6 +17,19 @@ import (
 
 var opaqueID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 var keyPattern = regexp.MustCompile(`sk-[A-Za-z0-9_-]+`)
+
+// RetryAfter reads the server's retry hint. Keep long hints above the retry
+// policy's wait limit without overflowing time.Duration.
+func RetryAfter(header http.Header, now time.Time) time.Duration {
+	value := strings.TrimSpace(header.Get("Retry-After"))
+	if seconds, err := strconv.ParseFloat(value, 64); err == nil && seconds > 0 {
+		return time.Duration(min(seconds, 86400) * float64(time.Second))
+	}
+	if at, err := http.ParseTime(value); err == nil {
+		return max(0, at.Sub(now))
+	}
+	return 0
+}
 
 // NewError intentionally ignores message text: providers may echo keys or input.
 // Retry classification stays with the adapter.

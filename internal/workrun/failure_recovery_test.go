@@ -3,6 +3,7 @@ package workrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,7 +62,7 @@ func TestFailureRecoveryRemainsBoundedAndPreservesVerification(t *testing.T) {
 	if err := recovery.check(); err != nil {
 		t.Fatal("successful work required recovery", err)
 	}
-	recovery.record()
+	recovery.recordSpecialistFailure()
 	manager := &scriptedModel{turns: []agent.Turn{{Text: "Credentials are missing."}, {Text: "Credentials are missing; no permitted recovery remains."}}}
 	out, err := (agent.Runner{Model: manager}).Run(context.Background(), agent.RunOptions{
 		Task: "Use the explicitly requested provider", MaxSteps: 3, CompletionCheck: recovery.completion(nil),
@@ -69,7 +70,7 @@ func TestFailureRecoveryRemainsBoundedAndPreservesVerification(t *testing.T) {
 	if err != nil || out.Steps != 2 {
 		t.Fatal("genuine blocker could not finish after recovery assessment", out, err)
 	}
-	recovery.record()
+	recovery.recordSpecialistFailure()
 	if err := recovery.check(); err != nil {
 		t.Fatal("recovery pass repeated", err)
 	}
@@ -78,11 +79,52 @@ func TestFailureRecoveryRemainsBoundedAndPreservesVerification(t *testing.T) {
 		t.Fatal("recovery weakened completion verification", err)
 	}
 	var limited failureRecovery
-	limited.record()
+	limited.recordSpecialistFailure()
 	_, err = (agent.Runner{Model: &scriptedModel{turns: []agent.Turn{{Text: "Blocked."}}}}).Run(context.Background(), agent.RunOptions{
 		Task: "Bounded work", MaxSteps: 1, CompletionCheck: limited.completion(nil),
 	})
 	if err == nil || !strings.Contains(err.Error(), "step limit") {
 		t.Fatal("recovery expanded the step budget", err)
+	}
+}
+
+func TestFailureRecoverySettlesOnlyTheMatchingSuccessfulObservation(t *testing.T) {
+	call := agent.ToolCall{Name: "read_file", Arguments: json.RawMessage(`{"path":"source/notes.md","start_line":1}`)}
+	for _, tc := range []struct {
+		name, owner, tool, args, result string
+		settled                         bool
+	}{
+		{"matching read", "", "read_file", `{"start_line":1,"path":"source/notes.md"}`, `{"content":"verified"}`, true},
+		{"same tool different file", "", "read_file", `{"path":"source/other.md","start_line":1}`, `{"content":"verified"}`, false},
+		{"other worker", "subagent-1", "read_file", string(call.Arguments), `{"content":"verified"}`, false},
+		{"unsuccessful result", "", "read_file", string(call.Arguments), `{"ok":false}`, false},
+		{"null result", "", "read_file", string(call.Arguments), `null`, false},
+		{"external mutation", "", "connector_fixture_publish", string(call.Arguments), `{"ok":true}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var recovery failureRecovery
+			initial := call
+			initial.Name = tc.tool
+			recovery.observeTool(agent.Event{ToolCall: &initial, ToolError: "temporary failure"})
+			recovery.observeTool(agent.Event{TaskID: tc.owner, ToolCall: &agent.ToolCall{Name: tc.tool, Arguments: json.RawMessage(tc.args)}, ToolResult: tc.result})
+			if err := recovery.check(); (err == nil) != tc.settled {
+				t.Fatalf("settled=%t, got %v", tc.settled, err)
+			}
+		})
+	}
+}
+
+func TestFailureRecoverySharesTheExistingCompletionRejection(t *testing.T) {
+	var recovery failureRecovery
+	recovery.recordSpecialistFailure()
+	missing := errors.New("review.md is missing")
+	validation := missing
+	check := recovery.completion(func([]agent.Message) error { return validation })
+	if got := check(nil); !errors.Is(got, missing) || !strings.Contains(got.Error(), "useful authorized recovery step") {
+		t.Fatalf("combined diagnostic lost evidence: %v", got)
+	}
+	validation = nil
+	if err := check(nil); err != nil {
+		t.Fatalf("requested another model turn after the repair: %v", err)
 	}
 }

@@ -29,7 +29,7 @@ const { outputFiles } = await build({
     }));
   } }],
 });
-const { memorySyncView, sourceChip, taskConversations, technicalActivity, taskBread, taskHandoff, eventEndpoint, introduction, reviewQueue, answerContextRun, answerContextView, modelsView, currentPlan, modelPicker, localBrowser, localAppURL, planQuestions, canvasWorkspace, fileReferences, responseInteractions, parseQuotedRequest, usageView, usageLimits, brandIcon, setBrandIcon, providerBrand, prose, installPalette, activityView, elapsed, attachmentCard, previewContent, pastedFiles, memoryPane, taskInspector, composerProgress, scheduledPane, icon, activityIconNames, decorateIcons, chatMenu, settingsView, localModelsView, panelField, transcriptFind, readingPosition, reactionFor, reactionPreference, reactionChip, taskDetailView, workspaceView, StreamingReveal, streamingResponse, turn, planReview, correctionText } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+const { memorySyncView, sourceChip, taskConversations, technicalActivity, taskBread, taskHandoff, eventEndpoint, introduction, reviewQueue, answerContextRun, answerContextView, modelsView, currentPlan, modelPicker, localBrowser, localAppURL, planQuestions, canvasWorkspace, fileReferences, responseInteractions, parseQuotedRequest, usageView, usageLimits, brandIcon, setBrandIcon, providerBrand, prose, installPalette, activityView, elapsed, attachmentCard, previewContent, pastedFiles, memoryPane, taskInspector, composerProgress, composerTask, scheduledPane, icon, activityIconNames, decorateIcons, chatMenu, settingsView, localModelsView, panelField, transcriptFind, readingPosition, reactionFor, reactionPreference, reactionChip, taskDetailView, workspaceView, StreamingReveal, streamingResponse, turn, planReview, correctionText } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
 
 test('Plan is scoped to active retained planning rather than draft preferences or ordinary chat',()=>{
   assert.equal(currentPlan(),null);assert.equal(currentPlan({plans:[],peers:[]}),null);
@@ -392,6 +392,28 @@ test("activity accurately distinguishes approval, disconnection, failure, and mi
   assert.equal(elapsed("2026-11-22T02:00:00Z", "2026-11-22T01:00:00Z"), "");
 });
 
+test("collapsed live activity signposts only active context compaction", () => {
+  const view = activityView('compaction', { remember: false, autoExpand: false });
+  const label = view.element.querySelector('.activity-label');
+  const trace = { state: 'running', compacting: true, entries: [] };
+  view.update(trace);
+  assert.equal(view.element.open, false);
+  assert.equal(view.element.dataset.compacting, 'true');
+  assert.equal(label.textContent, 'Compacting context');
+  assert.equal(label.getAttribute('aria-live'), 'polite');
+  assert.ok(view.element.querySelector('[data-icon="minimize-2"]'));
+  view.update(trace, { disconnected: true });
+  assert.equal(view.element.dataset.compacting, 'false');
+  assert.equal(label.textContent, 'Connection lost');
+  view.update(trace, { stopping: true });
+  assert.equal(view.element.dataset.compacting, 'false');
+  assert.equal(label.textContent, 'Stopping');
+  view.update({ ...trace, compacting: false, entries: [{ id: 'summary', kind: 'status', text: 'Condensed earlier context', state: 'completed' }] });
+  assert.equal(view.element.dataset.compacting, 'false');
+  assert.equal(label.textContent, 'Thinking');
+  assert.equal(view.element.querySelector('.activity-entry-label').textContent, 'Condensed earlier context');
+});
+
 test("attachment cards preview safely and keep preview and remove actions separate", async () => {
   let opened = 0, removed = 0;
   const file = { id: 'opaque/note.txt', name: '<script>note</script>.txt', size: 1200 };
@@ -475,6 +497,37 @@ test('composer progress shows observed steps, folds on completion, and preserves
   progress.element.open = true; progress.update(finished); assert.equal(progress.element.open, true);
   progress.update(task, { connected: false });
   assert.equal(progress.element.querySelectorAll('li[data-state="running"]').length, 0);
+});
+
+test('composer shows the latest message failure and clears an older Work failure after a reply', () => {
+  const work = { id: 'chat', current: true, state: 'failed', error: 'An older Work failure', finished_at: '2026-11-22T00:00:30Z',
+    steps: [{ id: 'read', tool: 'read_file', state: 'completed' }] };
+  const turn = { id: 'latest', state: 'failed', issue: 'The selected model is unavailable.', created_at: '2026-11-22T00:01:00Z', updated_at: '2026-11-22T00:01:03Z' };
+  const state = { conversation_id: 'chat', dialogue: [turn] };
+  const links = [], progress = composerProgress({ openFailure: task => links.push(task.dialogue_id || task.id) });
+  const chosen = composerTask([work], state);
+  progress.update(chosen);
+  assert.equal(progress.element.open, true);
+  assert.equal(progress.element.querySelector('.progress-label').textContent, 'Message failed');
+  assert.match(progress.element.querySelector('.progress-body').textContent, /The selected model is unavailable/);
+  assert.doesNotMatch(progress.element.textContent, /An older Work failure|Reading a file/);
+  progress.element.querySelector('.progress-failure button').click();
+  assert.deepEqual(links, ['latest']);
+  progress.element.open = false;
+  progress.update(chosen);
+  assert.equal(progress.element.open, false);
+  progress.update(composerTask([work], { ...state, dialogue: [turn, { ...turn, id: 'next', state: 'replied', created_at: '2026-11-22T00:02:00Z' }] }));
+  assert.equal(progress.element.hidden, true);
+  const review = { id: 'child', parent: 'chat', state: 'waiting', active: true };
+  assert.equal(composerTask([work, review], state), review);
+  progress.update(composerTask([work], { ...state, dialogue: [] }));
+  assert.equal(progress.element.open, true);
+  assert.equal(progress.element.querySelector('.progress-label').textContent, 'Work failed');
+  assert.equal(progress.element.querySelector('.progress-body').firstElementChild.className, 'progress-failure');
+  assert.match(progress.element.querySelector('.progress-failure').textContent, /An older Work failure.*View task details/);
+  assert.match(progress.element.querySelector('.task-steps').textContent, /Reading a file/);
+  progress.element.querySelector('.progress-failure button').click();
+  assert.deepEqual(links, ['latest', 'chat']);
 });
 
 test('scheduled task actions use the displayed digest and expose stale errors without changing the task', async () => {
