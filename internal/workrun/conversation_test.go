@@ -61,6 +61,83 @@ func TestConversationRoutingHonorsHostTimeoutAndParentDeadline(t *testing.T) {
 	}
 }
 
+func TestPlainConversationKeepsTheCurrentUserTurnLast(t *testing.T) {
+	profile := agent.ContextPolicy{Window: 4096, OutputReserve: 512}
+	request := ConversationRequest{
+		LocalModel: true, PreferPlainReply: true, CanWork: true,
+		Recent: []ConversationMessage{
+			{Role: "user", Text: "The delivery window is 13:00–15:00."},
+			{Role: "assistant", Text: "I'll use the 13:00–15:00 window."},
+		},
+		Text: "They moved it to 10:00–11:00. Is 14:00 still reserved?",
+	}
+	response := "Your delivery window is now 10:00–11:00, so 14:00 is free of that delivery."
+	model := &conversationModel{turn: agent.Turn{Text: response}}
+	decision, err := RouteConversation(context.Background(), agent.WithContextPolicy(model, profile), request)
+	if err != nil || decision.Kind != "reply" || decision.Text != response {
+		t.Fatalf("plain response was not accepted: %+v, %v", decision, err)
+	}
+	turn := model.request
+	if model.calls != 1 || turn.Output != nil || len(turn.Tools) != 0 ||
+		len(turn.Messages) != 3 || turn.Messages[1].Role != agent.RoleAgent ||
+		turn.Messages[2].Role != agent.RoleUser || turn.Messages[2].Content != request.Text {
+		t.Fatalf("unexpected plain turn: %+v (%d requests)", turn, model.calls)
+	}
+	// The context wrapper sets a default output limit on dispatch.
+	turn.MaxOutputTokens = 0
+	if ConversationTokens(profile, request) != profile.RequestTokens(turn) {
+		t.Fatal("input admission and dispatch counted different plain turns")
+	}
+}
+
+func TestPlainConversationDispatchesStandalonePermittedIntents(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, kind string
+		work, start      bool
+		call             bool
+	}{
+		{name: "memory or reminder work", text: plainWork, kind: "work", work: true},
+		{name: "work marker with unverified answer", text: plainWork + "\nThe appointment is free.", kind: "work", work: true},
+		{name: "plan marker with unverified answer", text: plainPlan + "\r\nI changed the settings.", kind: "plan", start: true},
+		{name: "work preamble leaves action unavailable", text: plainWork + "\nI scheduled it."},
+		{name: "separate task when needed", text: plainWork, kind: "task", start: true},
+		{name: "review before implementation", text: plainPlan, kind: "plan", start: true},
+		{name: "permission unavailable", text: plainWork},
+		{name: "plan unavailable", text: plainPlan, work: true},
+		{name: "quoted marker stays prose", text: "The model returned " + plainWork, kind: "reply", work: true},
+		{name: "JSON displayed as prose", text: `{"kind":"work"}`, kind: "reply", work: true},
+		{name: "tool call rejected", text: plainWork, work: true, call: true},
+		{name: "blank rejected", text: "  ", work: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := ConversationRequest{LocalModel: true, PreferPlainReply: true, Text: "Help me with this.", CanWork: tc.work, CanStart: tc.start}
+			model := &conversationModel{turn: agent.Turn{Text: tc.text}}
+			if tc.call {
+				model.turn.ToolCalls = []agent.ToolCall{{ID: "call", Name: "test"}}
+			}
+			result, err := RouteConversation(context.Background(), model, request)
+			if model.calls != 1 || result.Kind != tc.kind || (err == nil) != (tc.kind != "") || tc.kind != "reply" && result.Text != "" {
+				t.Fatalf("unexpected response %+v, err %v, requests %d", result, err, model.calls)
+			}
+		})
+	}
+}
+
+func TestStructuredConversationKeepsControlAndTheLatestInput(t *testing.T) {
+	request := ConversationRequest{Text: "Use the revised cutoff of noon.", LocalModel: true, PreferPlainReply: true, ReplyToTaskID: "project", Tasks: []ConversationTask{{ID: "project", State: "working", Title: "Report", CanGuide: true}},
+		Recent: []ConversationMessage{{Role: "user", Text: "Use the cutoff of 15:00."}}}
+	model := &conversationModel{turn: agent.Turn{Text: `{"kind":"guide","target":"project","instruction":"Revised cutoff of noon."}`}}
+	result, err := RouteConversation(context.Background(), model, request)
+	if err != nil || result.Kind != "guide" || model.request.Output == nil {
+		t.Fatalf("task control failed: %+v, %v", result, err)
+	}
+	content := model.request.Messages[0].Content
+	if !strings.HasSuffix(content, `"message":"Use the revised cutoff of noon."}`) ||
+		!strings.Contains(model.request.System, chronologyGuidance) {
+		t.Fatalf("current correction lost its position or priority: %s", content)
+	}
+}
+
 func TestConversationRoutesAreToolFreeAndBoundToHostTaskIdentity(t *testing.T) {
 	request := ConversationRequest{Text: "Actually, keep the venue under $2,000.", CanStart: true, Tasks: []ConversationTask{{ID: "task-current", Title: "Compare venues", State: "working", CanGuide: true, CanStop: true}}}
 	for _, output := range []string{
@@ -110,6 +187,22 @@ func TestCompactTaskRouterKeepsExactAuthority(t *testing.T) {
 	decision, err = RouteConversation(context.Background(), agent.WithContextPolicy(model, profile), request)
 	if err != nil || decision != (ConversationDecision{Kind: "reply", Text: "12"}) {
 		t.Fatalf("unused reply fields were not removed: %+v %v", decision, err)
+	}
+}
+
+func TestFileRoutingCountsNativeOverheadWhenSelectingPrompt(t *testing.T) {
+	request := ConversationRequest{LocalModel: true, Text: "Compare the two selected reports.", HasFiles: true, CanWork: true}
+	profile := agent.ContextPolicy{Window: 32768}
+	full := ConversationTokens(profile, request)
+	profile.MaxInput = full + 300
+	turn, _ := conversationTurn(profile, request)
+	if turn.System != conversationRoutingSystem {
+		t.Fatal("control did not use the full router")
+	}
+	request.RoutingOverheadTokens = 600
+	turn, _ = conversationTurn(profile, request)
+	if turn.System != compactTaskConversationSystem || ConversationTokens(profile, request)+request.RoutingOverheadTokens > profile.InputLimit() {
+		t.Fatal("router did not select a prompt that fits its actual overhead")
 	}
 }
 

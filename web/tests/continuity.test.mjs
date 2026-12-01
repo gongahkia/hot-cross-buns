@@ -14,7 +14,7 @@ function routed(app){return app.payloads.flatMap(payload=>{try{const value=JSON.
 async function say(app,live,context,text){await action(app,{op:'send',context,id:randomUUID(),text,files:[]});return live.until(value=>value.state?.dialogue?.some(turn=>turn.text===text&&turn.state==='answered'));}
 
 test('main chat carries durable summaries and current editable memories through normal replies and cold restart',{timeout:60000},async()=>{
- const app=await fixture({contextWindow:32768,chatCount:1,dialogueCount:24,memories:['I prefer quiet interfaces.'],conversationalReplies:true});let live;
+ const app=await fixture({contextWindow:32768,nativeStructured:true,chatCount:1,dialogueCount:24,memories:['I prefer quiet interfaces.'],conversationalReplies:true});let live;
  try{
   live=await events(app);let state=await live.until(value=>value.state?.primary);
   state=await say(app,live,state.context,'Tell me about our ongoing conversation.');
@@ -72,7 +72,7 @@ test('main chat can discuss a completed delegated result after its worker has cl
 });
 
 test('casual chat fits a 4K model after a retained task',{timeout:45000},async()=>{
- const app=await fixture({conversationalReplies:true,contextWindow:32768,modelWindows:{'fixture-small':4096}});let live;
+ const app=await fixture({conversationalReplies:true,contextWindow:65536,modelWindows:{'fixture-small':4096}});let live;
  try {
   live=await events(app);
   const initial=await live.until(value=>value.state?.primary);
@@ -91,6 +91,34 @@ test('casual chat fits a 4K model after a retained task',{timeout:45000},async()
   assert.ok(submitted.tasks.some(task=>task.id===child&&task.can_continue&&!task.can_stop));
   const system=app.payloads.at(-1).messages.find(message=>message.role==='system').content;
   assert.match(system,/For a simple question use reply/);
+ } finally {
+  live?.close();
+  await app.close();
+ }
+});
+
+test('a constrained local endpoint handles a correction in one natural reply per turn',{timeout:25000},async()=>{
+ const original='Our studio closes at 17:00. Is 16:30 a good time to arrive?';
+ const correction='Correction: the studio closes at 16:00 today. What time should I arrive instead?';
+ const app=await fixture({contextWindow:4096,introductionStatus:'skipped',respond(request){
+  const messages=request.messages.filter(message=>message.role!=='system');
+  assert.equal(request.response_format,undefined);
+  assert.equal(request.tools?.length||0,0);
+  const latest=messages.at(-1);
+  assert.equal(latest.role,'user');
+  if(latest.content===original) return {role:'assistant',content:'16:30 is before closing.'};
+  assert.equal(latest.content,correction);
+  assert.ok(messages.some(message=>message.role==='assistant'&&message.content==='16:30 is before closing.'));
+  return {role:'assistant',content:'Go before 16:00, for example at 15:30.'};
+ }});let live;
+ try {
+  live=await events(app);const initial=await live.until(value=>value.state?.primary);
+  await say(app,live,initial.context,original);
+  const state=await say(app,live,initial.context,correction);
+  const turn=state.state.dialogue.find(value=>value.text===correction);
+  assert.equal(turn.state,'answered',turn.issue);
+  assert.equal(turn.response,'Go before 16:00, for example at 15:30.');
+  assert.equal(app.payloads.length,2);
  } finally {
   live?.close();
   await app.close();

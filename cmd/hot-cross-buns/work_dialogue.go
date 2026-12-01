@@ -187,18 +187,36 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 		if custom, found := configuredCustomProvider(settings, provider); found {
 			processing := workModelProcessing(provider, custom.BaseURL)
 			request.LocalModel = processing.Kind == "local" || processing.Kind == "local_endpoint"
+			request.PreferPlainReply = request.LocalModel && !custom.NativeStructured &&
+				agent.ContextFor(backend).Window <= 32768 && input.RunOptions.ReplyToUpdateID == ""
+		}
+		// An explicit fresh file submission needs the scoped Work tools. The
+		// conversational model cannot see the files and may merely promise work.
+		if request.LocalModel && request.CanWork && !request.PlanFirst && request.ReplyToTaskID == "" &&
+			len(request.Tasks) == 0 && input.RunOptions.ReplyToUpdateID == "" &&
+			len(input.RunOptions.Uploads)+len(input.RunOptions.Attachments) > 0 {
+			return workrun.ConversationDecision{Kind: "work"}, nil
 		}
 		if input.ConversationID != "" {
+			request.LearnFromChats = settings.Desktop.LearnsFromChats()
+			request.ReferToChats = settings.Desktop.RefersToChats()
 			summaryInput := input
 			summaryInput.RunOptions.ModelProvider, summaryInput.RunOptions.ModelName = provider, model
 			finishRecall := func(error) {}
 			if trace != nil {
 				finishRecall = trace.Phase("context_retrieval")
 			}
+			profile := agent.ContextFor(backend)
+			// ContextPolicy already reserves the native clock. Only structured
+			// routing needs extra space for a possible repair message.
+			overhead := 0
+			if !request.UsesPlainReply() {
+				overhead += agent.StructuredRepairTokens(profile)
+			}
+			request.RoutingOverheadTokens = overhead
 			bare := request
 			bare.Recent, bare.Continuity = nil, ""
-			profile := agent.ContextFor(backend)
-			reserved := workrun.ConversationTokens(profile, bare)
+			reserved := workrun.ConversationTokens(profile, bare) + overhead
 			if reserved > profile.InputLimit() {
 				return workrun.ConversationDecision{}, errors.New("the current message and task references exceed the selected model's input budget; shorten the message or choose a larger context window")
 			}
@@ -222,7 +240,7 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 					return workrun.ConversationDecision{}, marshalErr
 				}
 				request.Continuity = string(data)
-				excess := workrun.ConversationTokens(profile, request) - profile.InputLimit()
+				excess := workrun.ConversationTokens(profile, request) + overhead - profile.InputLimit()
 				if excess <= 0 {
 					break
 				}
@@ -232,8 +250,6 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 			if errors.Is(err, continuity.ErrContextBudget) {
 				request.Recent, request.Continuity = nil, ""
 			}
-			request.LearnFromChats = settings.Desktop.LearnsFromChats()
-			request.ReferToChats = settings.Desktop.RefersToChats()
 		}
 		if sessions, err := worksession.Open(stateDir); err == nil && input.ConversationID != "" {
 			summarized := false
