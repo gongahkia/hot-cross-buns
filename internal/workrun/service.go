@@ -330,6 +330,10 @@ func (o *Operation) respond(id int, digest string, approved bool, choices ...str
 	return nil
 }
 func (s Service) Start(ctx context.Context, request Request) *Operation {
+	return s.start(ctx, request, s.Execute)
+}
+
+func (s Service) start(ctx context.Context, request Request, execute func(context.Context, Request) (Outcome, error)) *Operation {
 	ctx, cancel := context.WithCancel(ctx)
 	request.EnableControl = true
 	if request.StateDir == "" {
@@ -529,7 +533,7 @@ func (s Service) Start(ctx context.Context, request Request) *Operation {
 		var outcome Outcome
 		err := initializationErr
 		if err == nil {
-			outcome, err = s.Execute(ctx, request)
+			outcome, err = execute(ctx, request)
 		}
 		if liveLock != nil {
 			err = errors.Join(err, liveLock.Close())
