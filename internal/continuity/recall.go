@@ -31,7 +31,7 @@ func terms(query string) []string {
 	return result
 }
 
-func recall(ctx context.Context, stateDir string, sessions worksession.Store, memories memory.Store, model agent.Model, options Options, notices *[]string) ([]Recall, error) {
+func recall(ctx context.Context, stateDir string, sessions worksession.Store, memories memory.Store, model agent.Model, options Options, completeRecent map[string]bool, notices *[]string) ([]Recall, error) {
 	budget := budgetFor(model, options.Query, options.ReservedTokens)
 	remaining := budget.recall
 	words := terms(options.Query)
@@ -63,6 +63,9 @@ func recall(ctx context.Context, stateDir string, sessions worksession.Store, me
 	// Eligibility is also checked BEFORE embedding, so disallowed source text
 	// cannot be sent to a local or cloud embedding endpoint.
 	eligibility := func(m worksession.HistoryMatch) (bool, error) {
+		if m.Chat == options.ConversationID && completeRecent[m.Key] {
+			return false, nil
+		}
 		if m.Chat != options.ConversationID && !options.ReferToChats || denied[m.Chat] {
 			return false, nil
 		}

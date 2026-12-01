@@ -243,6 +243,36 @@ func TestRecallIncludesDialogueHonorsOptOutAndGoalBoundaries(t *testing.T) {
 	}
 }
 
+func TestArchiveRecallSkipsTurnsAlreadyInRecentContext(t *testing.T) {
+	root, sessions, chat := fixture(t, 0)
+	seed(t, sessions, chat.ID, 0, 1, "ceramic glaze from an earlier class")
+	seed(t, sessions, chat.ID, 1, 14, "unrelated notes")
+	seed(t, sessions, chat.ID, 15, 1, "ceramic glaze from the recent class")
+	other, err := sessions.CreateChat(t.TempDir(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed(t, sessions, other.ID, 15, 1, "ceramic glaze in a separate chat")
+
+	result, err := Build(context.Background(), root, &testModel{}, Options{
+		ConversationID: chat.ID, Query: "ceramic glaze class", ReferToChats: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Recent) < 2 || result.Recent[len(result.Recent)-2].Text != "Message 15: ceramic glaze from the recent class" {
+		t.Fatalf("missing the recent turn: %+v", result.Recent)
+	}
+	if len(result.Recalled) != 2 {
+		t.Fatalf("expected one older match and one separate-chat match: %+v", result.Recalled)
+	}
+	for _, item := range result.Recalled {
+		if item.ConversationID == chat.ID && !strings.Contains(item.Turn.User, "earlier class") {
+			t.Fatalf("recent turn resurfaced through the archive: %+v", item)
+		}
+	}
+}
+
 func TestMemoryMutationDuringSummaryRejectsPreparedContext(t *testing.T) {
 	root, _, chat := fixture(t, 16)
 	memories, _ := memory.Open(root)

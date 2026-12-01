@@ -215,8 +215,8 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 				finishRecall = trace.Phase("context_retrieval")
 			}
 			profile := agent.ContextFor(backend)
-			// ContextPolicy already reserves the native clock. Only structured
-			// routing needs extra space for a possible repair message.
+			// ContextPolicy already reserves the native clock. Structured routing
+			// reserves repair space up front. Plain routing checks before retrying.
 			overhead := 0
 			if !request.UsesPlainReply() {
 				overhead += agent.StructuredRepairTokens(profile)

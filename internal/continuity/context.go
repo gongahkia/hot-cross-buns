@@ -159,6 +159,7 @@ func Build(ctx context.Context, stateDir string, model agent.Model, options Opti
 		return result, err
 	}
 	remaining := budget.recent
+	completeRecent := make(map[string]bool, len(recent))
 	for i := len(recent) - 1; i >= 0; i-- {
 		user, assistant := Clip(recent[i].User, 8*1024), Clip(recent[i].Assistant, 8*1024)
 		if budget.adaptive {
@@ -183,6 +184,9 @@ func Build(ctx context.Context, stateDir string, model agent.Model, options Opti
 		}
 		remaining -= size
 		result.Recent = append(pair, result.Recent...)
+		if user == recent[i].User && assistant == recent[i].Assistant {
+			completeRecent[recent[i].ID] = true
+		}
 	}
 	if len(result.Recent) == 0 && len(options.AdmittedRecent) > 0 {
 		for i, m := range options.AdmittedRecent[:min(16, len(options.AdmittedRecent))] {
@@ -263,7 +267,7 @@ func Build(ctx context.Context, stateDir string, model agent.Model, options Opti
 	if err := screenReferences(ctx, memories, model, options.GoalID, &result); err != nil {
 		return Context{}, err
 	}
-	result.Recalled, err = recall(ctx, stateDir, sessions, memories, model, options, &result.Notices)
+	result.Recalled, err = recall(ctx, stateDir, sessions, memories, model, options, completeRecent, &result.Notices)
 	if err != nil {
 		return result, err
 	}
