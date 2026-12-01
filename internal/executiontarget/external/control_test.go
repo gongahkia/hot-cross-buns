@@ -61,8 +61,10 @@ func TestTerminalPermissionsDurabilityAndDuplicates(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			r, err := s.Control(ctx, actor, a, true)
-			if err != nil || r.Receipt.Delivery != executiontarget.DispatchAcknowledged {
-				t.Errorf("%+v %v", r, err)
+			if err != nil || r.Receipt == nil {
+				t.Errorf("no duplicate receipt: %+v %v", r, err)
+			} else if r.Receipt.Delivery != executiontarget.DispatchAcknowledged {
+				t.Errorf("duplicate returned phase %q with delivery %q", r.Receipt.Phase, r.Receipt.Delivery)
 			}
 		}()
 	}

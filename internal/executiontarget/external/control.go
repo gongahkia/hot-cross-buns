@@ -195,6 +195,16 @@ func (s Store) Control(ctx context.Context, actor executiontarget.Actor, a Actio
 		if prior.Target != e.Target.Binding || prior.Actor != actor || prior.Digest != want.Digest {
 			return ControlReply{}, ErrDenied
 		}
+		if dispatch && prior.Phase == "claimed" {
+			// Let an active dispatcher finish recording its receipt. A claim
+			// left by a crashed dispatcher stays uncertain and is never replayed.
+			if release, err := log.LockTerminal(prior.Target); err == nil {
+				defer release()
+				if current, err := log.ReadTerminal(prior.Target, a.ID); err == nil && current.Actor == actor && current.Digest == want.Digest {
+					prior = current
+				}
+			}
+		}
 		return ControlReply{Receipt: &prior}, nil
 	}
 	authorize := func() bool {
