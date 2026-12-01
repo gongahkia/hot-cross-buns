@@ -15,6 +15,7 @@ test('file previews stay within the selected workspace and verify retained task 
   const host={context:'conversation:chat',backend:owner,mutable(){},sessions:{workers:new Set([owner]),canOpen(){return false}}};
   const request={context:host.context,name:'PROJECT.md'};
   assert.equal((await localFilePreview(host,request)).text,'workspace version');
+  await assert.rejects(localFilePreview(host,{...request,name:'handover.docx'}),error=>error.code===undefined&&/not found in the current workspace.*open the file attached/.test(error.message));
   for(const name of ['../secret.md','/etc/passwd','.env','folder/.secret.json'])await assert.rejects(localFilePreview(host,{...request,name}));
   await assert.rejects(localFilePreview(host,{...request,context:'conversation:other'}));
   if(process.platform!=='win32'){await symlink(join(bundle,'output','PROJECT.md'),join(source,'linked.md'));await assert.rejects(localFilePreview(host,{...request,name:'linked.md'}),/Linked/);}

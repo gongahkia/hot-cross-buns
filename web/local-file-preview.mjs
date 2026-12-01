@@ -58,7 +58,10 @@ export async function localFilePreview(host, { context, name, run, page = 1 }) {
     if (!/\.[a-z0-9]+$/i.test(name)) throw new Error('This file was not retained for the selected answer.');
     if (!current.state?.source) throw new Error('No workspace is selected for this chat.');
     try { bytes = await readBoundedFile(current.state.source, name.replace(/^source\//, ''), 512 * 1024); }
-    catch (error) { if (run && error.code === 'ENOENT') throw new Error('This file was not retained for the selected answer or found in the current workspace.'); throw error; }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      throw new Error(run ? 'This file was not retained for the selected answer or found in the current workspace.' : 'This file was not found in the current workspace. If Hot Cross Buns created it, open the file attached to its response.');
+    }
     note = 'Current workspace file';
   }
   if (host.backend !== current || host.context !== context || current.closed || host.sessions.switching) throw new Error('The conversation changed. Hover the file again.');
