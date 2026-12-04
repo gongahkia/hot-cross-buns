@@ -106,7 +106,7 @@ func (m Model) ApplyBridgeQueue(action BridgeQueueAction) (tea.Model, tea.Cmd) {
 		return m.startConversationRoute()
 	}
 	if action.Action == "guide" {
-		if action.ID != m.bridgeGuidanceID() || m.operation == nil {
+		if action.ID != m.bridgeGuidanceID() || m.operation == nil || m.interaction != nil {
 			return fail("The task has finished or changed. Your message is still in the composer.")
 		}
 		if err := m.operation.Steer(strings.TrimSpace(action.Text)); err != nil {

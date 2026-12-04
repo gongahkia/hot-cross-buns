@@ -25,6 +25,35 @@ applies the configured missed-run policy after a restart. It does not run when
 the machine is off. Reinstall a per-user service when the executable path
 changes.
 
+## Account triggers and attention in chat
+
+- Ask HCB to follow a selected Gmail thread until a named sender replies, or
+  to prepare a follow-up after a deadline. Review the original sent time,
+  sender, thread and deadline. A matching reply ends the check quietly. If the
+  deadline has passed and the thread can be read without a match, HCB prepares
+  a required `follow-up.md` draft unless another output path was reviewed.
+- Ask HCB to watch for new inbox mail from one sender, timed meetings on a
+  selected Google Calendar, or new active tasks in a Todoist project. The
+  default poll is every five minutes. Todoist establishes a baseline on the
+  first successful poll. Meeting prep skips cancelled and all-day events and
+  treats a rescheduled occurrence as a new event. These are polls, so a short
+  event window can be missed while the selected host is offline.
+- Meeting prep uses the selected calendar and any separately reviewed context.
+  Afterward, share the notes or transcript in chat and ask HCB to draft a recap
+  or follow-up actions. Sending and creating tasks use the exact action review.
+- Ask “What needs me?” for current reviews, due work and blockers. Ask to
+  snooze a specific retained update until a stated time or set up a recurring
+  attention digest in the conversation. The digest reads local state and stays
+  quiet when there is nothing to surface.
+- Ask to preview a routine with sample values or edit its saved procedure.
+  Previews expand the parameters without running tools. Reviewed edits produce
+  a new revision. Rebind any existing schedules when ready to use that revision.
+
+The scheduler checks approved read operations and the selected account at run
+time. An unreadable source is a failed check. New account reads and scheduled
+scope changes require review. The configured orchestrator is called only when
+work is needed after a matching event. HCB owns timing, records and approvals.
+
 ## Authority boundary
 
 Unattended jobs may run only in `inspect` or `draft` mode. Their external-action
@@ -152,6 +181,20 @@ capture. The file scan is capped at 10,000 files, 16 MiB per file, and 64 MiB
 total; an oversized or non-regular source fails the check rather than claiming
 that nothing changed. `.git` is excluded. Use ordinary cron jobs for checks
 whose result depends on time passing even when local inputs stay the same.
+
+From chat, ask HCB to check one specific public HTTPS page on a recurring
+schedule and say when you want an update. The schedule review shows the exact
+page, timing, and alert condition. HCB fetches it without credentials and
+retains the captured text as Work evidence. Identical captures skip model
+inference and stay out of the inbox. The model evaluates the notification
+condition when a new capture arrives. An inaccessible, redirected, or oversized
+page surfaces as a failed check. The saved URL and condition appear in the
+schedule details.
+
+For a connected workflow, select the connection in chat and review the exact
+read operations when saving the task. A draft-mode schedule can require a named
+staged output every run. HCB checks that the file exists before displaying the
+run as complete, then delivers the Work bundle for review in the inbox.
 
 `hot-cross-buns goal watch ID [--task TEXT] [--artifact venue-reply.md]` creates one
 active local watch for a goal. The supervisor polls its selected local files,

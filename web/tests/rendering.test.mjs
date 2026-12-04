@@ -90,10 +90,10 @@ test('the detailed Models view separates orchestrator choices from native and CL
   document.body.append(view.element);await view.load();assert.equal(view.element.querySelector('.model-menu'),null);assert.match(view.element.textContent,/Allowed orchestrator models/);
   [...view.element.querySelectorAll('.orchestrator-model-row button')].find(button=>!button.disabled).click();await new Promise(resolve=>setTimeout(resolve,0));assert.equal(chosen.model,'worker');
   view.element.querySelector('#models-tab-native').click();assert.match(view.element.textContent,/source researcher/);assert.match(view.element.textContent,/Uses the orchestrator model/);
-  assert.equal(view.element.querySelector('details .brand-logo').getAttribute('src'),'/brands/openai.png');
+  assert.equal(view.element.querySelector('[data-agent="native:source_researcher"] .brand-logo').getAttribute('src'),'/brands/openai.png');
   view.element.querySelector('#models-tab-cli').click();assert.match(view.element.textContent,/Local Codex ChatGPT login/);assert.match(view.element.textContent,/Native session/);
-  assert.equal(view.element.querySelector('details .brand-logo').getAttribute('src'),'/brands/codex.png');
-  const row=view.element.querySelector('details');row.open=true;state.model='another-manager';view.update();assert.equal(view.element.querySelector('details').open,true);
+  assert.equal(view.element.querySelector('[data-agent="cli:codex"] .brand-logo').getAttribute('src'),'/brands/codex.png');
+  const row=view.element.querySelector('[data-agent="cli:codex"]');row.open=true;state.model='another-manager';view.update();assert.equal(view.element.querySelector('[data-agent="cli:codex"]').open,true);
   assert.equal(view.element.querySelector('script'),null);view.element.remove();
 });
 
@@ -107,7 +107,10 @@ test('orchestrator catalog opens exact cloud setup and local management without 
     {id:'openai',ready:true,models:['manager','saved-alternative']},
     {id:'gemini',ready:false,models:['gemini-fixture']}, {id:'azure-openai',ready:false,models:[]},
   ]}}), choose:async model=>{state.provider=model.provider;state.model=model.model}, providers:(...args)=>{setup=args},
-    localRequest:async()=>{localRequests++;return {local:{catalog:[{id:'qwen3-4b',name:'Qwen3 4B',tag:'qwen3:4b',eligible:true,downloaded:false}],issue:'Start the runtime to inspect models.'}}}, local(){}});
+    localRequest:async()=>{localRequests++;return {local:{catalog:[
+      {id:'qwen3-4b',name:'Qwen3 4B',tag:'qwen3:4b',eligible:true,downloaded:false},
+      {id:'granite',name:'Granite',tag:'granite:latest',eligible:true,downloaded:true,package_size:'1.4 GB'},
+    ],selected_provider:'hot-cross-buns-local',selected_model:'granite:latest',issue:'Start the runtime to inspect models.'}}}, local(){}});
   document.body.append(view.element); await view.load();
   assert.equal(localRequests,0);
   assert.equal(view.element.querySelector('[data-provider="gemini"] img').getAttribute('src'),'/brands/gemini-color.png');
@@ -120,12 +123,42 @@ test('orchestrator catalog opens exact cloud setup and local management without 
   search.value='saved-alternative';search.dispatchEvent(new window.Event('input'));
   view.element.querySelector('[aria-label="Use saved-alternative · OpenAI"]').click(); await new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(state.model,'saved-alternative'); assert.ok(view.element.querySelector('[aria-label="Selected saved-alternative · OpenAI"]').disabled);
+  assert.equal(view.element.querySelector('.orchestrator-model-row[data-selected="true"] svg').dataset.icon,'check');
   [...view.element.querySelectorAll('button')].find(node=>node.textContent==='On this computer').click();await new Promise(resolve=>setTimeout(resolve,0));
   assert.equal(localRequests,1); assert.match(view.element.textContent,/Qwen3 4B/);
   assert.equal(view.element.querySelector('.local-model-row img').getAttribute('src'),'/brands/ollama.png');
-  assert.equal(view.element.querySelector('[aria-label="Use qwen3:4b · Ollama"] img'),null);
+  assert.equal(view.element.querySelector('[aria-label="Use qwen3:4b · Ollama"] img').getAttribute('src'),'/brands/ollama.png');
+  assert.deepEqual([...view.element.querySelectorAll('.models-local-group h4')].map(node=>node.textContent),['Downloaded','Available to download']);
+  assert.equal(view.element.querySelector('.local-model-row[data-selected="true"] .local-model-size').textContent,'1.4 GB');
   assert.ok([...view.element.querySelectorAll('.local-model-row button')].find(node=>node.textContent==='Review selection').disabled);
+  search.value='granite';search.dispatchEvent(new window.Event('input'));
+  assert.equal(view.element.querySelectorAll('.models-local-inventory .local-model-row').length,1);
+  assert.equal(localRequests,1);
   await view.load(); assert.equal(localRequests,2);
+  view.element.remove();
+});
+
+test('the Models voice tab supports direct entry and preserves voice settings during chat updates', async () => {
+  const settings = document.createElement('section'), input = document.createElement('input'); settings.append(input);
+  const state = { model: 'manager' };
+  let voiceLoads = 0, inventoryLoads = 0;
+  const view = modelsView({ state: () => state, voice: { settings, load: async () => { voiceLoads++; } }, initialTab: 'voice',
+    request: async () => { inventoryLoads++; return { inventory: {} }; }, providers() {} });
+  document.body.append(view.element); await view.load();
+  assert.equal(view.element.querySelector('[role="tabpanel"]').firstElementChild, settings);
+  assert.equal(view.element.querySelector('#models-tab-voice').getAttribute('aria-selected'), 'true');
+  assert.equal(voiceLoads, 1);
+  assert.equal(inventoryLoads, 0);
+  input.value = 'custom-model'; input.focus();
+  state.model = 'other-manager'; view.update();
+  assert.equal(document.activeElement, input);
+  assert.equal(input.value, 'custom-model');
+  view.element.querySelector('#models-tab-orchestrator').click(); await Promise.resolve();
+  assert.equal(inventoryLoads, 1);
+  assert.equal(settings.isConnected, false);
+  view.element.querySelector('#models-tab-voice').click();
+  assert.equal(voiceLoads, 2);
+  assert.equal(settings.isConnected, true);
   view.element.remove();
 });
 
@@ -475,12 +508,13 @@ test('task inspector stays tucked away, preserves disclosure state, and checks o
 
 test('composer progress shows observed steps, folds on completion, and preserves later manual expansion', () => {
   const progress = composerProgress(); document.body.replaceChildren(progress.element);
+  const disclosure = progress.element.querySelector('.composer-progress');
   progress.update(); assert.equal(progress.element.hidden, true);
   const task = { id: 'task', started_at: '2026-11-22T00:00:00Z', state: 'running', active: true, steps: [
     { id: 'read', text: 'Read your notes', state: 'completed' }, { id: 'write', text: 'Write a summary', icon: 'notebook-pen', state: 'running' },
   ], plans: [{ phase: 'review', steps: ['A proposed future step'] }] };
   progress.update(task);
-  assert.equal(progress.element.open, true);
+  assert.equal(disclosure.open, true);
   assert.match(progress.element.querySelector('summary').textContent, /Write a summary/);
   assert.equal(progress.element.querySelectorAll('li[data-state="completed"]').length, 1);
   assert.equal(progress.element.querySelectorAll('li[data-state="planned"]').length, 1);
@@ -492,9 +526,9 @@ test('composer progress shows observed steps, folds on completion, and preserves
   assert.equal(progress.element.querySelector('summary .task-check svg').dataset.icon, 'search');
   progress.update(task);
   const finished = { ...task, state: 'completed', active: false };
-  progress.update(finished); assert.equal(progress.element.open, false);
+  progress.update(finished); assert.equal(disclosure.open, false);
   assert.equal(progress.element.querySelectorAll('li[data-state="completed"]').length, 1);
-  progress.element.open = true; progress.update(finished); assert.equal(progress.element.open, true);
+  disclosure.open = true; progress.update(finished); assert.equal(disclosure.open, true);
   progress.update(task, { connected: false });
   assert.equal(progress.element.querySelectorAll('li[data-state="running"]').length, 0);
 });
@@ -505,23 +539,24 @@ test('composer shows the latest message failure and clears an older Work failure
   const turn = { id: 'latest', state: 'failed', issue: 'The selected model is unavailable.', created_at: '2026-11-22T00:01:00Z', updated_at: '2026-11-22T00:01:03Z' };
   const state = { conversation_id: 'chat', dialogue: [turn] };
   const links = [], progress = composerProgress({ openFailure: task => links.push(task.dialogue_id || task.id) });
+  const disclosure = progress.element.querySelector('.composer-progress');
   const chosen = composerTask([work], state);
   progress.update(chosen);
-  assert.equal(progress.element.open, true);
+  assert.equal(disclosure.open, true);
   assert.equal(progress.element.querySelector('.progress-label').textContent, 'Message failed');
   assert.match(progress.element.querySelector('.progress-body').textContent, /The selected model is unavailable/);
   assert.doesNotMatch(progress.element.textContent, /An older Work failure|Reading a file/);
   progress.element.querySelector('.progress-failure button').click();
   assert.deepEqual(links, ['latest']);
-  progress.element.open = false;
+  disclosure.open = false;
   progress.update(chosen);
-  assert.equal(progress.element.open, false);
+  assert.equal(disclosure.open, false);
   progress.update(composerTask([work], { ...state, dialogue: [turn, { ...turn, id: 'next', state: 'replied', created_at: '2026-11-22T00:02:00Z' }] }));
   assert.equal(progress.element.hidden, true);
   const review = { id: 'child', parent: 'chat', state: 'waiting', active: true };
   assert.equal(composerTask([work, review], state), review);
   progress.update(composerTask([work], { ...state, dialogue: [] }));
-  assert.equal(progress.element.open, true);
+  assert.equal(disclosure.open, true);
   assert.equal(progress.element.querySelector('.progress-label').textContent, 'Work failed');
   assert.equal(progress.element.querySelector('.progress-body').firstElementChild.className, 'progress-failure');
   assert.match(progress.element.querySelector('.progress-failure').textContent, /An older Work failure.*View task details/);
@@ -810,6 +845,13 @@ test('reading positions survive updates, chat switches, and reloads without pull
   reading.after(); flushFrames(); assert.equal(scrollBehavior, 'smooth');
   window.dispatchEvent(new window.Event('scrollend'));
   const oldMotion = window.matchMedia; window.matchMedia = () => ({ matches: true }); reading.latest(); assert.equal(scrollBehavior, 'instant'); window.matchMedia = oldMotion;
+  reading.before('paste-chat'); reading.after(); flushFrames(); assert.equal(scroll, 2400);
+  reading.before('paste-chat'); reading.after();
+  // A long paste grows the composer just as a transcript restore is queued.
+  scroll = 2200; window.dispatchEvent(new window.Event('scroll'));
+  flushFrames(); assert.equal(scroll, 2200, 'missing reading anchor must preserve the current viewport');
+  reading.before('paste-chat'); reading.after(); flushFrames();
+  assert.equal(scroll, 2200, 'reading below the last message must retain its position');
   scroll = 700; let attempts = 0; window.scrollTo = () => { attempts++; }; reading.latest(); window.dispatchEvent(new window.Event('scrollend')); assert.equal(attempts, 1); assert.equal(reading.element.hidden, false);
   reading.dispose(); window.scrollTo = oldScroll; delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame;
 });
@@ -1101,6 +1143,57 @@ test('relative Markdown links and inline paths open files while web links remain
   refs.reset('conversation:other'); assert.equal(pane.element.hidden, true);
 });
 
+test('Markdown file tabs toggle source and sanitized preview in place', async () => {
+  const pane = localBrowser();
+  document.body.append(pane.element);
+  const source = '# Demo prep\n\nKeep **this paragraph**.\n\n<script>fixture</script>';
+  pane.openFile({ key: 'notes', name: 'notes.md', load: async () => ({ kind: 'text', language: 'md', text: source }) });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const eye = pane.element.querySelector('[aria-label="Markdown preview"]');
+  const copy = pane.element.querySelector('[aria-label="Copy Markdown"]');
+  const download = pane.element.querySelector('[aria-label="Download file"]');
+  const panel = pane.element.querySelector('[role=tabpanel]');
+  assert.equal(eye.hidden, false);
+  assert.equal(download.hidden, false);
+  assert.equal(eye.nextElementSibling, copy);
+  assert.equal(copy.nextElementSibling, download);
+  assert.equal(copy.hidden, false);
+  assert.equal(panel.querySelector('.copy-code'), null);
+  assert.equal(panel.querySelector('pre code').textContent, source);
+  eye.click();
+  assert.equal(eye.getAttribute('aria-pressed'), 'true');
+  assert.equal(panel.querySelector('h1').textContent, 'Demo prep');
+  assert.equal(panel.querySelector('strong').textContent, 'this paragraph');
+  assert.equal(panel.querySelector('script'), null);
+  assert.equal(panel.querySelector('.file-preview').hidden, true);
+  assert.doesNotMatch(panel.textContent, /Open in Canvas|Save version/);
+  let copied;
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async text => { copied = text; } } } });
+  try {
+    copy.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(copied, source);
+    assert.equal(eye.getAttribute('aria-pressed'), 'true');
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else delete globalThis.navigator;
+  }
+  eye.click();
+  assert.equal(eye.getAttribute('aria-pressed'), 'false');
+  assert.equal(panel.querySelector('.file-preview').hidden, false);
+  assert.equal(panel.querySelector('pre code').textContent, source);
+  pane.openFile({ key: 'large-notes', name: 'large-notes.md', load: async () => ({ kind: 'text', language: 'md', text: source, truncated: true }) });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(download.hidden, true);
+  assert.equal(eye.hidden, false);
+  const shortened = pane.element.querySelector('[role=tabpanel]:not([hidden])');
+  assert.match(shortened.textContent, /Preview shortened/);
+  assert.doesNotMatch(shortened.textContent, /Download the original/);
+  pane.close();
+  pane.element.remove();
+});
+
 test('patch review gives reused code a distinct emphasis and keeps the raw view available', () => {
   const patch = [
     'diff --git a/queue.js b/queue.js', '--- a/queue.js', '+++ b/queue.js',
@@ -1254,12 +1347,28 @@ test('scheduled tasks show every task without type filters or manual management 
  const pane=scheduledPane({request:async()=>({})});document.body.append(pane.element);
  pane.update({running:false,entries:[{id:'once',kind:'once',title:'A one-time task',timing:'Once tomorrow at 8:00 PM',enabled:true,state:'completed'},{id:'repeat',kind:'recurring',title:'A recurring task',schedule:'0 20 * * *',timing:'At 8:00 PM, every day',enabled:true},{id:'event',kind:'event',title:'An event task',enabled:true}]});
  assert.equal(pane.trigger.hidden,false);assert.equal(pane.trigger.textContent,'');
- assert.doesNotMatch(pane.element.textContent,/0 20 \* \* \*/);assert.match(pane.element.textContent,/Local scheduler is stopped/);
+ assert.doesNotMatch(pane.element.textContent,/0 20 \* \* \*/);assert.match(pane.element.textContent,/Background checks are stopped/);
  assert.equal(pane.element.querySelectorAll('.task-item').length,3);
  assert.equal(pane.element.querySelector('[aria-label="Task type"]'),null);
  assert.doesNotMatch(pane.element.textContent,/All tasks|Create or manage schedules|Ongoing responsibilities/);
  assert.equal(pane.element.querySelector('[data-task-id="once"]').textContent.includes('Pause'),false);
  pane.update({entries:[],running:false});assert.equal(pane.trigger.hidden,true);pane.element.remove();
+});
+
+test('scheduled tasks show a conditional catch-up and open the reviewed background settings', () => {
+  let opened = 0;
+  const pane = scheduledPane({ request: async () => ({}), background: () => opened++ });
+  document.body.replaceChildren(pane.element);
+  const task = { id: 'offline', kind: 'once', title: 'Sample reminder', enabled: true, state: 'offline', timezone: 'UTC', offline_slot: '2026-11-23T09:00:00Z', missed: 'run_once', catch_up: true };
+  pane.update({ running: false, entries: [task] });
+  assert.match(pane.element.textContent, /Overdue.*One catch-up run is due when background checks resume/);
+  pane.update({ running: false, entries: [{ ...task, catch_up: false, missed: 'skip' }] });
+  assert.match(pane.element.textContent, /Scheduled while offline.*skips runs missed while offline/);
+  const control = [...pane.element.querySelectorAll('button')].find(button => button.textContent.includes('start at login'));
+  // The element may be outside the top layer in this DOM fixture.
+  pane.element.hidePopover = () => {};
+  control.click();
+  assert.equal(opened, 1);
 });
 
 

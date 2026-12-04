@@ -48,8 +48,20 @@ test('voice conversation refuses existing drafts, active work and pending review
   await assert.rejects(app.controller.listen('route', true), /finish active work/);
   app.value.running = false;
   const running = app.controller.listen('route', true); await turn(); app.finish(); await running;
-  await app.controller.update({ ...app.value, approval: {} }, 'route');
+  await app.controller.update({ ...app.value, approval: {}, running: true }, 'route');
   assert.match(app.controller.state.issue, /needs review/); assert.equal(app.controller.state.live, false);
+});
+
+test('a separate voice surface passes its admission to the matching reply selector', async () => {
+  const app = setup({ append: undefined, submit: async (context, text) => ({ context, text }),
+    selectReply: (value, accepted) => value.turn === accepted.text ? value.answer : undefined });
+  const recording = app.controller.listen('route', true);
+  await turn(); app.finish(); await recording;
+  await app.controller.update({ ...app.value, turn: 'Another message', answer: 'Another answer' }, 'route');
+  assert.deepEqual(app.reads, []);
+  await app.controller.update({ ...app.value, turn: 'Hello', answer: 'Your answer' }, 'route');
+  assert.deepEqual(app.reads, ['Your answer']);
+  assert.deepEqual(app.appended, []);
 });
 
 test('cancellation during permission prompt releases late microphone access and its grant', async () => {

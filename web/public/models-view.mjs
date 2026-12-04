@@ -3,20 +3,28 @@ import { brandIcon, providerBrand, providerLabel, specialistBrand } from './bran
 import { viewTransition } from './surface-motion.mjs';
 import { localModelsView } from './local-models.mjs';
 import { localEndpointView } from './local-endpoint.mjs';
+import { icon } from './icons.mjs';
 
-export function modelsView({ state, request, choose, local, providers, localRequest, assign, composeTeam }) {
+export function modelsView({ state, request, choose, local, providers, localRequest, assign, composeTeam, voice, initialTab = 'orchestrator' }) {
   const root = element('section', undefined, 'models-dashboard');
-  const overview = element('dl', undefined, 'view-facts models-overview');
+  const overview = element('details', undefined, 'models-overview');
+  const currentModel = element('summary');
+  const modelFacts = element('dl', undefined, 'view-facts');
+  overview.append(currentModel, modelFacts);
   const tabs = element('div', undefined, 'models-tabs'); tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Model categories');
   const body = element('section'); body.id = 'models-content'; body.setAttribute('role','tabpanel');
   const notice = element('p','','issue'); notice.hidden = true; notice.setAttribute('role','status');
-  const footer = element('div',undefined,'review-actions');
-  const buttons = new Map(), expanded = new Set(); let inventory, selected = 'orchestrator', busy = false, signature;
+  const buttons = new Map(), expanded = new Set();
+  let inventory, selected = voice && initialTab === 'voice' ? 'voice' : 'orchestrator', busy = false, loadingInventory = false, signature;
   let source = 'cloud', query = '', localPane;
   const endpointPane = assign ? localEndpointView(assign) : null;
+  const catalog = element('div', undefined, 'models-catalog');
+  const toolbar = element('div', undefined, 'models-catalog-toolbar');
+  const searchField = element('div', undefined, 'models-search');
   const search = element('input'); search.type = 'search'; search.placeholder = 'Search models or providers'; search.setAttribute('aria-label', 'Search models or providers');
-  const results = element('div'); results.setAttribute('aria-label', 'Orchestrator model catalog');
-  search.addEventListener('input', () => { query = search.value; renderCatalog(); });
+  const sources = element('div', undefined, 'models-sources'); sources.setAttribute('role', 'group'); sources.setAttribute('aria-label', 'Orchestrator model source');
+  const results = element('div', undefined, 'models-catalog-results'); results.setAttribute('role', 'region'); results.setAttribute('aria-label', 'Orchestrator model catalog'); results.tabIndex = 0;
+  search.addEventListener('input', () => { query = search.value; results.scrollTop = 0; renderCatalog(); });
   const motion = viewTransition(body);
   function button(label, run, className='quiet') { const node=element('button',label,className);node.type='button';node.addEventListener('click',run);return node; }
   function facts(values) { const list=element('dl',undefined,'view-facts');for(const [key,value] of values) if(value!==undefined&&value!=='')list.append(element('dt',key),element('dd',String(value)));return list; }
@@ -25,42 +33,52 @@ export function modelsView({ state, request, choose, local, providers, localRequ
   const matches = (...values) => values.join(' ').toLowerCase().includes(query.trim().toLowerCase());
   function modelRow(model, setup = false) {
     const current = state(), active = current.provider === model.provider && current.model === model.model;
-    const row = element('div', undefined, 'orchestrator-model-row'), name = element('div');
-    name.append(brandIcon(providerBrand(model.provider)), element('strong', model.label || model.model), element('small', providerLabel(model.provider), 'hint'));
-    const select = button(setup ? 'Set up' : active ? 'Selected' : 'Use model', () => setup ? providers(model.provider, model.model) : void selectModel(model));
+    const row = element('div', undefined, 'orchestrator-model-row');
+    if (active) row.dataset.selected = 'true';
+    const name = element('span', undefined, 'model-catalog-name');
+    const provider = element('small', undefined, 'model-catalog-provider');
+    provider.append(brandIcon(providerBrand(model.provider)), document.createTextNode(providerLabel(model.provider)));
+    name.append(element('strong', model.label || model.model), provider);
+    if (model.unavailable) name.append(element('small', model.unavailable, 'hint'));
+    const select = button(undefined, () => setup ? providers(model.provider, model.model) : void selectModel(model), 'model-catalog-select');
     select.disabled = busy || !setup && (active || !!model.unavailable || !!current.composer?.disabled);
     select.setAttribute('aria-label', (setup ? 'Set up ' : active ? 'Selected ' : 'Use ') + (model.label || model.model) + ' · ' + providerLabel(model.provider));
-    row.append(name, select);
-    if (model.unavailable) row.append(element('p', model.unavailable, 'hint'));
+    const mark = element('span', undefined, 'model-catalog-mark'); mark.setAttribute('aria-hidden', 'true');
+    if (active) mark.append(icon('check'));
+    else if (setup) mark.append(icon('plus'));
+    select.append(mark, name, element('span', setup ? 'Set up' : active ? 'Selected' : 'Use model', 'model-catalog-action'));
+    row.append(select);
     return row;
   }
   function renderCatalog() {
     const choices = (state().composer?.models || []).filter(model => isLocal(model) === (source === 'local'));
     for (const detail of results.querySelectorAll('details[data-provider]')) {
+      if (detail.dataset.filtered) continue;
       if (detail.open) expanded.add(detail.dataset.provider); else expanded.delete(detail.dataset.provider);
     }
     results.replaceChildren();
     const available = choices.filter(model => matches(model.label, model.model, model.provider, providerLabel(model.provider)));
     if (available.length) {
       results.append(element('h4', 'Configured models'));
-      for (const model of available) results.append(modelRow(model, !!model.unavailable));
+      for (const model of available) results.append(modelRow(model, !!model.unavailable && model.provider !== 'codex-cli'));
     }
     if (source === 'local') {
-      if (endpointPane) results.append(endpointPane);
       if (localRequest) {
         if (!localPane) { localPane = localModelsView({ request: localRequest }); void localPane.load(); }
-        results.append(localPane.element);
-      } else results.append(button('Manage local models', local));
+        localPane.filter(query);
+        results.append(localPane.catalog);
+      } else if (!available.length) results.append(element('p', 'No configured local models match.', 'hint'));
       return;
     }
     const providersList = (inventory?.providers || []).filter(provider => matches(provider.id, providerLabel(provider.id), ...(provider.models || [])));
     if (providersList.length) results.append(element('h4', 'Browse providers'));
     for (const provider of providersList) {
       const detail = element('details', undefined, 'model-detail-row'); detail.dataset.provider = provider.id;
+      if (query.trim()) detail.dataset.filtered = 'true';
       detail.open = expanded.has(provider.id) || !!query.trim();
       const summary = element('summary'), name = element('span', undefined, 'model-detail-label');
       name.append(element('strong', providerLabel(provider.id)), element('small', provider.id, 'hint'));
-      summary.append(brandIcon(providerBrand(provider.id)), name, element('span', provider.ready ? 'Configured' : 'Needs setup', 'hint'));
+      summary.append(brandIcon(providerBrand(provider.id)), name, element('span', provider.ready ? 'Configured' : 'Needs setup', 'hint'), icon('chevron-down'));
       detail.append(summary);
       for (const model of provider.models || []) {
         if (!matches(provider.id, providerLabel(provider.id), model)) continue;
@@ -133,17 +151,50 @@ export function modelsView({ state, request, choose, local, providers, localRequ
   }
   function render() {
     const current=state(), composer=current.composer;
+    const searchFocused = document.activeElement === search;
     for(const row of body.querySelectorAll('details[data-agent]')) { if(row.open)expanded.add(row.dataset.agent);else expanded.delete(row.dataset.agent); }
-    overview.replaceChildren(...facts([['Orchestrator',current.model||'No model selected'],['Provider',current.provider?providerLabel(current.provider):'Not configured'],['Processing',composer?.readiness?.processing?.description],['Access',composer?.readiness?.issue || 'Configured'],['Work budget',composer?.budget?composer.budget.work_steps+' work steps · '+composer.budget.code_steps+' code steps':undefined]]).childNodes);
+    const label = composer?.models?.find(model => model.provider === current.provider && model.model === current.model)?.label || current.model;
+    currentModel.replaceChildren(brandIcon(providerBrand(current.provider)), element('span', label || 'No model selected'),
+      element('small', 'Current orchestrator', 'hint'), icon('chevron-down'));
+    modelFacts.replaceChildren(...facts([['Provider',current.provider?providerLabel(current.provider):'Not configured'],['Processing',composer?.readiness?.processing?.description],['Access',composer?.readiness?.issue || 'Configured'],['Work budget',composer?.budget?composer.budget.work_steps+' work steps · '+composer.budget.code_steps+' code steps':undefined]]).childNodes);
     for(const [id,node] of buttons){node.setAttribute('aria-selected',String(selected===id));node.tabIndex=selected===id?0:-1;node.disabled=busy;}
-    body.setAttribute('aria-labelledby','models-tab-'+selected);body.replaceChildren();
+    const voiceSelected = selected === 'voice';
+    overview.hidden = voiceSelected;
+    footer.hidden = selected === 'orchestrator' || voiceSelected;
+    providerSetup.hidden = selected !== 'orchestrator' && !voiceSelected;
+    body.setAttribute('aria-labelledby','models-tab-'+selected);
+    if (voiceSelected) {
+      if (body.firstElementChild !== voice.settings) body.replaceChildren(voice.settings);
+      return;
+    }
+    body.replaceChildren();
     if(selected==='orchestrator') {
-      body.append(heading('Allowed orchestrator models','The main assistant uses this model to coordinate and carry out your requests.'));
+      body.append(element('h3', 'Allowed orchestrator models', 'sr-only'));
+      sources.replaceChildren();
+      for (const [id, label] of [['cloud', 'Cloud models'], ['local', 'On this computer']]) {
+        const control = button(label, () => {
+          source = id;
+          query = search.value = '';
+          results.scrollTop = 0;
+          render();
+          sources.querySelector('[aria-pressed="true"]').focus();
+          motion.reveal();
+        });
+        control.setAttribute('aria-pressed', String(source === id)); control.disabled = busy; sources.append(control);
+      }
+      body.append(catalog); renderCatalog();
+      if (source === 'local') {
+        if (localPane) body.append(localPane.element);
+        else body.append(button('Manage local models', local));
+        if (endpointPane) body.append(endpointPane);
+      }
       if (assign && inventory) {
         const localOnly = inventory.inference_mode === 'local_only';
-        const setting = element('section', undefined, 'models-section-head');
-        setting.append(element('h4', localOnly ? 'Local Only is on' : 'Cloud inference is allowed'),
-          element('p', 'This setting applies to model requests across chat, Work, specialists, and memory.', 'hint'),
+        const setting = element('section', undefined, 'models-inference');
+        const policy = element('div');
+        policy.append(element('strong', localOnly ? 'Local Only is on' : 'Cloud inference is allowed'),
+          element('p', 'Applies to chat, Work, specialists, and memory.', 'hint'));
+        setting.append(policy,
           button(localOnly ? 'Allow cloud inference' : 'Use Local Only', async () => {
             try {
               await assign({ action: 'inference_mode', mode: localOnly ? 'allow_cloud' : 'local_only' });
@@ -156,16 +207,8 @@ export function modelsView({ state, request, choose, local, providers, localRequ
           }));
         body.append(setting);
       }
-      const sources = element('div', undefined, 'models-sources'); sources.setAttribute('role', 'group'); sources.setAttribute('aria-label', 'Orchestrator model source');
-      for (const [id, label] of [['cloud', 'Cloud models'], ['local', 'On this computer']]) {
-        const control = button(label, () => { source = id; query = ''; search.value = ''; render(); motion.reveal(); });
-        control.setAttribute('aria-pressed', String(source === id)); control.disabled = busy; sources.append(control);
-      }
-      body.append(sources);
-      if (source === 'cloud') body.append(search);
-      body.append(results); renderCatalog();
       if(composer?.disabled)body.append(element('p',composer.disabled,'hint'));
-      body.append(button('Provider setup', () => providers()));
+      if (searchFocused) search.focus({ preventScroll: true });
     } else {
       const cli=selected==='cli';const agents=inventory?.agents?.filter(agent=>(agent.kind==='cli')===cli)||[];
       body.append(heading(cli?'CLI agents':'Native specialists',cli?'Configured for foreground tasks. CLI billing and sign-in are separate from the orchestrator.':'Specialists inherit the orchestrator unless an explicit model is assigned. Availability also depends on task scope.'));
@@ -177,11 +220,39 @@ export function modelsView({ state, request, choose, local, providers, localRequ
     }
   }
   async function selectModel(model) { if(busy)return;busy=true;notice.hidden=true;render();try{await choose(model); }catch(error){notice.textContent=error.message;notice.hidden=false;}finally{busy=false;render();} }
-  for(const [id,label] of [['orchestrator','Orchestrator'],['native','Specialists'],['cli','CLI agents']]) {
-    const tab=button(label,()=>{selected=id;render();buttons.get(id).focus();motion.reveal();});tab.id='models-tab-'+id;tab.setAttribute('role','tab');tab.setAttribute('aria-controls',body.id);buttons.set(id,tab);tabs.append(tab);
+  const categories = [['orchestrator', 'Orchestrator'], ['native', 'Specialists'], ['cli', 'CLI agents']];
+  if (voice) categories.push(['voice', 'Voice']);
+  for(const [id,label] of categories) {
+    const tab=button(label,()=>{notice.hidden=true;selected=id;render();buttons.get(id).focus();motion.reveal();if (id === 'voice' || !inventory) void load();});tab.id='models-tab-'+id;tab.setAttribute('role','tab');tab.setAttribute('aria-controls',body.id);buttons.set(id,tab);tabs.append(tab);
     tab.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const values=[...buttons.values()],at=values.indexOf(tab),next=event.key==='Home'?0:event.key==='End'?values.length-1:(at+(event.key==='ArrowLeft'?-1:1)+values.length)%values.length;values[next].click();});
   }
-  async function load() { notice.hidden=true;root.setAttribute('aria-busy','true');try { const result=await request();if(!inventory && result.inventory?.inference_mode==='local_only')source='local';inventory=result.inventory;if(!inventory)throw Error('Model assignments are unavailable. Refresh to try again.');if(selected==='orchestrator'&&source==='local'&&localPane)await localPane.load();render(); }catch(error){notice.textContent=error.message;notice.hidden=false;}finally{root.removeAttribute('aria-busy')} }
-  footer.append(button('Refresh',()=>void load()));root.append(overview,tabs,notice,body,footer);render();
+  async function load() {
+    if (selected === 'voice') return voice.load();
+    if (loadingInventory) return;
+    loadingInventory = true;
+    notice.hidden = true;
+    root.setAttribute('aria-busy', 'true');
+    try {
+      const result = await request();
+      if (!inventory && result.inventory?.inference_mode === 'local_only') source = 'local';
+      inventory = result.inventory;
+      if (!inventory) throw Error('Model assignments are unavailable. Refresh to try again.');
+      if (selected === 'orchestrator' && source === 'local' && localPane) await localPane.load();
+      render();
+    } catch (error) {
+      notice.textContent = error.message;
+      notice.hidden = selected === 'voice';
+    } finally {
+      loadingInventory = false;
+      root.removeAttribute('aria-busy');
+    }
+  }
+  const refresh = button(undefined, () => void load(), 'quiet models-refresh');
+  refresh.append(icon('refresh-cw')); refresh.setAttribute('aria-label', 'Refresh'); refresh.title = 'Refresh models';
+  searchField.append(icon('search'), search); toolbar.append(searchField, sources, refresh); catalog.append(toolbar, results);
+  const providerSetup = button('Provider setup', () => providers());
+  const header = element('div', undefined, 'models-header'); header.append(tabs, providerSetup);
+  const footer = element('div', undefined, 'review-actions'); footer.append(button('Refresh', () => void load()));
+  root.append(overview, header, notice, body, footer);render();
   return {element:root,load,update(){const current=state(),next=JSON.stringify([current.provider,current.model,current.composer]);if(signature!==next){signature=next;render();}}};
 }

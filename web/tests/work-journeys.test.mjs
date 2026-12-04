@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -50,13 +50,53 @@ async function action(app, body, expected = 200) {
     method:'POST', headers:{'Content-Type':'application/json', Origin:app.url},
     body:JSON.stringify(body),
   });
-  assert.equal(response.status,expected,response.ok ? undefined : await response.text());
+  assert.equal(response.status,expected,response.ok ? undefined : await response.clone().text());
   return response;
 }
 
 function send(app, context, text) {
   return action(app,{op:'send',context,id:randomUUID(),text,files:[]});
 }
+
+test('a notification opens its retained update and selects that update for a voice follow-up', { timeout: 40000 }, async () => {
+  const app = await fixture({ chatCount: 3, conversationalReplies: true });
+  let live;
+  try {
+    const origin = app.seededChats[1].id;
+    const run = app.seededChats[2].id;
+    const inbox = join(app.traceDirectory, '..', 'inbox');
+    const id = 'fixture-watch-update';
+    const update = { version: 1, id, kind: 'job', status: 'completed', created_at: new Date().toISOString(),
+      title: 'Registration opened', summary: 'The venue is accepting bookings.', evidence: ['evidence-registration'],
+      next_step: 'Review the available dates.', origin_conversation_id: origin, conversation_id: run };
+    await mkdir(inbox, { recursive: true });
+    await writeFile(join(inbox, id + '.json'), JSON.stringify(update), { mode: 0o600 });
+    live = await events(app);
+    const first = await live.until(s => s.connection === 'connected', 'connected chat');
+    const { profile } = await (await fetch(app.url + '/api/notification-profile')).json();
+    const target = { op: 'notification-open', kind: 'update', id, context: first.context };
+    const wrong = await action(app, { ...target, profile: 'different-profile' }, 400);
+    assert.match((await wrong.json()).error, /different Hot Cross Buns profile/);
+    const opened = await (await action(app, { ...target, profile })).json();
+    assert.equal(opened.context, 'conversation:' + origin);
+    assert.deepEqual(opened.update.evidence, ['evidence-registration']);
+    assert.equal(opened.update.reply, true);
+    assert.equal(opened.update.run, true);
+    assert.equal(await readFile(join(inbox, id + '.json'), 'utf8'), JSON.stringify(update));
+    const evidence = await (await action(app, { ...target, profile, context: opened.context, view: 'run' })).json();
+    assert.equal(evidence.context, 'conversation:' + run);
+    await action(app, { ...target, profile, context: evidence.context });
+    await action(app, { op: 'save', context: opened.context, text: 'Unsent words' });
+    await action(app, { op: 'notification-reply', context: opened.context, id });
+    await action(app, { op: 'voice-popup-turn', context: opened.context, id: randomUUID(), text: 'What changed in that update?' });
+    const spoken = await live.until(s => s.state?.messages?.some(message => message.role === 'You' &&
+      message.text === 'What changed in that update?' && message.reply_to_update_id === id), 'voice turn in the owning chat');
+    assert.equal(spoken.context, opened.context);
+    const draft = await (await action(app, { op: 'draft', context: opened.context })).json();
+    assert.equal(draft.text, 'Unsent words');
+    assert.equal(draft.reply_to_update_id, id);
+  } finally { live?.close(); await app.close(); }
+});
 
 function routeWork(tool) {
   return {role:'assistant',content:JSON.stringify({kind:'work',text:'',tool})};
@@ -740,6 +780,38 @@ test('checkpoint resume rejects changed staged output before another model reque
   }
 });
 
+test('opening and declining a connected draft review leaves the external destination untouched', { timeout: 40000 }, async () => {
+  let writes = 0, live, app;
+  const sink = createServer((_request, response) => { writes++; response.end('accepted'); });
+  await new Promise(resolve => sink.listen(0, '127.0.0.1', resolve));
+  try {
+    app = await workJourneyFixture({
+      settings: { connectors: [{ version: 1, id: 'fixture', name: 'Fixture webhook', kind: 'http_webhook',
+        resource: 'http://127.0.0.1:' + sink.address().port, authentication: 'none' }] },
+      queuedRequests: [{ text: journeyPrompts.dispatch, options: { Mode: 'act', ConnectorIDs: ['fixture'], MaxSteps: 8 } }],
+    });
+    live = await events(app);
+    const initial = await live.until(s => s.state?.queue?.length, 'queued connected draft');
+    await action(app, { op: 'frame', context: initial.context, frame: {
+      type: 'queue', queue: { action: 'run', request_id: randomUUID(), id: initial.state.queue[0].id },
+    } });
+    const pending = await live.until(s => s.state?.approval, 'connected action review');
+    const { profile } = await (await fetch(app.url + '/api/notification-profile')).json();
+    const target = { op: 'notification-open', context: pending.context, kind: 'review', profile,
+      conversation: pending.state.conversation_id, id: pending.state.approval.id };
+    const opened = await (await action(app, target)).json();
+    assert.equal(opened.review.id, pending.state.approval.id);
+    assert.equal(writes, 0);
+    await action(app, { op: 'approve', context: opened.context, id: opened.review.id, approved: false });
+    await live.until(s => !s.state?.running && !s.state?.approval, 'declined review');
+    await action(app, target, 400);
+    assert.equal(writes, 0);
+  } finally {
+    live?.close(); await app?.close();
+    await new Promise(resolve => sink.close(resolve));
+  }
+});
+
 test('process death after approved dispatch surfaces one uncertain receipt and rejects replay',{timeout:45000},async () => {
   let count = 0;
   const received = Promise.withResolvers();
@@ -769,7 +841,14 @@ test('process death after approved dispatch surfaces one uncertain receipt and r
     }});
     const review = await live.until(s=>s.state?.approval,'exact action review');
     assert.equal(count,0);
-    await action(app,{op:'approve',context:review.context,id:review.state.approval.id,approved:true});
+    const { profile } = await (await fetch(app.url + '/api/notification-profile')).json();
+    const target = { op: 'notification-open', kind: 'review', profile, context: review.context,
+      conversation: review.state.conversation_id, id: review.state.approval.id };
+    await action(app, { ...target, id: '0'.repeat(64) }, 400);
+    const opened = await (await action(app, target)).json();
+    assert.equal(opened.review.id, review.state.approval.id);
+    assert.equal(count, 0);
+    await action(app,{op:'approve',context:opened.context,id:opened.review.id,approved:true});
     const deadline = AbortSignal.timeout(8000);
     const posted = await Promise.race([
       received.promise,

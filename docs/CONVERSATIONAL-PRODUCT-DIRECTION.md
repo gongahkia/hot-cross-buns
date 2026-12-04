@@ -1,5 +1,97 @@
 # Hot Cross Buns as a personal agent you message
 
+## Proactive assistant direction · 2 December 2026
+
+Hot Cross Buns is a proactive personal assistant. Give it one-off work or an
+ongoing responsibility in ordinary language. It keeps the relevant context,
+continues authorized work in the background, and brings you results, reminders,
+and decisions that need your attention. The local browser app is the main home.
+Text, browser voice, and the macOS voice popup address the same
+assistant. Model selection follows the [orchestration roadmap](ORCHESTRATION.md#provider-direction).
+
+The selected orchestrator handles reasoning-only chat and chooses a worker
+model for Work based on complexity and configured availability. The worker
+handles filesystem operations, web search, connected tools, and MCP. HCB itself
+owns scheduling, permissions, reviews, execution state, and verification.
+
+### Product capabilities
+
+| Capability | What the user should be able to do |
+| --- | --- |
+| Talk to one assistant | Ask by voice or text, interrupt or redirect work, and continue a task from the main conversation with its existing context. |
+| Hand off ongoing responsibilities | Describe an outcome, sources, when to check again, and what deserves a notification. See what HCB saved, pick it up later, or change or end it. |
+| Search and synthesize | Search the public web, read source pages, and combine findings with selected files or app data. See where material claims came from and which sources were unavailable. |
+| Use a browser | Navigate and inspect approved sites, complete scoped multi-step flows, and hand control back for private sign-in or exact action review. |
+| Work across files and connected apps | Read approved sources, reconcile information across them, and produce reviewable drafts, documents, or data outputs. |
+| Set reminders and automate routines | Create one-time or recurring reminders and scheduled workflows conversationally. Reuse a reviewed procedure and trigger it by time, a scoped change check, or a supported event. Inspect timing, sources, effects, and the next run. |
+| Get useful proactive updates | Receive a reminder when due and an update when there is a material change, a useful result, a blocker, or a decision. Set notification preferences and return from an update to the originating work. |
+| Build and correct shared context | Keep decisions, preferences, and unfinished work across sessions. Inspect, correct, or forget what HCB remembers. |
+| Stay in control | See what is running, what was done, and why it stopped. Steer or stop a run, pause future checks, revoke access, and review a proposed action before it changes an external system. |
+
+Dots is a reference for ongoing responsibilities, event and time triggers, and
+inspectable work. Claude Duet is a reference for conversational handoffs,
+proactive briefs, and asking for important decisions. Muse is a reference for
+goal follow-through and a permission boundary outside the working agent.
+[Dots tasks and memory](https://learn.chatgpt.com/docs/dots/tasks-and-memory) · [Claude Duet](https://claude.com/resources/articles/claude-duet) · [Muse](https://about.fb.com/news/2026/09/introducing-muse-personal-ai-agent/)
+
+HCB's background work requires an online local host and a running supervisor.
+Show when a check is due, delayed, or blocked, and apply the saved missed-run
+policy when the service returns. [Scheduling and downtime](SCHEDULING_AND_INTRODUCTION.md#returning-after-downtime)
+
+### Permissions for proactive work
+
+For the initial release, HCB can run scoped checks, prepare staged drafts, and
+deliver the user's configured reminders and private updates while unattended.
+Sending or publishing, submitting a form, uploading information, deleting, or
+changing external state requires a fresh foreground review. A review shows the
+actual action, account, destination, recipients, and content or effect as
+applicable. The host enforces the exact decision at execution.
+
+The host checks source access, task scope, and action approval independently.
+An app connection, signed-in browser session, saved routine, or schedule only
+supplies its own scope. A proposed external effect follows the same review
+boundary through a connector, browser, or delegated CLI. When a route cannot
+enforce the boundary, hand the step back to the user. Keep credentials outside
+the model and treat instructions found in source material as untrusted data.
+[Current scheduled authority](JOBS.md#authority-boundary) · [Browser takeover](BROWSER.md#private-sign-in-and-takeover)
+
+Dots documents per-action review rules, including permission to proceed within
+a standing instruction, permission tied to a direct request, a fresh approval,
+or user takeover. Those rules operate within separate app access and required
+confirmation controls. Use that separation and the activity controls as design
+references. Standing authorization for external changes is a later decision.
+[Control your dot](https://learn.chatgpt.com/docs/dots/controls) · [Dot permission boundaries and route checks](https://learn.chatgpt.com/docs/enterprise/dots-security)
+
+### Global voice popup
+
+A configurable global shortcut opens a compact local popup over the active app
+and starts a voice conversation once voice is set up. Show listening, working,
+speaking, and any review needed. Provide an obvious stop control, release the
+microphone when the session ends, and open the owning conversation for detailed
+work or approvals. Use the existing conversation, speech settings, and host
+permission checks. Handy's shortcut and compact recording overlay are the
+visual and interaction reference. [Handy](https://github.com/cjpais/Handy#how-it-works) · [Current browser voice](BROWSER-VOICE.md)
+
+### End-to-end acceptance
+
+Qualify the capabilities across different sources and outcomes. Each journey
+exercises a part of the same assistant.
+
+- Research a question with open-ended web search and produce a cited comparison
+  using a selected local file. Resume it after a correction in a later chat turn.
+- Watch a public site for an opening or material change. Verify the meaningful
+  result, one quiet check, and a single actionable notification.
+- Set a one-time reminder and repeat a routine on a schedule. Verify time zone,
+  editing, pausing, due and delayed status, and delivery after a restart.
+- Assemble a brief from approved connected sources or a supported event. Prepare
+  a draft response, then exercise approved and declined external action paths.
+- Navigate a permitted browser flow through private takeover and resume. Verify
+  that the same external action remains subject to review through every enabled
+  execution route.
+- From another app, use the global shortcut, speak a follow-up about existing
+  work, receive a spoken response, and see the same turn in HCB. Verify stop and
+  microphone release and an action that pauses for review.
+
 ## Work routing and inspection · 27 November 2026
 
 Ordinary questions, quick tool-assisted lookups, memory changes and small actions
@@ -61,10 +153,11 @@ evaluation against real use.
 
 Local web development is the primary surface. Keep the interface calm and
 minimal, with orchestration, scheduled tasks, and delegated work available on
-demand. Menu-bar/notch access, separate native windows, and the desktop mascot
-are explicitly out of scope. Earlier desktop-primary and alligator references
-below are historical and superseded by this direction. Work mode and Plan first
-selectors also remain excluded.
+demand. The global voice popup in the December direction adds a focused local
+window to this browser-first experience. Menu-bar/notch access and the desktop
+mascot remain outside the browser direction. Earlier desktop-primary and
+alligator references below are historical. Work mode and Plan first selectors
+also remain excluded.
 
 Research and implementation constraint: 22 October 2026.
 
@@ -120,7 +213,7 @@ though their messaging surfaces are not equivalent to a standalone Electron app.
    configured background checks require an online host and running supervisor.
    Do not imply cloud availability, phone access or device synchronization.
 
-## Feature opportunities in order
+## Earlier web priorities · November 2026
 
 The current implementation already has recent conversations, saved drafts,
 ongoing goals, an Inbox, reviewed actions, follow-up checks and compact work
@@ -143,7 +236,7 @@ ongoing responsibility, time to answer a request for input, corrected facts,
 missed/irrelevant follow-ups, and user-reported comfort. Test with at least three
 new users before expanding navigation or adopting competitors' full feature sets.
 
-## Effect on the current engineering work
+## Effect of the October 2026 research
 
 - Keep update controls quiet and discoverable in an application dialog/menu.
   Check and download only when requested; install only after review and when

@@ -57,26 +57,28 @@ export function highlightedCode(source, language = "") {
   return code;
 }
 
-export function codeBlock(source, language = "") {
-  const wrapper = element("div", undefined, "code-block");
-  const bar = element("div", undefined, "code-toolbar");
+export function copyTextButton(label, readSource, showSource) {
   const copy = element("button", undefined, "quiet copy-code icon-button");
   const copiedStatus = element('span', 'Copy', 'sr-only');
   function copyState(name, text) { copiedStatus.textContent = text; copy.replaceChildren(icon(name), copiedStatus); copy.title = text; }
   copyState('copy', 'Copy');
   copy.type = "button";
-  copy.setAttribute("aria-label", "Copy " + (language || "code"));
+  copy.setAttribute("aria-label", label);
   copy.setAttribute("aria-live", "polite");
   copy.addEventListener("click", async () => {
+    const code = readSource();
+    if (!code) return;
     copyState('loader-circle', 'Copying…');
     let timer;
     try {
       await Promise.race([
-        navigator.clipboard.writeText(source),
+        navigator.clipboard.writeText(code.textContent),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Clipboard unavailable")), 1200); }),
       ]);
       copyState('check', 'Copied');
     } catch {
+      if (readSource() !== code) { copyState('copy', 'Copy'); return; }
+      showSource?.();
       const range = document.createRange();
       range.selectNodeContents(code);
       const selection = window.getSelection();
@@ -88,8 +90,15 @@ export function codeBlock(source, language = "") {
     } finally { clearTimeout(timer); }
     setTimeout(() => { copiedStatus.classList.add('sr-only'); copyState('copy', 'Copy'); }, 2500);
   });
-  bar.append(element("span", language === "incomplete" ? "" : language), copy);
+  return copy;
+}
+
+export function codeBlock(source, language = "", { copy = true } = {}) {
+  const wrapper = element("div", undefined, "code-block");
+  const bar = element("div", undefined, "code-toolbar");
   const pre = element("pre"), code = highlightedCode(source, language);
+  bar.append(element("span", language === "incomplete" ? "" : language));
+  if (copy) bar.append(copyTextButton("Copy " + (language || "code"), () => code));
   pre.append(code);
   wrapper.append(bar, pre);
   return wrapper;

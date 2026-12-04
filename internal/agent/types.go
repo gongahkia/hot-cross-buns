@@ -99,8 +99,22 @@ type TurnRequest struct {
 	System           string           `json:"system"`
 	Messages         []Message        `json:"messages"`
 	Tools            []ToolDefinition `json:"tools"`
+	RequiredTool     string           `json:"-"`
 	Computer         *ComputerUse     `json:"computer,omitempty"`
 }
+
+// ToolResultRequired requests a fresh, host-scoped tool call before completion.
+type ToolResultRequired struct {
+	Name   string
+	Reason string
+}
+
+func (err ToolResultRequired) Error() string { return err.Reason }
+
+// CompletionRejected reports a terminal host-confirmed failure.
+type CompletionRejected struct{ Reason string }
+
+func (err CompletionRejected) Error() string { return err.Reason }
 
 // Turn is a completed model response. Text may accompany tool calls; the loop
 // records it, invokes calls, then requests another turn.

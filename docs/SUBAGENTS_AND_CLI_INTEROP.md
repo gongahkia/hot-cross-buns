@@ -12,6 +12,10 @@ different tools, expertise, or independent verification. The manager checks
 the returned evidence and remains responsible for the answer. Specialist
 availability still depends on the task's permissions and inference settings.
 
+This guide covers the current delegated adapters. For an already signed-in
+Codex CLI as the main assistant, see the
+[orchestrator pilot](ORCHESTRATION.md#run-the-codex-cli-pilot).
+
 ## Create a specialist in conversation
 
 Ask Hot Cross Buns in ordinary chat, for example:

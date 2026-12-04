@@ -221,13 +221,26 @@ lifecycle. On restart, admitted interrupted work requires explicit recovery.
 
 ## Monitoring and availability
 
-Configured recurring checks still run through Hot Cross Buns's existing job supervisor
-on this execution host. Start or install it through the host's reviewed Recovery
-controls, using the same profile and a stable runtime location. The companion
-API does not install or start a supervisor implicitly. Its availability is
-separate from the job supervisor's availability. Client-off completion requires
-the execution host to stay online. Mobile notifications and offline client
-synchronization remain pending.
+Configured recurring checks run through Hot Cross Buns's native supervisor on
+the execution host. To let the companion start that supervisor, use
+`HOT_CROSS_BUNS_COMPANION_RUN_SCHEDULER=1` or set `"scheduler": true` in the
+Linux/macOS service configuration. Use the same profile and a stable runtime
+location. Only one supervisor owns that profile. Keep the execution host
+online for tasks to run with the desktop or phone browser closed.
+
+For phone alerts, configure an authenticated private ntfy topic and subscribe
+to it from the phone. Set `HOT_CROSS_BUNS_NTFY_URL` to the topic URL,
+`HOT_CROSS_BUNS_NTFY_TOKEN_FILE` to an absolute path to a private publish-token
+file, and `HOT_CROSS_BUNS_COMPANION_ORIGIN` to the HTTPS companion origin. The
+service generators also accept `"phone": {"topic": "https://push.example/my-topic", "tokenFile": "/absolute/path/to/publish.token"}`
+with `"scheduler": true` and `"origin"` set. The companion-launched supervisor
+must own the profile for this configuration to send alerts.
+
+Alerts cover recent scheduled results and check failures with an owning
+conversation. The push service receives generic text and a link containing that
+chat's opaque ID. Tap it to prefill the owning chat, then authenticate normally
+to read the update. A recorded handoff confirms acceptance by ntfy. Join the
+topic on your phone for delivery. [ntfy publishing](https://docs.ntfy.sh/publish/)
 
 An open chat now shows **Recurring checks** for checks owned by that conversation.
 It displays the host's reported state, issue, unsuccessful count and next action.

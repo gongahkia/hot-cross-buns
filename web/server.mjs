@@ -4,10 +4,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, isAbsolute } from 'node:path';
 import { createServer } from "node:http";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { attachmentPreview } from "./attachment-preview.mjs";
 import { editAttachment } from '../app-host/src/attachment-edit.mjs';
 import { taskSummaries, delegatedSummaries, agentSummaries } from "./task-summaries.mjs";
-import { activeRunControl } from './run-control.mjs';
+import { activeRunControl, activeVoiceControl } from './run-control.mjs';
 import { localServers } from './local-servers.mjs';
 import { listLocalApps, localAppStatus } from './local-app-status.mjs';
 import { agentChanges, artifactReplaySelection } from './agent-changes.mjs';
@@ -24,6 +26,7 @@ import { memorySync } from "../app-host/src/memory-sync.mjs";
 import { browserVoice } from "./voice-service.mjs";
 import { eventHooks } from './event-hooks.mjs';
 import { MAX_AUDIO_BYTES } from "../app-host/src/voice.mjs";
+import { announceReview, notificationProfile, openNotification, registerNotificationHost, retainedUpdate } from './notifications.mjs';
 
 import brandCatalog from "../internal/branding/catalog.json" with { type: "json" };
 
@@ -40,6 +43,12 @@ const assets = new Map([
   ["/voice.mjs", ["voice.mjs", "text/javascript; charset=utf-8"]],
   ["/voice-capture.mjs", ["voice-capture.mjs", "text/javascript; charset=utf-8"]],
   ["/voice-controller.mjs", ["voice-controller.mjs", "text/javascript; charset=utf-8"]],
+  ["/voice-playback.mjs", ["voice-playback.mjs", "text/javascript; charset=utf-8"]],
+  ["/voice-reply.mjs", ["voice-reply.mjs", "text/javascript; charset=utf-8"]],
+  ["/voice-realtime.mjs", ["voice-realtime.mjs", "text/javascript; charset=utf-8"]],
+  ["/voice-pcm-worklet.js", ["voice-pcm-worklet.js", "text/javascript; charset=utf-8"]],
+  ["/voice-popup", ["voice-popup.html", "text/html; charset=utf-8"]],
+  ["/voice-popup.mjs", ["voice-popup.mjs", "text/javascript; charset=utf-8"]],
   ["/canvas.mjs", ["canvas.mjs", "text/javascript; charset=utf-8"]],
   ["/file-references.mjs", ["file-references.mjs", "text/javascript; charset=utf-8"]],
   ["/brands.mjs", ["brands.mjs", "text/javascript; charset=utf-8"]],
@@ -91,7 +100,7 @@ const assets = new Map([
 ]);
 const headers = {
   "Cache-Control": "no-store",
-  "Content-Security-Policy": "default-src 'self'; connect-src 'self' http://127.0.0.1:* https://127.0.0.1:* http://localhost:* https://localhost:*; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; frame-src 'self' about: http://localhost:* https://localhost:* http://127.0.0.1:* https://127.0.0.1:* https://www.youtube-nocookie.com https://player.vimeo.com; media-src 'self' https: http:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "Content-Security-Policy": "default-src 'self'; connect-src 'self' wss://api.elevenlabs.io http://127.0.0.1:* https://127.0.0.1:* http://localhost:* https://localhost:*; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; frame-src 'self' about: http://localhost:* https://localhost:* http://127.0.0.1:* https://127.0.0.1:* https://www.youtube-nocookie.com https://player.vimeo.com; media-src 'self' https: http:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
 };
@@ -133,6 +142,7 @@ function projection(host, corrections) {
   const snapshot = host.snapshot();
   const state = snapshot.state;
   const control = activeRunControl(host);
+  const voiceControl = activeVoiceControl(host);
   return {
     context: host.context, connection: snapshot.connection, switching: snapshot.sessionSwitching,
     correction: corrections?.overlay({})?.correction,
@@ -141,6 +151,8 @@ function projection(host, corrections) {
     tasks: taskSummaries(host),
     helpers: delegatedSummaries(host),
     control: control && { stop: control.id },
+    voiceControl: voiceControl?.id,
+    voiceCanGuide: !!voiceControl?.guidance,
     agents: agentSummaries(host),
     scheduled: { entries: state?.checks || [], running: !!state?.supervisor_running, issue: state?.checks_issue },
     responses: responseReferences(state),
@@ -163,6 +175,8 @@ function projection(host, corrections) {
 export async function startWeb(options, port = 4317, voiceOptions = {}) {
   await buildBrowserDependencies();
   const host = new Application(options);
+  let profile, notificationRegistration;
+  const announcedReviews = new WeakMap();
   const voice = browserVoice(host, voiceOptions);
   const hooks = eventHooks(host);
   const inspection = taskDetails(host);
@@ -191,14 +205,16 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     const transient = transientDraftRefs.get(host.backend);
     const quote = enabled ? saved?.response_quote : transient?.context === context ? transient.quote : undefined;
     const replyToTask = enabled ? saved?.reply_to_task_id : transient?.context === context ? transient.task : undefined;
+    const replyToUpdate = enabled ? saved?.reply_to_update_id : transient?.context === context ? transient.update : undefined;
     const { title = "", source = "" } = host.backend.state;
-    return corrections.overlay({ context, title, source, text: saved?.text ?? "", uploads: saved?.uploads ?? [], ...(quote ? { response_quote: quote } : {}), ...(replyToTask ? {reply_to_task_id:replyToTask}:{}), ...(saved?.reply_to_update_id ? { reply_to_update_id: saved.reply_to_update_id } : {}) });
+    return corrections.overlay({ context, title, source, text: saved?.text ?? "", uploads: saved?.uploads ?? [], ...(quote ? { response_quote: quote } : {}), ...(replyToTask ? {reply_to_task_id:replyToTask}:{}), ...(replyToUpdate ? { reply_to_update_id: replyToUpdate } : {}) });
   }
-  async function saveDraft(value) {
+  async function saveDraft(value, requireRetention = false) {
     const owner = host.backend;
     const { enabled } = await host.drafts.request({ action: "save", draft: value });
+    if (!enabled && requireRetention) throw new RequestError(409, 'Enable unsent draft retention before capturing from another app.');
     // Keep selected reply context usable when unsent drafts are not retained.
-    if (!enabled && (value.response_quote || value.reply_to_task_id)) transientDraftRefs.set(owner, {context:value.context,quote:value.response_quote,task:value.reply_to_task_id});
+    if (!enabled && (value.response_quote || value.reply_to_task_id || value.reply_to_update_id)) transientDraftRefs.set(owner, {context:value.context,quote:value.response_quote,task:value.reply_to_task_id,update:value.reply_to_update_id});
     else transientDraftRefs.delete(owner);
     return value;
   }
@@ -209,6 +225,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     if (body.action === "inference_mode") {
       if (!["local_only", "allow_cloud"].includes(body.mode)) throw new RequestError(400, "Choose an inference mode.");
       if (host.sessions.busy) throw new RequestError(409, "Wait for active work to finish before changing inference mode.");
+      if (body.mode === "local_only") voice.stopLive();
       action.inference_mode = body.mode;
     } else if (body.action === "endpoint_review") {
       if (typeof body.provider !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(body.provider) ||
@@ -255,6 +272,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     return { rows: result.rows, inventory: result.inventory, review: result.review, confirmed: result.confirmed };
   }
   const mentions = workspaceMentions(host);
+  const voiceControls = new Map();
   async function action(body) {
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new RequestError(400, "Choose a browser action.");
     const { context, op } = body;
@@ -306,6 +324,64 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     }
     requireContext(context);
     switch (op) {
+      case 'notification-open':
+        host.mutable();
+        return openNotification(host, body, profile, reviewFor);
+      case 'notification-reply': {
+        const saved = await draft();
+        if (saved.correction) throw new RequestError(409, 'Finish the correction before replying to an update.');
+        if (!body.clear) {
+          const entry = await retainedUpdate(host, body.id);
+          requireContext(context);
+          if (entry.origin_conversation_id !== host.backend.state?.conversation_id) throw new RequestError(409, 'Open this update’s chat before replying.');
+        }
+        requireContext(context);
+        return saveDraft({ ...saved, reply_to_update_id: body.clear ? undefined : body.id });
+      }
+      case 'voice-popup-turn': {
+        const { id, text } = body;
+        if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 128 * 1024) {
+          throw new RequestError(400, 'Record a spoken message before sending.');
+        }
+        if (body.voice_session !== undefined) voice.checkLive(context, body.voice_session);
+        const control = activeVoiceControl(host);
+        const state = host.backend.state;
+        if (state.dialogue_busy || state.pending_operation || state.pending_approval || state.panel || state.external) {
+          throw new RequestError(409, 'Finish the current chat step before sending another voice turn.');
+        }
+        if (body.voice_control !== undefined) {
+          const signature = digest([context, body.voice_control, text, body.voice_session]);
+          const prior = voiceControls.get(id);
+          if (prior) {
+            if (prior.signature !== signature) throw new RequestError(409, 'This voice turn identity has already been used.');
+            return prior.receipt;
+          }
+          if (!control || control.id !== body.voice_control) throw new RequestError(409, 'The task changed. Open the current task before steering it.');
+          const stop = /^(?:please )?(?:stop|cancel)(?: this task| this work| working)?[.!]?$/i.test(text.trim());
+          if (!stop && !control.guidance) throw new RequestError(409, 'This task is preparing. Wait for it to start accepting guidance, or say “stop this task”.');
+          const result = await control.owner.controlRun({ request_id: id, id: stop ? control.id : control.guidance, action: stop ? 'stop' : 'guide', ...(stop ? {} : { text: text.trim() }) });
+          if (result?.error) throw new RequestError(409, result.error);
+          const receipt = { dialogueId: createHash('sha256').update(id).digest('hex'), controlReply: stop ? 'Stopping this task.' : 'I passed your guidance to the running task.' };
+          voiceControls.set(id, { signature, receipt });
+          if (voiceControls.size > 64) voiceControls.delete(voiceControls.keys().next().value);
+          if (body.voice_session !== undefined) voice.noteLiveTurn(context, body.voice_session, receipt);
+          return receipt;
+        }
+        if (state.running || control) throw new RequestError(409, 'The chat started working. Try the voice turn again to steer the current task.');
+        const saved = await draft();
+        requireContext(context);
+        if (host.backend.state !== state && (host.backend.state.running || host.backend.state.dialogue_busy || host.backend.state.pending_operation || host.backend.state.pending_approval || host.backend.state.panel || host.backend.state.external || activeVoiceControl(host))) {
+          throw new RequestError(409, 'Finish the current step in Hot Cross Buns before sending another voice turn.');
+        }
+        // A popup turn keeps the typed draft and its attachments intact.
+        // An explicitly selected notification update gives the spoken reply its subject.
+        const messageOffset = state.messages?.length ?? 0;
+        await host.send({ type: 'upload_submit', upload: { request_id: id, context, text, files: [],
+          ...(!saved.correction && saved.reply_to_update_id ? { reply_to_update_id: saved.reply_to_update_id } : {}) } });
+        const receipt = { dialogueId: createHash('sha256').update(id).digest('hex'), messageOffset };
+        if (body.voice_session !== undefined) voice.noteLiveTurn(context, body.voice_session, { ...receipt, text: text.trim() });
+        return receipt;
+      }
       case 'file-navigation': {
         if(!['status','focus','root'].includes(body.action))throw new RequestError(400,'Choose a folder action.');
         const result=await host.backend.workspace({request_id:randomUUID(),operation:body.action,path:body.path || ''});requireContext(context);
@@ -639,6 +715,16 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
   }
 
   function broadcast() {
+    if (notificationRegistration && !closing) {
+      for (const owner of host.sessions.workers) {
+        const conversation = owner.state?.conversation_id;
+        if (owner.closed || !conversation || !owner.state.desktop_notifications) continue;
+        const review = reviewFor(owner.state, 'conversation:' + conversation);
+        if (!review || announcedReviews.get(owner) === review.id) continue;
+        announcedReviews.set(owner, review.id);
+        announceReview(options.notifications.executable, notificationRegistration, conversation, review.id);
+      }
+    }
     if (!streams.size) return;
     const frame = "data: " + JSON.stringify(projection(host, corrections)) + "\n\n";
     for (const stream of streams) {
@@ -655,6 +741,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       if (req.headers.host !== expected) throw new RequestError(421, "Open the local address printed by the server.");
       const origin = "http://" + expected;
       const url = new URL(req.url, origin);
+      if (req.method === 'GET' && req.url === '/api/notification-profile') return json(res, 200, { profile });
       const eventPath = /^\/events\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,95})$/.exec(url.pathname);
       if (req.method === 'POST' && eventPath) {
         if (closing || url.search || req.headers.origin || req.headers['sec-fetch-site']) throw new RequestError(403, 'Event endpoints require a signed service request.');
@@ -710,6 +797,27 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
         try { return json(res, 200, await voice.transcribe(url.searchParams.get("grant"), bytes, "audio/wav", controller.signal)); }
         finally { res.off("close", disconnected); }
       }
+      if (req.method === "POST" && url.pathname === "/api/voice/speech") {
+        if (req.headers["content-type"] !== "application/json") throw new RequestError(415, "Use JSON for voice playback.");
+        let body;
+        try { body = JSON.parse(await readBody(req, 4096)); }
+        catch (error) { if (error.status) throw error; throw new RequestError(400, "Invalid voice playback request."); }
+        requireContext(body?.context);
+        const controller = new AbortController();
+        res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+        const snapshot = projection(host, corrections);
+        const audio = await voice.speak(body, { ...snapshot.state, tasks: snapshot.tasks }, controller.signal);
+        res.writeHead(200, { ...headers, 'Content-Type': 'application/octet-stream' });
+        let bytes = 0;
+        const bounded = audio.pipeThrough(new TransformStream({ transform(chunk, stream) {
+          bytes += chunk.byteLength;
+          if (bytes > 8 * 1024 * 1024) throw new Error('The speech stream exceeded its size limit.');
+          stream.enqueue(chunk);
+        } }));
+        try { await pipeline(Readable.fromWeb(bounded), res, { signal: controller.signal }); }
+        catch { res.destroy(); }
+        return;
+      }
       if (req.method === "POST" && req.url === "/api/action") {
         if (req.headers["content-type"] !== "application/json") throw new RequestError(415, "Use JSON for browser actions.");
         let body;
@@ -729,19 +837,27 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       if (req.method === "POST" && url.pathname === "/api/attachment") {
         if (req.headers["content-type"] !== "application/octet-stream") throw new RequestError(415, "Choose a file from your device.");
         const context = url.searchParams.get("context"), name = url.searchParams.get("name") || "";
+        const captured = url.searchParams.get("capture") === "1";
         requireContext(context);
         if (corrections.current()) throw new RequestError(409, 'Corrections use text only. Cancel the correction to attach files to your ordinary draft.');
         const bytes = await readBody(req, attachmentLimit(name));
         const result = await serialized(async () => {
           requireContext(context);
+          if (captured && !(await host.drafts.request({ action: "list" })).enabled) {
+            throw new RequestError(409, 'Enable unsent draft retention before capturing from another app.');
+          }
           const saved = await draft();
           if (saved.correction) throw new RequestError(409, 'The composer changed to a correction draft. No attachment was added.');
           if (saved.uploads.length >= uploadLimits.count || saved.uploads.reduce((total, file) => total + file.size, bytes.length) > uploadLimits.total) {
             throw new RequestError(413, "The draft holds up to 12 files and 16 MiB in total.");
           }
           const imported = await host.importFileBytes(name, bytes, context);
-          return saveDraft({ ...saved, uploads: [...saved.uploads, imported] });
+          return saveDraft({ ...saved, uploads: [...saved.uploads, imported] }, captured);
         });
+        if (captured) {
+          const frame = 'event: capture\ndata: ' + JSON.stringify(context) + '\n\n';
+          for (const stream of streams) if (stream.writableLength < 1024 * 1024) stream.write(frame);
+        }
         return json(res, 200, result);
       }
       throw new RequestError(404, "This page does not exist.");
@@ -755,10 +871,19 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
   server.headersTimeout = 10000;
   try {
     await host.start();
+    profile = await notificationProfile(host.backendStateRoot);
     await new Promise((resolve, reject) => {
       server.once("error", reject);
       server.listen(port, "127.0.0.1", resolve);
     });
+    if (options.notifications) {
+      try {
+        notificationRegistration = await registerNotificationHost(host, server.address(), profile, options.notifications.launch);
+        broadcast();
+      } catch {
+        console.error('Could not register the local web host for desktop notifications.');
+      }
+    }
   } catch (error) {
     voice.close();
     await host.close().catch(() => {});

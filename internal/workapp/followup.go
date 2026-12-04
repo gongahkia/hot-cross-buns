@@ -536,6 +536,12 @@ func checkFrequency(c workhome.Check) string {
 }
 func checkSourceLines(c workhome.Check) []string {
 	lines := []string{c.Definition.SourcePath, "Notify when: " + valueOrNone(c.Definition.AlertWhen), "May " + string(c.Definition.Mode) + "; external actions forbidden unattended"}
+	if c.Definition.WatchURL != "" {
+		lines = append(lines, "Web page: "+c.Definition.WatchURL)
+	}
+	for _, output := range c.Definition.Contract.Artifacts {
+		lines = append(lines, "Required draft: "+output.Path)
+	}
 	for _, id := range c.Definition.ConnectorIDs {
 		lines = append(lines, "Account: "+id+" · allowed reads: "+strings.Join(c.Definition.ReadOperations[id], ", "))
 	}

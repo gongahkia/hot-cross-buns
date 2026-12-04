@@ -42,6 +42,7 @@ func (d DesktopSettings) SynthesisMode() string {
 
 type VoiceSettings struct {
 	Enabled       bool    `json:"enabled"`
+	Realtime      bool    `json:"realtime,omitempty"`
 	SpokenReplies bool    `json:"spoken_replies"`
 	SystemVoice   string  `json:"system_voice,omitempty"`
 	Provider      string  `json:"provider,omitempty"`

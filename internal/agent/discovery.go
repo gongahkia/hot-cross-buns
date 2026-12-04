@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // toolCatalog searches only the host-filtered inventory. Discovery changes
@@ -45,23 +46,37 @@ func (c *toolCatalog) Execute(_ context.Context, raw json.RawMessage) (ToolResul
 		return ToolResult{}, errors.New("provide a bounded tool capability query")
 	}
 	queryText := strings.TrimSpace(input.Query)
-	words := strings.Fields(strings.ToLower(queryText))
+	queryText = strings.ToLower(queryText)
+	words := strings.Fields(queryText)
+	queryNames := map[string]bool{}
+	for _, word := range strings.FieldsFunc(queryText, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-'
+	}) {
+		queryNames[word] = true
+	}
 	type scored struct {
 		d     ToolDefinition
 		score int
 	}
 	matches := []scored{}
+	var named []scored
 	for _, d := range c.definitions {
 		if c.disabled[d.Name] {
 			continue
 		}
-		if strings.EqualFold(queryText, d.Name) {
-			matches = []scored{{d, 1}}
+		name := strings.ToLower(d.Name)
+		if queryText == name {
+			named = []scored{{d, 1}}
 			break
 		}
+		if queryNames[name] {
+			named = append(named, scored{d, 1})
+			continue
+		}
 		score := 0
+		description := name + " " + strings.ToLower(d.Description)
 		for _, word := range words {
-			if strings.Contains(strings.ToLower(d.Name+" "+d.Description), word) {
+			if strings.Contains(description, word) {
 				score++
 			}
 		}
@@ -69,14 +84,23 @@ func (c *toolCatalog) Execute(_ context.Context, raw json.RawMessage) (ToolResul
 			matches = append(matches, scored{d, score})
 		}
 	}
-	sort.SliceStable(matches, func(i, j int) bool { return matches[i].score > matches[j].score })
-	found := []ToolDefinition{}
+	if len(named) > 0 {
+		matches = named
+	} else {
+		sort.SliceStable(matches, func(i, j int) bool { return matches[i].score > matches[j].score })
+	}
+	// The activated inventory carries each complete schema on the next
+	// model turn. Echoing schemas here also replays them as conversation data.
+	type discovered struct {
+		Name string `json:"name"`
+	}
+	found := []discovered{}
 	for _, match := range matches[:min(8, len(matches))] {
 		c.exposed[match.d.Name] = true
-		found = append(found, match.d)
+		found = append(found, discovered{Name: match.d.Name})
 	}
 	data, err := json.Marshal(struct {
-		Tools []ToolDefinition `json:"tools"`
+		Tools []discovered `json:"tools"`
 	}{found})
 	return ToolResult{Content: string(data)}, err
 }

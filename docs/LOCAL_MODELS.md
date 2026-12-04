@@ -1,5 +1,11 @@
 # Local models in the browser app
 
+Active optimization for low-GPU hardware is paused until local models can
+reliably complete representative Work tasks on that hardware. The existing
+Ollama and compatible-server paths below remain available. The current provider
+priority is cloud API keys and two ChatGPT subscription routes, including a
+signed-in Codex CLI as the main orchestrator. [Provider direction](ORCHESTRATION.md#provider-direction) · [Local-model evaluation](verification/local-model-evaluation.md)
+
 Run `make run`, then open **Models → On this computer**. The app can start a
 separately owned Ollama process after reviewing the installed executable and its
 SHA-256. It does not install Ollama automatically. Start, Stop and Download have

@@ -18,6 +18,7 @@ import { transcriptItems } from './transcript.mjs';
 import { canvasWorkspace } from './canvas.mjs';
 import { fileReferences } from './file-references.mjs';
 import { localBrowser } from './local-browser.mjs';
+import { agentEditFollower } from './agent-activity.mjs';
 import {contextMeter} from './context-meter.mjs';
 import { modelPicker } from './model-picker.mjs';
 import { modelsView } from './models-view.mjs';
@@ -33,13 +34,13 @@ import { usageView, usageLimits } from './usage.mjs';
 import { taskDetailView } from './task-details.mjs';
 import { workspaceView } from './workspace.mjs';
 import { streamingResponse } from './streaming.mjs';
-import { mcpApprovalActions, schedulingApprovalActions, filesystemApprovalActions, currentPlan, planReview, planQuestions, correctionText } from './reviews.mjs';
+import { inlineApproval, describeResult, currentPlan, planReview, planQuestions, correctionText } from './reviews.mjs';
 import { icon, setIcon } from "./icons.mjs";
 import { richComposer } from '/vendor/composer-entry.mjs';
 import { composerAction } from './composer-action.mjs';
 import { fileMentions } from './file-mentions.mjs';
 import { pastPrompts, promptHistory } from './prompt-history.mjs';
-import { attachmentCard, pastedFiles } from "./attachments.mjs";
+import { attachmentCard, downloadBlob, pastedFiles } from "./attachments.mjs";
 import { attachmentEditor } from './attachment-editor.mjs';
 
 const $ = id => document.getElementById(id);
@@ -100,9 +101,15 @@ const reading = readingPosition({ transcript: $('transcript'), streaming: $('str
 document.querySelector('.composer-wrap').prepend(reading.element);
 export const find = transcriptFind({ transcript: $('transcript'), revealed: reading.moved });
 let reactionMode = reactionPreference();
-const browser = localBrowser({ inspect: url => call({ op: 'local-app-status', url }) }); document.body.append(browser.element);
+const browser = localBrowser({ inspect: url => call({ op: 'local-app-status', url }), onDismiss: () => edits.dismiss() }); document.body.append(browser.element);
 const filePreviews = fileReferences({ request: body => call({ op: 'file-preview', ...body }), pane: browser });
 const canvas=canvasWorkspace({request:body=>call({op:'canvas-request',...body})});
+const requestEdits = (context, body) => call({ op: 'agent-changes', context, ...body });
+const edits = agentEditFollower({
+  request: requestEdits,
+  blocked: () => dialog.open || !canvas.element.hidden,
+  open: (context, operation) => browser.openEdits({ context, operation, automatic: true, request: body => requestEdits(context, body) }),
+});
 document.body.append(canvas.element);
 document.addEventListener('open-canvas',event=>canvas.open(event.detail,snapshot.context));
 function prepareSidepane() { canvas.close(); if (dialog.open) dialog.close(); showHistory(false); }
@@ -123,7 +130,15 @@ document.body.append(models.element);
 $("attach").replaceChildren(icon("plus"));
 $("send").replaceChildren(icon("send"));
 $("model-picker").append(icon("chevron"));
-const progress = composerProgress({ openFailure: task => {
+const approvalReview = inlineApproval({
+  choose: (review, context, approved, permissionChoice) => void execute(async () => {
+    await call({ op: 'approve', context, id: review.id, approved, ...(permissionChoice ? {permission_choice:permissionChoice} : {}) });
+    if (approved && review.scheduling) scheduled.open();
+  }),
+  correct: (review, context) => void execute(() => beginCorrection({ kind: 'action', review: review.id }, context)),
+});
+let noticeReview;
+const progress = composerProgress({ approval: approvalReview.element, openFailure: task => {
   if (!task.dialogue_id) { void execute(() => showTaskDetails(task.id)); return; }
   const issue = $('dialogue-issue-' + task.dialogue_id);
   issue?.scrollIntoView({ block: 'center' });
@@ -135,7 +150,7 @@ const inspector = technicalActivity({ request: () => call({ op: 'technical-activ
   openServer: (url, trigger) => browser.open(url, trigger),
   openChanges: trigger => {
     const context = snapshot.context;
-    browser.openActivity({ context, trigger, request: body => call({ op: 'agent-changes', context, ...body }) });
+    browser.openActivity({ context, trigger, request: body => requestEdits(context, { children: true, ...body }) });
   },
 });
 document.querySelector('.top-actions').prepend(inspector.trigger);
@@ -147,6 +162,7 @@ inspector.trigger.before(agents.trigger);
 document.body.append(agents.element);
 const scheduled = scheduledPane({ request: body => call({ op: 'scheduled', ...body }),
   description: 'Things I’ll check or remind you about later.',
+  background: () => execute(() => backendRoute('/recovery')),
   events: task => void execute(async () => {const context=snapshot.context;const pane=eventEndpoint({id:task.id,request:body=>call({op:'event-hooks',context,...body})});openDetail('Event endpoint',pane.element);await pane.load();}) });
 document.querySelector('.top-actions').prepend(scheduled.trigger);
 document.body.append(scheduled.element);
@@ -177,9 +193,16 @@ document.querySelector('#send').before(voice.trigger);
 document.querySelector('.composer-wrap').prepend(voice.bar);
 
 function renderProgress() {
-  progress.update(composerTask(snapshot.tasks || [], snapshot.state || {}), { connected: online });
+  const state = snapshot.state;
+  const context = online && snapshot.connection === 'connected' && !snapshot.switching ? snapshot.context : undefined;
+  approvalReview.update(context ? state?.approval : undefined, context);
+  progress.update(composerTask(snapshot.tasks || [], state || {}), { connected: online, context });
+  revealNoticeReview();
   inspector.update(snapshot.agents, { connected: online, context: snapshot.context });
   browser.updateTerminals(snapshot.agents, { connected: online, context: snapshot.context });
+  const working = state?.running || state?.working || state?.dialogueActive ||
+    snapshot.tasks?.some(task => task.active && task.parent === state?.conversation_id);
+  edits.observe(context, working);
   agents.update(snapshot.tasks || [], { connected: online, context: snapshot.context, current: snapshot.state?.conversation_id, primary: snapshot.state?.primary_conversation_id, activity: snapshot.activity });
   scheduled.update(snapshot.scheduled);
 }
@@ -207,9 +230,10 @@ function controls() {
  contextUsage.update(snapshot);
   const state = snapshot.state;
   const enabled = online && snapshot.connection === "connected" && !snapshot.switching && !busy;
+  approvalReview.setEnabled(enabled);
   const writing = enabled && draft?.context === snapshot.context && !state?.panel && !state?.external;
   const waiting = pending?.context === snapshot.context;
-  voice.update({ ...state, context: snapshot.context, connected: online && snapshot.connection === 'connected' && !snapshot.switching }, writing && !waiting);
+  voice.update({ ...state, tasks: snapshot.tasks, context: snapshot.context, connected: online && snapshot.connection === 'connected' && !snapshot.switching }, writing && !waiting);
   input.disabled = !writing;
   input.readOnly = waiting;
   composer.update();
@@ -267,7 +291,7 @@ async function execute(operation) {
       note.setAttribute("role", "alert");
       detail.prepend(note);
     }
-  } finally { busy = false; controls(); status(); }
+  } finally { busy = false; controls(); status(); queueMicrotask(openNotice); }
 }
 async function call(data, binary = false) {
   let response;
@@ -290,8 +314,12 @@ function showDraft(value) {
   const contextChanged = draft?.context !== value?.context;
   if(contextChanged) mentions.close();
   draft = value;
-  taskReplyBar.replaceChildren();taskReplyBar.hidden=!value?.reply_to_task_id;
-  if(value?.reply_to_task_id){const close=button('',()=>void execute(async()=>{if(pending)throw Error('Wait for this message to be confirmed.');await flush();const next=await call({op:'clear-task-reply',context:value.context});if(next.context===snapshot.context)showDraft(next)}),'quiet icon-button');close.append(icon('x'));close.setAttribute('aria-label','Clear task reply');taskReplyBar.append(icon('reply'),button('Replying about this task',()=>void execute(()=>showTaskDetails(value.reply_to_task_id))),close)}
+  taskReplyBar.replaceChildren();taskReplyBar.hidden=!(value?.reply_to_task_id || value?.reply_to_update_id);
+  if (value?.reply_to_update_id) {
+    const close = button('', () => changeUpdateReply(value.context, undefined), 'quiet icon-button');
+    close.append(icon('x')); close.setAttribute('aria-label', 'Clear update reply');
+    taskReplyBar.append(icon('reply'), element('span', 'Replying about this update'), close);
+  } else if(value?.reply_to_task_id){const close=button('',()=>void execute(async()=>{if(pending)throw Error('Wait for this message to be confirmed.');await flush();const next=await call({op:'clear-task-reply',context:value.context});if(next.context===snapshot.context)showDraft(next)}),'quiet icon-button');close.append(icon('x'));close.setAttribute('aria-label','Clear task reply');taskReplyBar.append(icon('reply'),button('Replying about this task',()=>void execute(()=>showTaskDetails(value.reply_to_task_id))),close)}
   quoteCard.replaceChildren();quoteCard.hidden=!value?.response_quote;
   if(value?.response_quote){
     const text=element('div');
@@ -371,7 +399,7 @@ function acceptMessage(id) {
   remember(":pending", null);
   remember(draftTextKey({ context, ...(correction ? { correction: { id: correction } } : {}) }), null);
   if (correction) { remember(':correction:' + context, null); void loadDraft(); }
-  else if (draft?.context === context) showDraft({ ...draft, text: "", uploads: [], response_quote: undefined, reply_to_task_id: undefined });
+  else if (draft?.context === context) showDraft({ ...draft, text: "", uploads: [], response_quote: undefined, reply_to_task_id: undefined, reply_to_update_id: undefined });
 }
 pending = restore(":pending");
 
@@ -502,7 +530,7 @@ async function navigate(route) {
       navigate: route => void execute(() => navigate(route)), backend: route => void execute(() => route === '/recovery' ? showTaskDetails() : backendRoute(route)) }));
     return;
   }
-  if (route === '/voice') { openDetail('Voice models', voice.settings); await voice.load(); return; }
+  if (route === '/voice') { await showModels('voice'); return; }
   if (route === '/reviews') { dialog.close(); reviews.open(); return; }
   if (route === '/introduction') { dialog.close(); intro.open(); return; }
   if (route === '/scheduled') { dialog.close(); scheduled.open(); return; }
@@ -543,6 +571,53 @@ function openDetail(title, ...nodes) {
   panelMode = false;
   showDetail(title, ...nodes);
 }
+function changeUpdateReply(context, id) {
+  return execute(async () => {
+    if (pending) throw new Error('Wait for this message to be confirmed.');
+    await flush();
+    const next = await call({ op: 'notification-reply', context, id, clear: id === undefined });
+    dialog.close();
+    if (next.context === snapshot.context) showDraft(next); else await loadDraft();
+    if (!input.disabled) input.focus();
+  });
+}
+
+let openedNotice;
+function revealNoticeReview() {
+  if (!noticeReview || snapshot.context !== noticeReview.context || snapshot.state?.approval?.id !== noticeReview.id || approvalReview.element.hidden) return;
+  if (dialog.open) dialog.close();
+  approvalReview.reveal(noticeReview.context, noticeReview.id);
+  noticeReview = undefined;
+}
+function openNotice() {
+  const hash = location.hash;
+  const values = new URLSearchParams(hash.slice(1));
+  const kind = values.get('hcb-notice');
+  if (!['update', 'review'].includes(kind) || hash === openedNotice || busy || pending || !online || snapshot.connection !== 'connected' || snapshot.switching) return;
+  openedNotice = hash;
+  const target = { kind, id: values.get('id'), profile: values.get('profile'), conversation: values.get('chat') };
+  window.history.replaceState(window.history.state, '', location.pathname + location.search);
+  void execute(async () => {
+    await flush();
+    const result = await call({ op: 'notification-open', ...target });
+    if (result.review) {
+      noticeReview = { context: result.context, id: result.review.id };
+      revealNoticeReview();
+      return;
+    }
+    const update = result.update;
+    const content = element('div', undefined, 'response-content');
+    content.append(prose(update.summary));
+    if (update.next_step) content.append(element('p', update.next_step));
+    const controls = element('div', undefined, 'task-links');
+    if (update.reply) controls.append(button('Reply about this update', () => changeUpdateReply(result.context, update.id)));
+    if (update.run) controls.append(button('Open run and sources', () => void execute(async () => {
+      await flush(); await call({ op: 'notification-open', ...target, view: 'run' }); dialog.close();
+    })));
+    openDetail(update.title, content, controls);
+  }).finally(() => { openedNotice = undefined; });
+}
+window.addEventListener('hashchange', openNotice);
 async function replyToTask(id, context) {
   let focusContext;
   await execute(async () => {
@@ -587,9 +662,9 @@ $('plan-mode').addEventListener('click', () => {
   else if (target.conversation) void execute(async () => { await flush(); await call({op:'open-work',context:snapshot.context,id:target.conversation}); });
 });
 
-async function showModels() {
+async function showModels(initialTab) {
   const context = snapshot.context;
-  const view = modelsView({state:()=>snapshot.state || {}, request:()=>call({op:'providers',action:'inventory',context}),
+  const view = modelsView({voice,initialTab,state:()=>snapshot.state || {}, request:()=>call({op:'providers',action:'inventory',context}),
     choose:async model=>{const state=snapshot.state;if(snapshot.context!==context||pending)throw Error('Return to the original chat before selecting a model.');await flush();await frame({type:'composer',composer:{id:state.composer.id,request_id:crypto.randomUUID(),action:'model',provider:model.provider,model:model.model}},context);},
     composeTeam:roles=>{
       if (snapshot.context !== context || pending) throw Error('Return to the original chat before choosing a team.');
@@ -807,36 +882,6 @@ function renderPanel(panel) {
   $('back-detail').onclick = () => void execute(() => act('key', {}, 'esc'));
 }
 
-function describeResult(result) {
-  const content = document.createDocumentFragment();
-  if (result.summary) content.append(element("p", result.summary));
-  for (const field of result.fields || []) content.append(element("p", field.label + " · " + field.value));
-  for (const item of result.items || []) content.append(element("p", [item.label, item.state, item.detail].filter(Boolean).join(" · ")));
-  for (const section of result.sections || []) {
-    content.append(element("h3", section.title), describeResult(section));
-  }
-  for (const line of result.lines || []) content.append(element("p", line));
-  if (result.markdown) content.append(prose(result.markdown));
-  if (result.preview !== undefined) content.append(element("pre", JSON.stringify(result.preview, null, 2)));
-  if (result.footer) content.append(element("p", result.footer, "hint"));
-  return content;
-}
-function approval(review, context) {
-  let actions = element("div", undefined, "review-actions");
-  const choose = (approved, permissionChoice) => void execute(async () => {
-    await call({ op: "approve", context, id: review.id, approved, ...(permissionChoice ? {permission_choice:permissionChoice} : {}) });
-    dialog.close();
-  });
-  if (review.canCorrect) actions.append(button('Request correction', () => void execute(() => beginCorrection({ kind: 'action', review: review.id }, context))));
-  if(review.permission) actions=filesystemApprovalActions(choose);
-  else if(review.scheduling) actions=schedulingApprovalActions(choose);
-  else if(review.mcp) actions=mcpApprovalActions(choose);
-  else actions.append(button("Decline", () => choose(false)), button("Approve this action", () => choose(true), "send approval-primary"));
-  if(review.scheduling || review.mcp) {
-    const panel=element('div',undefined,'schedule-approval'),content=element('div',undefined,'schedule-approval-content');
-    content.append(describeResult({...review.result,...(review.scheduling?{fields:[]}:{})}));panel.append(content,actions);openDetail(review.result.title,panel);
-  } else openDetail(review.result.title, describeResult({ ...review.result, footer: review.result.footer?.startsWith("/approve ") ? undefined : review.result.footer }), actions);
-}
 async function beginCorrection(target, context) {
   if (pending) throw new Error('Resolve the unconfirmed message before opening a correction draft.');
   await flush(); const value = await call({ op: 'begin-correction', context, ...target });
@@ -881,14 +926,10 @@ function openSelectedFile(label, ref, context, trigger) {
       if (snapshot.context === context) { showDraft(next); browser.closeFiles(); const file = next.uploads[index]; if (file) openAttachment(file, context, trigger); }
     }) }) } : {}),
     load: page => ref.kind === 'upload' ? loadPreview({ id: ref.id }, context, page) : call({ op: 'file-view', context, ref, page }),
-    readReplay: ref.kind === 'output' ? replay => call({ op: 'agent-changes', context, id: replay.id, path: replay.path }) : undefined,
+    readReplay: ref.kind === 'output' ? (replay, page) => call({ op: 'agent-changes', context, id: replay.id, path: replay.path, format: 'file', page }) : undefined,
     download: () => void execute(async () => {
       const blob = await call({ op: "download", ref, context }, true);
-      const url = URL.createObjectURL(blob), link = element("a");
-      link.href = url;
-      link.download = label.split("/").at(-1);
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      downloadBlob(blob, label.split("/").at(-1));
     }),
   });
 }
@@ -1034,11 +1075,7 @@ function renderWork(state) {
   workKey = key;
   const nodes = [];
   if (snapshot.connection === "disconnected") nodes.push(button("Reconnect", () => void execute(() => call({ op: "reconnect" }))));
-  else if (state.approval) {
-    const review = state.approval;
-    nodes.push(element("span", "Approval requested", "hint"), button("Review action", () => approval(review, context)));
-    if (review.result?.preview?.setting === 'memory') nodes.push(element('p', review.result.preview.reason || 'Review the exact memory statement before it can be saved.', 'hint'));
-  } else if (state.needsApproval) nodes.push(element("span", "Waiting for exact review details…", "hint"));
+  else if (state.needsApproval && !state.approval) nodes.push(element("span", "Waiting for exact review details…", "hint"));
   if (!state.running && !state.working && state.composer?.readiness?.state && state.composer.readiness.state !== "configured" && !state.panel) {
     nodes.push(element("span", state.composer.readiness.issue || "Choose a model to start.", "hint"));
   }
@@ -1091,7 +1128,7 @@ function renderStreaming(state) {
   const text = live?.kind === "text" ? live.text : "";
   const identity = snapshot.context + ':' + (state.activity?.started_at || '') + ':' + (live?.id || '');
   const active = online && snapshot.connection === 'connected';
-  if (text === streamingText && text && streamed.element.dataset.identity === identity && streamed.element.dataset.active === String(active)) return;
+  if (text === streamingText && streamed.element.dataset.identity === identity && streamed.element.dataset.active === String(active)) return;
   reading.before(state.conversation_id || snapshot.context);
   streamingText = text;
   streamed.element.dataset.identity = identity;
@@ -1100,6 +1137,17 @@ function renderStreaming(state) {
   reading.after();
 }
 const events = new EventSource("/api/events");
+events.addEventListener('capture', async ({ data }) => {
+  const context = JSON.parse(data);
+  if (draft?.context !== context || draft.correction || pending) return;
+  const current = draft;
+  try {
+    const saved = await call({ op: 'draft', context });
+    if (draft === current && snapshot.context === context && !saved.correction && !pending) {
+      showDraft({ ...current, uploads: saved.uploads });
+    }
+  } catch (error) { issue = error.message; status(); }
+});
 events.onopen = () => { online = true; renderLiveActivity(snapshot.state || {}); renderStreaming(snapshot.state || {}); renderProgress(); controls(); status(); };
 events.onerror = () => { online = false; renderLiveActivity(snapshot.state || {}); renderStreaming(snapshot.state || {}); renderProgress(); controls(); status(); };
 events.onmessage = ({ data }) => {
@@ -1128,6 +1176,7 @@ events.onmessage = ({ data }) => {
   controls();
   status();
   if (previous.context !== snapshot.context || previous.connection !== "connected" && snapshot.connection === "connected" || previous.switching && !snapshot.switching && draft?.context !== snapshot.context) void loadDraft();
+  openNotice();
 };
 
 export function paletteCommands() {

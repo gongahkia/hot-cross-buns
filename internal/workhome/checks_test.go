@@ -41,7 +41,7 @@ func TestCheckAvailabilityShowsMissedWorkWithoutClaimingIt(t *testing.T) {
 		t.Fatal("observation started an attempt", history, err)
 	}
 	checks, err = ReadChecks(state, false, now)
-	if err != nil || checks[0].DueNow || !checks[0].NextDue.IsZero() || checks[0].State != "offline" {
+	if err != nil || checks[0].DueNow || !checks[0].NextDue.IsZero() || checks[0].State != "offline" || !checks[0].CatchUp || !checks[0].OfflineSlot.Equal(c.NextDue) {
 		t.Fatalf("offline scheduling promise: %+v %v", checks, err)
 	}
 	// Skip policy must not advertise catch-up work that the scheduler won't do.
@@ -52,6 +52,10 @@ func TestCheckAvailabilityShowsMissedWorkWithoutClaimingIt(t *testing.T) {
 	checks, err = ReadChecks(state, true, now)
 	if err != nil || checks[0].DueNow || !checks[0].NextDue.After(now) {
 		t.Fatalf("skip policy ignored: %+v %v", checks, err)
+	}
+	checks, err = ReadChecks(state, false, now)
+	if err != nil || checks[0].CatchUp || !checks[0].OfflineSlot.After(now) {
+		t.Fatalf("an offline skip policy advertised catch-up: %+v %v", checks, err)
 	}
 }
 

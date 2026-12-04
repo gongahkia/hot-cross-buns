@@ -1,16 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/hostproc"
 	"github.com/gongahkia/hot-cross-buns/internal/inbox"
+	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
 
-type desktopSender func(context.Context, string, string) error
+type desktopSender func(context.Context, string, inbox.Entry) error
 
 func sendJobNotification(ctx context.Context, stateDir, id string, now time.Time, send desktopSender) error {
 	if send == nil {
@@ -23,7 +28,7 @@ func sendJobNotification(ctx context.Context, stateDir, id string, now time.Time
 	_, err = store.SendDesktopNotification(id, now, func(e inbox.Entry) error {
 		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		return send(bounded, e.Title, e.Summary)
+		return send(bounded, stateDir, e)
 	})
 	return err
 }
@@ -66,8 +71,30 @@ func desktopNotificationCommand(platform, title, body string) (string, []string,
 	}
 }
 
-func desktopNotification(ctx context.Context, title, body string) error {
-	name, args, err := desktopNotificationCommand(runtime.GOOS, title, body)
+func desktopNotification(ctx context.Context, stateDir string, entry inbox.Entry) error {
+	if runtime.GOOS == "darwin" {
+		if executable, err := os.Executable(); err == nil {
+			helper := filepath.Join(filepath.Dir(executable), "HCBNotifications.app", "Contents", "MacOS", "hcb-notifications")
+			if info, err := os.Stat(helper); err == nil && info.Mode().IsRegular() {
+				path := filepath.Join(stateDir, "hot-cross-buns", "notification-web.json")
+				root, err := workspace.Open(filepath.Dir(path))
+				if err == nil {
+					_, err = root.ReadRegularFile(filepath.Base(path), 8192)
+					if err == nil {
+						request, err := json.Marshal(map[string]string{"title": entry.Title, "body": entry.Summary, "path": path, "kind": "update", "id": entry.ID})
+						if err != nil {
+							return err
+						}
+						command := hostproc.CommandContext(ctx, helper, "--deliver")
+						command.Stdin = bytes.NewReader(request)
+						command.WaitDelay = time.Second
+						return command.Run()
+					}
+				}
+			}
+		}
+	}
+	name, args, err := desktopNotificationCommand(runtime.GOOS, entry.Title, entry.Summary)
 	if err != nil {
 		return err
 	}

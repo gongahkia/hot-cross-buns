@@ -398,13 +398,25 @@ func (s Service) start(ctx context.Context, request Request, execute func(contex
 		if err := persistInteraction(InteractionRecord{Version: 1, Status: "pending", Interaction: interaction}, id); err != nil {
 			return false, err
 		}
+		resume := pauseWorkForReview(ctx)
+		defer resume()
+		cancelReview := func() (bool, error) {
+			return false, errors.Join(ctx.Err(), persistInteraction(InteractionRecord{Version: 1, Status: "cancelled", Interaction: interaction}, id))
+		}
+		if ctx.Err() != nil {
+			return cancelReview()
+		}
 		select {
 		case interactions <- interaction:
 		case <-ctx.Done():
-			return false, errors.Join(ctx.Err(), persistInteraction(InteractionRecord{Version: 1, Status: "cancelled", Interaction: interaction}, id))
+			return cancelReview()
 		}
 		select {
 		case approved := <-response:
+			resume()
+			if ctx.Err() != nil {
+				return cancelReview()
+			}
 			if err := persistInteraction(InteractionRecord{Version: 1, Status: "resolved", Interaction: interaction, Approved: &approved, PermissionChoice: func() string {
 				if len(choices) > 0 {
 					return *choices[0]
@@ -427,7 +439,7 @@ func (s Service) start(ctx context.Context, request Request, execute func(contex
 			}
 			return approved, nil
 		case <-ctx.Done():
-			return false, errors.Join(ctx.Err(), persistInteraction(InteractionRecord{Version: 1, Status: "cancelled", Interaction: interaction}, id))
+			return cancelReview()
 		}
 	}
 	request.OnSupervisor = func(supervisor *orchestrator.Supervisor) { o.mu.Lock(); o.tasks = supervisor; o.mu.Unlock() }

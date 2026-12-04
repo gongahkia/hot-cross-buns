@@ -69,6 +69,8 @@ Neither a queued input nor a completed run establishes successful external deliv
 
 The normal `web/main.mjs` entry point starts the Go job supervisor while the server is open. A separately installed, already-running supervisor keeps ownership; the browser does not terminate that external service. The browser stops only a supervisor process it started. Closing a browser tab alone does not close the server.
 
+Open **Scheduled tasks → Background checks & start at login** to access the existing reviewed service controls. Scheduled Tasks shows the task’s time zone and next slot. When the service is offline, a catch-up is shown only when the saved policy makes a run due on return.
+
 The supervisor checks due work on startup and every 15 seconds. It also retains availability gaps, scheduled times, immutable attempt records and notification delivery state. New in-app tasks use `run_once` catch-up. Existing tasks retain their reviewed missed-run policy; the timing editor can change that policy explicitly.
 
 When a recurring task has several missed slots, HCB coalesces them into the latest eligible slot and runs one catch-up prompt. It does not replay a long backlog on successive ticks. A one-time task remains due after downtime until its slot is claimed, unless explicitly configured to skip missed work. Slot claims survive restart. An interrupted/failed attempt is retained for recovery rather than being silently replayed as a fresh automatic execution.
@@ -79,7 +81,7 @@ HCB does not wake a sleeping laptop or execute while its backend/service is stop
 
 ## One-time introduction in chat
 
-On first browser connection, HCB posts a welcome in the selected chat and asks only for a missing basic. The user replies through the normal composer. Follow-up questions come from the configured orchestrator, one question at a time, about preferred name, reply style and current projects/help. Several answers can be supplied together; the introduction accepts omissions, corrections, skipping, and moving on to ordinary work. No setup form opens automatically. Settings → Your details & time zone remains a manual profile and timezone editor.
+On first browser connection, HCB can post a welcome in an empty Main chat and asks only for a missing basic. The user replies through the normal composer. Follow-up questions come from the configured orchestrator, one question at a time, about preferred name, reply style and current projects/help. Several answers can be supplied together; the introduction accepts omissions, corrections, skipping, and moving on to ordinary work. No setup form opens automatically. Settings → Your details & time zone remains a manual profile and timezone editor.
 
 The host retains the welcome's owning conversation and time. Reopening the app restores that same welcome and any pending summary without creating another onboarding session. The browser places the welcome at its original time, including after completion or skipping, rather than after newer work. Its position in the backend message array remains unchanged so approval indexes keep referring to the same messages. Other chats do not receive its draft or greeting. A completed or skipped introduction does not restart automatically, and already-known basics are not requested again.
 

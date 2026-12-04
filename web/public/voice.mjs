@@ -2,42 +2,64 @@ import { element } from './text.mjs';
 import { icon } from './icons.mjs';
 import { captureSpeech } from './voice-capture.mjs';
 import { voiceController } from './voice-controller.mjs';
+import { voicePlayback } from './voice-playback.mjs';
+import { realtimeVoice, realtimeVoiceAvailable } from './voice-realtime.mjs';
+
+const localProvider = 'whisper-local';
+const localModels = [
+  ['tiny', 'Whisper Tiny', 'Faster, lower accuracy'],
+  ['base', 'Whisper Base', 'Balanced'],
+  ['small', 'Whisper Small', 'Higher capacity, more memory'],
+];
+const cloudProviders = [
+  ['openai', 'OpenAI', 'gpt-transcribe'],
+  ['gemini', 'Google Gemini', 'Configured Gemini default'],
+];
 
 export function voiceInput({ getDraft, append, submit, closeSettings = () => {}, capture = captureSpeech, environment = globalThis }) {
   const trigger = element('button', undefined, 'quiet icon-button'); trigger.type = 'button'; trigger.append(icon('mic'));
   const settings = element('section', undefined, 'voice-settings');
   const enabled = element('input'); enabled.type = 'checkbox'; enabled.id = 'voice-enabled';
   const enabledLabel = element('label', undefined, 'voice-toggle'); enabledLabel.append(enabled, element('span', 'Enable transcription'));
-  const destination = element('select'); destination.id = 'voice-provider';
-  for (const [value, label] of [['whisper-local', 'Whisper · on this laptop'], ['openai', 'OpenAI · cloud transcription'], ['gemini', 'Gemini · cloud transcription']]) { const option = element('option', label); option.value = value; destination.append(option); }
-  const providerLabel = element('label', 'Transcription provider'); providerLabel.htmlFor = destination.id;
-  const model = element('select'); model.id = 'voice-model';
-  for (const [value, label] of [['tiny', 'Tiny · faster'], ['base', 'Base · balanced'], ['small', 'Small · more accurate']]) { const option = element('option', label); option.value = value; model.append(option); }
-  model.value = 'base';
+  const elevenToggle = element('input'); elevenToggle.type = 'checkbox'; elevenToggle.id = 'voice-elevenlabs';
+  const elevenLabel = element('label', undefined, 'voice-toggle'); elevenLabel.append(elevenToggle, element('span', 'Use ElevenLabs for live conversations'));
+  const elevenNote = element('p', undefined, 'hint');
+  const catalog = element('div', undefined, 'models-catalog voice-model-catalog');
+  const rows = element('div', undefined, 'models-catalog-results'); catalog.append(rows);
+  rows.append(element('h4', 'On this computer'));
+  const localRows = localModels.map(([id, name, description]) => modelRow(localProvider, id, name, description));
+  rows.append(element('h4', 'Cloud transcription'));
+  const cloudRows = cloudProviders.map(([provider, name, description]) => modelRow(provider, '', name, description));
   const cloudModel = element('input'); cloudModel.type = 'text'; cloudModel.id = 'voice-cloud-model'; cloudModel.maxLength = 128;
-  const modelLabel = element('label', 'Whisper model'); modelLabel.htmlFor = model.id;
-  const cloudLabel = element('label', 'Cloud model'); cloudLabel.htmlFor = cloudModel.id;
+  const cloudLabel = element('label', 'Cloud model ID (optional)'); cloudLabel.htmlFor = cloudModel.id;
+  const cloudForm = element('form', undefined, 'voice-cloud-model');
+  const saveCloudModel = element('button', 'Save model', 'quiet'); saveCloudModel.type = 'submit';
+  cloudForm.append(cloudLabel, cloudModel, saveCloudModel);
+  const routing = element('p', undefined, 'hint');
   const note = element('p', undefined, 'hint'), problem = element('p', undefined, 'issue'); problem.setAttribute('role', 'alert');
+  note.setAttribute('role', 'status');
   const download = action('Download selected model', async () => {
     if (downloading) { await request({ action: 'cancel-download' }); return; }
-    downloading = true; render(); const target = context;
-    try { const value = await request({ action: 'download', model: model.value }); if (context === target) status = value; }
-    finally { downloading = false; render(); }
+    const target = context, model = status.model;
+    downloading = true; render();
+    try { const value = await request({ action: 'download', model }); if (context === target) selectStatus(value); }
+    finally { downloading = false; render(); if (allowed && !status) void load(); }
   });
   const conversation = action('Start voice conversation', () => start(true)); conversation.prepend(icon('audio-lines'));
   const refresh = action('Check availability', () => load());
-  const actions = element('div', undefined, 'voice-actions'); actions.append(refresh, conversation);
-  settings.append(element('p', 'Transcription is off until you enable it. The microphone button adds spoken text to your draft for review.', 'hint'), enabledLabel, providerLabel, destination, modelLabel, model, cloudLabel, cloudModel, note, download, problem, actions,
-    element('p', 'Voice conversation sends each spoken turn and reads replies aloud using an installed local voice.', 'hint'));
+  const actions = element('div', undefined, 'voice-actions'); actions.append(download, refresh, conversation);
+  settings.append(element('h3', 'Voice models', 'sr-only'), enabledLabel, catalog, routing, cloudForm, note, elevenLabel, elevenNote, problem, actions,
+    element('p', 'Dictation adds text to your draft. Voice conversations send spoken turns to this chat.', 'hint'));
   const bar = element('div', undefined, 'voice-bar'); bar.hidden = true;
   const phaseLabel = element('span', undefined, 'voice-phase'); phaseLabel.setAttribute('role', 'status'); phaseLabel.setAttribute('aria-live', 'polite');
   const waveform = element('div', undefined, 'voice-waveform'); waveform.setAttribute('aria-hidden', 'true');
   const bars = Array.from({ length: 48 }, () => element('i')); waveform.append(...bars);
   const levels = Array(bars.length).fill(0);
   const finish = action('Finish transcription', () => controller.stop(), true, 'square');
-  const end = action('Cancel recording', () => controller.cancel(), true, 'x');
+  const end = action('Cancel recording', () => cancelVoice(), true, 'x');
   bar.append(end, waveform, finish, phaseLabel);
-  let latest, context, status, allowed = false, loading = false, downloading = false, speaking, speechGeneration = 0, revision = 0, starting = false;
+  let latest, context, status, allowed = false, loading = false, downloading = false, revision = 0, starting = false;
+  let voiceGeneration = 0;
   function meter(level) {
     levels.shift(); levels.push(Math.min(1, Math.max(0, level)));
     bars.forEach((node, i) => node.style.setProperty('--level', String(levels[i])));
@@ -51,18 +73,55 @@ export function voiceInput({ getDraft, append, submit, closeSettings = () => {},
     if (compact) { button.append(icon(glyph)); button.setAttribute('aria-label', label); button.title = label; }
     button.onclick = () => { problem.textContent = ''; void Promise.resolve().then(run).catch(error => { problem.textContent = error.message; }); }; return button;
   }
+  function modelRow(provider, id, name, description) {
+    const row = element('div', undefined, 'orchestrator-model-row'); rows.append(row);
+    const select = action(undefined, () => configure(provider, id), false);
+    select.className = 'model-catalog-select';
+    const mark = element('span', undefined, 'model-catalog-mark'); mark.setAttribute('aria-hidden', 'true');
+    const check = icon('check'), pending = icon('download'); mark.append(check, pending);
+    const title = element('span', undefined, 'model-catalog-name');
+    const detail = element('small', description);
+    detail.id = 'voice-model-description-' + (id || provider);
+    select.setAttribute('aria-describedby', detail.id);
+    title.append(element('strong', name), detail);
+    const indicator = element('span', undefined, 'model-catalog-action');
+    select.append(mark, title, indicator); row.append(select);
+    return { row, select, check, pending, detail, indicator, provider, id, name, description };
+  }
   const browserReady = () => !!(environment.navigator?.mediaDevices?.getUserMedia && environment.MediaRecorder && environment.AudioContext && environment.OfflineAudioContext);
   function render() {
-    const idle = controller.state.phase === 'idle', local = destination.value === 'whisper-local';
+    const idle = controller.state.phase === 'idle' && !realtime.state.live, local = status?.provider === localProvider;
+    const locked = loading || downloading || !idle || starting;
+    const localInventory = status?.local?.models || [];
+    const cloud = cloudProviders.find(([provider]) => provider === status?.provider);
+    for (const entry of localRows) {
+      const installed = localInventory.find(model => model.id === entry.id);
+      const active = local && status.model === entry.id;
+      const availability = installed ? installed.available ? 'Downloaded' : 'Download required' : 'Download status unknown';
+      renderRow(entry, active, locked, [entry.description, installed?.bytes ? Math.round(installed.bytes / 1e6) + ' MB' : '', availability].filter(Boolean).join(' · '), installed?.available === false);
+    }
+    for (const entry of cloudRows) {
+      const active = status?.provider === entry.provider;
+      renderRow(entry, active, locked, active && status.model ? status.model : entry.description);
+    }
+    cloudForm.hidden = !cloud;
+    cloudModel.placeholder = cloud?.[2] || '';
+    cloudModel.disabled = saveCloudModel.disabled = enabled.disabled = elevenToggle.disabled = locked || !status;
+    const usesEleven = !!status?.preferences?.realtime;
+    elevenNote.textContent = status?.realtime?.issue || 'Live conversation sends microphone audio and spoken replies to ElevenLabs. Speak during playback to interrupt.';
     download.textContent = downloading ? 'Cancel download' : 'Download selected model';
-    model.hidden = modelLabel.hidden = !local;
-    cloudModel.hidden = cloudLabel.hidden = local;
-    download.hidden = !local || !!status?.local?.models?.find(row => row.id === model.value)?.available;
-    download.disabled = loading || destination.value !== status?.provider;
-    enabled.disabled = destination.disabled = model.disabled = cloudModel.disabled = loading || downloading || !idle || starting;
-    refresh.disabled = loading || downloading || !idle;
-    conversation.disabled = !allowed || !idle || starting || loading || downloading || !status?.ready || !browserReady() || !environment.speechSynthesis;
-    note.textContent = downloading ? 'Downloading the selected Whisper model…' : loading ? 'Checking voice settings…' : status?.issue || (local ? 'Audio is transcribed on this laptop. No API key is needed.' : 'Audio is sent to ' + destination.options[destination.selectedIndex].textContent.split(' · ')[0] + ' using its configured API credentials. Configure credentials in Settings → Models.');
+    download.hidden = !downloading && (!status?.local?.supported || !local || !!localInventory.find(row => row.id === status.model)?.available);
+    download.disabled = !downloading && locked;
+    refresh.disabled = locked;
+    conversation.disabled = !allowed || locked || (usesEleven
+      ? !status.preferences.enabled || !status.realtime?.ready || !realtimeVoiceAvailable(environment)
+      : !status?.ready || !browserReady() || !environment.speechSynthesis);
+    conversation.lastChild.textContent = usesEleven ? 'Start live conversation' : 'Start voice conversation';
+    routing.textContent = local ? 'Whisper processes recordings on this device.' : cloud ? 'Recordings are sent to ' + cloud[1] + ' using your provider API key.' : '';
+    const message = downloading ? 'Downloading the selected Whisper model…' : loading ? 'Checking voice settings…' : status?.issue || (status?.ready ? 'Ready for transcription.' : '');
+    if (note.textContent !== message) note.textContent = message;
+    routing.hidden = !routing.textContent;
+    note.hidden = !note.textContent;
     const recording = controller.state.phase === 'recording';
     trigger.hidden = !status?.ready;
     trigger.disabled = !recording && (!idle || !allowed || starting || loading || downloading || !status?.ready || !browserReady());
@@ -71,87 +130,116 @@ export function voiceInput({ getDraft, append, submit, closeSettings = () => {},
     trigger.title = !status?.preferences?.enabled ? 'Enable transcription in Settings → Voice models' : !browserReady() ? 'Microphone capture is unavailable in this browser' : status?.issue || label;
     trigger.replaceChildren(icon(recording ? 'square' : 'mic'));
   }
-  function stopSpeaking() { speechGeneration++; environment.speechSynthesis?.cancel(); speaking?.(); speaking = undefined; }
-  async function speak(text) {
-    const synth = environment.speechSynthesis;
-    if (!synth) throw new Error('Speech playback is unavailable. Your reply is in the chat.');
-    const version = speechGeneration;
-    if (!synth.getVoices().length) await new Promise(resolve => { const finish = () => { clearTimeout(timer); synth.removeEventListener('voiceschanged', finish); resolve(); }; const timer = setTimeout(finish, 1000); synth.addEventListener('voiceschanged', finish); });
-    if (version !== speechGeneration) return;
-    const voices = synth.getVoices().filter(voice => voice.localService);
-    if (!voices.length) throw new Error('Install a local system voice to hear replies. Your reply is in the chat.');
-    const voice = voices.find(voice => voice.lang.startsWith(environment.navigator.language?.split('-')[0] || 'en')) || voices[0];
-    const plain = text.replace(/```[\s\S]*?```/g, ' Code is shown in the chat. ').replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/^[#>\s*-]+/gm, '').replace(/[`*_]/g, '').trim();
-    for (const chunk of plain.match(/[^.!?\n]{1,500}[.!?\n]?/g) || []) {
-      if (version !== speechGeneration) return;
-      await new Promise((resolve, reject) => { const utterance = new environment.SpeechSynthesisUtterance(chunk); utterance.voice = voice; utterance.onend = () => { speaking = undefined; resolve(); }; utterance.onerror = event => { speaking = undefined; reject(new Error('Speech playback stopped: ' + event.error)); }; speaking = resolve; synth.speak(utterance); });
-    }
+  function renderRow(entry, active, locked, description, needsDownload = false) {
+    entry.row.dataset.selected = String(active);
+    entry.select.disabled = locked || active || !status;
+    entry.select.setAttribute('aria-label', (active ? 'Selected ' : 'Use ') + entry.name);
+    entry.check.toggleAttribute('hidden', !active);
+    entry.pending.toggleAttribute('hidden', active || !needsDownload);
+    entry.detail.textContent = description;
+    entry.indicator.textContent = active ? 'Selected' : 'Use model';
   }
+  const { speak, stopSpeaking } = voicePlayback(environment);
   const controller = voiceController({
     authorize: (route, target) => request({ action: 'authorize', context: target, route }),
     cancelGrant: (grant, target) => request({ action: 'cancel', context: target, grant }),
     transcribe: async (grant, audio, signal) => { const response = await environment.fetch('/api/voice/audio?grant=' + encodeURIComponent(grant), { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: audio, signal }); const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Transcription failed.'); return result; },
     capture: options => capture({ ...options, onLevel: meter }), draft: () => ({ ...getDraft(), allowed }), append, submit, speak, stopSpeaking,
-    changed: ({ phase, live, issue }) => {
-      bar.hidden = phase === 'idle' && !issue;
-      phaseLabel.textContent = issue || ({ starting: 'Opening microphone…', recording: live ? 'Listening…' : 'Recording…', transcribing: 'Transcribing…', sending: 'Sending your turn…', waiting: 'Waiting for reply…', speaking: 'Speaking…' }[phase] || '');
-      finish.hidden = phase !== 'recording';
-      end.setAttribute('aria-label', phase === 'idle' ? 'Dismiss transcription message' : live ? 'End voice conversation' : 'Cancel recording'); end.title = end.getAttribute('aria-label');
-      bar.dataset.phase = phase;
-      phaseLabel.classList.toggle('sr-only', phase === 'recording');
-      waveform.hidden = phase !== 'recording';
-      if (phase === 'starting' || phase === 'idle') { levels.fill(0); meter(0); }
-      if (phase === 'waiting') queueMicrotask(() => void controller.update(latest || {}, status?.route));
-      render();
+    changed: state => showPhase(state, false),
+  });
+  const realtime = realtimeVoice({
+    environment, action: request, draft: () => ({ ...getDraft(), allowed }),
+    onLevel: meter, changed: state => showPhase(state, true),
+    async submit(context, text, session) {
+      const response = await environment.fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ op: 'voice-popup-turn', context, text, voice_session: session, id: (environment.crypto || globalThis.crypto).randomUUID() }) });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error || 'The spoken turn could not be sent.');
+      return value;
     },
   });
+  function cancelVoice(message) {
+    voiceGeneration++;
+    if (realtime.state.live) realtime.cancel(message);
+    else controller.cancel(message);
+  }
+  function showPhase({ phase, live, issue }, continuous) {
+    bar.hidden = phase === 'idle' && !issue;
+    phaseLabel.textContent = issue || ({ starting: 'Opening microphone…', recording: live ? 'Listening…' : 'Recording…', transcribing: 'Transcribing…', sending: 'Sending your turn…', waiting: 'Waiting for reply…', speaking: 'Speaking…' }[phase] || '');
+    finish.hidden = continuous || phase !== 'recording';
+    end.setAttribute('aria-label', phase === 'idle' ? 'Dismiss transcription message' : live ? 'End voice conversation' : 'Cancel recording'); end.title = end.getAttribute('aria-label');
+    bar.dataset.phase = phase;
+    phaseLabel.classList.toggle('sr-only', phase === 'recording');
+    waveform.hidden = phase !== 'recording';
+    if (phase === 'starting' || phase === 'idle') { levels.fill(0); meter(0); }
+    if (!continuous && phase === 'waiting') queueMicrotask(() => void controller.update(latest || {}, status?.route));
+    render();
+  }
   function selectStatus(value) {
     status = value; enabled.checked = !!status.preferences?.enabled;
-    destination.value = status.provider || 'whisper-local';
-    if (destination.value === 'whisper-local') model.value = status.model || 'base';
-    else cloudModel.value = status.model || '';
+    elevenToggle.checked = !!status.preferences?.realtime;
+    cloudModel.value = status.provider === localProvider ? '' : status.preferences?.model || '';
   }
   async function load() {
+    if (loading || downloading) return;
     const version = ++revision, target = context; loading = true; problem.textContent = ''; render();
     try { const value = await request({ action: 'status' }); if (version === revision && context === target) selectStatus(value); }
     catch (error) { if (version === revision) problem.textContent = error.message; }
     finally { if (version === revision) { loading = false; render(); } }
   }
-  async function configure(event) {
+  async function configure(provider, model, active = enabled.checked, realtimePreference) {
+    if (!status || loading || downloading || starting || controller.state.phase !== 'idle' || realtime.state.live) return;
     const version = ++revision, target = context; loading = true; problem.textContent = ''; render();
-    if (event.target === destination) cloudModel.value = '';
     try {
-      const value = await request({ action: 'configure', preferences: { enabled: enabled.checked, provider: destination.value, model: destination.value === 'whisper-local' ? model.value : cloudModel.value.trim() } });
+      const value = await request({ action: 'configure', preferences: { enabled: active, provider, model, realtime: realtimePreference } });
       if (version === revision && context === target) selectStatus(value);
-    } catch (error) { if (version === revision) { enabled.checked = !!status?.preferences?.enabled; problem.textContent = error.message; } }
+    } catch (error) { if (version === revision) { enabled.checked = !!status?.preferences?.enabled; elevenToggle.checked = !!status?.preferences?.realtime; problem.textContent = error.message; } }
     finally { if (version === revision) { loading = false; render(); } }
   }
-  enabled.onchange = destination.onchange = model.onchange = cloudModel.onchange = configure;
+  enabled.onchange = () => {
+    if (status) void configure(status.provider, status.provider === localProvider ? status.model : status.preferences?.model || '');
+  };
+  elevenToggle.onchange = () => {
+    if (status) void configure(status.provider, status.provider === localProvider ? status.model : status.preferences?.model || '', enabled.checked, elevenToggle.checked);
+  };
+  cloudForm.onsubmit = event => {
+    event.preventDefault();
+    if (status && status.provider !== localProvider) void configure(status.provider, cloudModel.value.trim());
+  };
   async function start(live) {
-    if (starting || controller.state.phase !== 'idle') return;
-    starting = true; render(); const target = context;
+    if (environment.document?.hidden || starting || controller.state.phase !== 'idle' || realtime.state.live) return;
+    starting = true; render(); const generation = ++voiceGeneration;
     try {
       const reviewedRoute = status?.route;
       const fresh = await request({ action: 'status' });
-      if (target !== context) return;
-      if (!fresh.ready) throw new Error(fresh.issue || 'Enable and configure transcription in Settings → Voice models.');
+      if (generation !== voiceGeneration || environment.document?.hidden) return;
       // An external settings edit must be seen before consenting to a new route.
       if (fresh.route !== reviewedRoute) throw new Error('Voice settings changed. Check Settings → Voice models before recording.');
-      selectStatus(fresh); closeSettings(); await controller.listen(fresh.route, live);
-    } catch (error) { if (target === context) controller.cancel(error.message); }
+      selectStatus(fresh);
+      if (live && fresh.preferences?.realtime) {
+        if (!fresh.preferences.enabled || !fresh.realtime?.ready) throw new Error(fresh.realtime?.issue || 'Enable live voice in Models → Voice.');
+        closeSettings(); void realtime.update(latest || {});
+        await realtime.listen(fresh.route);
+      } else {
+        if (!fresh.ready) throw new Error(fresh.issue || 'Enable and configure transcription in Settings → Voice models.');
+        closeSettings(); await controller.listen(fresh.route, live);
+      }
+    } catch (error) { if (generation === voiceGeneration && !environment.document?.hidden) cancelVoice(error.message); }
     finally { starting = false; render(); }
   }
   trigger.onclick = () => controller.state.phase === 'recording' ? controller.stop() : void start(false);
-  environment.addEventListener?.('pagehide', () => controller.cancel());
-  environment.document?.addEventListener('visibilitychange', () => { if (environment.document.hidden) controller.cancel('Voice paused while this tab is hidden.'); });
+  environment.addEventListener?.('pagehide', () => cancelVoice());
+  environment.document?.addEventListener('visibilitychange', () => { if (environment.document.hidden) cancelVoice(); });
   render();
   return {
     trigger, settings, bar, load,
     update(value, editable) {
       latest = value;
-      if (context !== value.context) { controller.cancel(); status = undefined; revision++; loading = false; }
+      if (context !== value.context) { cancelVoice(); status = undefined; revision++; loading = false; }
       context = value.context; allowed = editable;
-      void controller.update(value, status?.route); render();
+      if (realtime.state.live) void realtime.update(value);
+      else void controller.update(value, status?.route);
+      render();
       if (allowed && !status && !loading) void load();
     },
   };

@@ -177,8 +177,11 @@ export function composerTask(tasks, state) {
   };
 }
 
-export function composerProgress({ openFailure } = {}) {
-  const root = element('details', undefined, 'composer-progress'); root.hidden = true;
+export function composerProgress({ openFailure, approval } = {}) {
+  const container = element('div', undefined, 'composer-progress-card'); container.hidden = true;
+  const root = element('details', undefined, 'composer-progress');
+  container.append(root);
+  if (approval) container.append(approval);
   const summary = element('summary');
   const mark = element('span', undefined, 'task-check'); mark.setAttribute('aria-hidden', 'true');
   const label = element('span', undefined, 'progress-label');
@@ -190,8 +193,10 @@ export function composerProgress({ openFailure } = {}) {
     if (latest) time.textContent = elapsed(latest.started_at, latest.active && connected ? new Date().toISOString() : latest.finished_at);
   }
   function update(task, options = {}) {
+    const needsApproval = !!approval && !approval.hidden;
+    if (needsApproval) task = { ...task, id: task?.id || options.context, state: 'waiting', active: true };
     connected = options.connected !== false; latest = task;
-    root.hidden = !task;
+    container.hidden = !task;
     if (!task) { stepRows.clear(); key = ''; rendering = ''; wasActive = false; body.replaceChildren(); return; }
     const state = !connected ? 'disconnected' : task.state;
     const next = (task.dialogue_id || task.id) + ':' + (task.started_at || 'pending');
@@ -205,7 +210,7 @@ export function composerProgress({ openFailure } = {}) {
     setIcon(mark, stepIcon(current, state));
     summary.querySelector(".brand-mark")?.remove();
     if (current?.brand) label.before(brandIcon(current.brand, "workflow"));
-    const contentKey = JSON.stringify([next, task.steps, task.plans, state, task.active, task.error]);
+    const contentKey = JSON.stringify([next, task.steps, task.plans, state, task.active, task.error, needsApproval]);
     if (contentKey !== rendering) {
       rendering = contentKey;
       const focused = body.contains(document.activeElement) ? document.activeElement : null;
@@ -233,13 +238,13 @@ export function composerProgress({ openFailure } = {}) {
       }
       if (list.childNodes.length) contents.push(list);
       body.replaceChildren(...contents);
-      if (!list.childNodes.length && state === 'waiting') body.append(element('p', 'Your review is needed in the conversation.', 'hint'));
+      if (!list.childNodes.length && state === 'waiting' && !needsApproval) body.append(element('p', 'Your review is needed in the conversation.', 'hint'));
       if (focused?.isConnected) focused.focus({ preventScroll: true });
 
     }
     tick();
   }
-  return { element: root, update, tick };
+  return { element: container, update, tick };
 }
 
 

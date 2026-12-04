@@ -3,13 +3,14 @@ import { constants } from 'node:fs';
 import { dirname, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readToken } from './server.mjs';
+import { hostOptions } from './host-options.mjs';
 
 // systemd expands percent specifiers even inside quotes. ExecStart's colon
 // prefix separately disables environment substitution (including ${NAME}).
 const quote = value => `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%')}"`;
 const paths = ['node', 'entry', 'runtime', 'workspace', 'tokenFile', 'configDir', 'stateDir'];
 export function userService(config) {
-  if (!config || Array.isArray(config) || typeof config !== 'object' || Object.keys(config).some(key => ![...paths, 'port', 'origin'].includes(key))) throw new Error('Unknown companion service setting.');
+  if (!config || Array.isArray(config) || typeof config !== 'object' || Object.keys(config).some(key => ![...paths, 'port', 'origin', 'scheduler', 'phone'].includes(key))) throw new Error('Unknown companion service setting.');
   for (const key of paths) {
     const value = config[key];
     if (typeof value !== 'string' || !posix.isAbsolute(value) || /[\x00-\x1f\x7f]/.test(value) || value.split('/').includes('..')) throw new Error(`${key} must be an absolute Linux path without control characters or parent traversal.`);
@@ -21,6 +22,7 @@ export function userService(config) {
   const environment = {
     HOT_CROSS_BUNS_CONFIG_DIR: config.configDir, HOT_CROSS_BUNS_STATE_DIR: config.stateDir,
     HOT_CROSS_BUNS_COMPANION_ORIGIN: config.origin || '',
+    ...hostOptions(config),
     PATH: `${posix.dirname(config.node)}:/usr/local/bin:/usr/bin:/bin`,
   };
   // WorkingDirectory is a raw path, unlike ExecStart/Environment. A final slash

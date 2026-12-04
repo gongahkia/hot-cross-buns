@@ -78,3 +78,17 @@ func TestScheduledRoutinePinsAnEnabledReadDraftRevision(t *testing.T) {
 		t.Fatal("changed procedure was scheduled using old consent")
 	}
 }
+
+func TestScheduleRequiresAnExactStagedDraftWhenRequested(t *testing.T) {
+	c := followupControllerForTest(t)
+	value := createScheduleValue()
+	value["artifact"] = "venue-reply.md"
+	if _, err := c.Prepare(context.Background(), scheduleToolChange(c, value)); err == nil {
+		t.Fatal("inspect schedule accepted a write requirement")
+	}
+	value["mode"] = "draft"
+	d := requireSchedule(t, c, value, "once")
+	if len(d.Contract.Artifacts) != 1 || d.Contract.Artifacts[0].Path != "venue-reply.md" || d.Contract.AllowOptionalArtifacts || d.Contract.ExternalActions != "forbid" {
+		t.Fatalf("reviewed draft contract was lost: %+v", d.Contract)
+	}
+}

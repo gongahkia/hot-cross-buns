@@ -1,11 +1,19 @@
-import { element, codeBlock } from './text.mjs';
+import { element, codeBlock, prose } from './text.mjs';
 import { icon } from './icons.mjs';
 import { diffReview } from './diff-review.mjs';
 
 export function fileSize(bytes) {
   return bytes < 1024 ? bytes + ' B' : bytes < 1048576 ? Math.ceil(bytes / 1024) + ' KB' : (bytes / 1048576).toFixed(1) + ' MB';
 }
-export function previewContent(view, compact = false) {
+export function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob), link = element('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+export function previewContent(view, compact = false, { markdown = false, downloadable = true, copy = true } = {}) {
   const node = element('div', undefined, compact ? 'attachment-thumbnail' : 'file-preview');
   if (['image', 'pdf'].includes(view.kind) && /^data:image\/(png|jpeg|webp);base64,/i.test(view.data || '')) {
     const image = element('img');
@@ -14,8 +22,12 @@ export function previewContent(view, compact = false) {
     node.append(image);
   } else if (view.kind === 'text') {
     if (compact) node.append(element('pre', view.text.slice(0, 1600), 'attachment-snippet'));
-    else if (view.language === 'diff') node.append(diffReview(view.text, view.truncated));
-    else node.append(view.language ? codeBlock(view.text, view.language) : element('pre', view.text, 'document-text'));
+    else if (markdown) {
+      const article = element('article', undefined, 'turn file-markdown');
+      article.append(prose(view.text, { previews: false }));
+      node.append(article);
+    } else if (view.language === 'diff') node.append(diffReview(view.text, view.truncated));
+    else node.append(view.language ? codeBlock(view.text, view.language, { copy }) : element('pre', view.text, 'document-text'));
   } else if (view.kind === 'table') {
     const wrap = element('div', undefined, 'file-table-wrap'), table = element('table');
     for (const row of view.rows.slice(0, compact ? 5 : 40)) {
@@ -29,7 +41,7 @@ export function previewContent(view, compact = false) {
     if (!compact) node.append(element('p', view.notice || 'Preview unavailable.', 'hint'));
   }
   if (!compact && view.note) node.prepend(element('p', view.note, 'hint'));
-  if (!compact && view.truncated) node.append(element('p', 'Preview shortened. Download the original for the full file.', 'hint'));
+  if (!compact && view.truncated) node.append(element('p', downloadable ? 'Preview shortened. Download the original for the full file.' : 'Preview shortened.', 'hint'));
   return node;
 }
 export function attachmentCard(file, { load, open, remove, disabled = false }) {

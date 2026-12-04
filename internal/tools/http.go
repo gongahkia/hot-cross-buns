@@ -228,6 +228,49 @@ type httpFetchResult struct {
 	Redirect    string `json:"redirect,omitempty"`
 }
 
+// PublicPage is a single frozen, complete capture for a host-owned page watch.
+type PublicPage struct {
+	URL         string
+	Body        string
+	ContentType string
+	RetrievedAt time.Time
+}
+
+func CapturePublicPage(ctx context.Context, pageURL string, options HTTPFetchOptions) (PublicPage, error) {
+	canonical, err := PublicHTTPURL(pageURL)
+	if err != nil {
+		return PublicPage{}, err
+	}
+	options.MaxRequests = 1
+	options.SearchDisabled = true
+	policy := CommandPolicy{Sandbox: sandbox.Policy{Network: sandbox.AllowNetwork}, Approve: func(ctx context.Context, argv []string) (CommandDecision, error) {
+		if len(argv) == 2 && argv[0] == "http_fetch" && argv[1] == canonical {
+			return CommandAllowOnce, ctx.Err()
+		}
+		return CommandDeny, errors.New("read is outside the saved page scope")
+	}}
+	raw, err := json.Marshal(map[string]string{"url": canonical})
+	if err != nil {
+		return PublicPage{}, err
+	}
+	result, err := HTTPTools(policy, options)[0].Execute(ctx, raw)
+	if err != nil {
+		return PublicPage{}, err
+	}
+	var envelope struct{ Result httpFetchResult }
+	if err := json.Unmarshal([]byte(result.Content), &envelope); err != nil {
+		return PublicPage{}, err
+	}
+	page := envelope.Result
+	if page.Status < http.StatusOK || page.Status >= http.StatusMultipleChoices {
+		return PublicPage{}, fmt.Errorf("saved page returned HTTP %d", page.Status)
+	}
+	if page.Truncated {
+		return PublicPage{}, errors.New("saved page exceeded the capture limit")
+	}
+	return PublicPage{URL: page.URL, Body: page.Body, ContentType: page.ContentType, RetrievedAt: time.Now().UTC()}, nil
+}
+
 // WebSearch queries a host-selected documented search API through the same
 // DNS-pinned, proxy-free transport as HTTPFetch. The provider token is held in
 // HTTPFetchOptions only and never enters events, approvals, or results.

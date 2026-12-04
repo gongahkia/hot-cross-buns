@@ -14,10 +14,6 @@ export function fileReferences({ request, pane }) {
     const selectedContext = context;
     pane.openFile({ key: JSON.stringify([selectedContext, run || '', name]), name, trigger, focus,
       load: page => request({ context: selectedContext, name, page, ...(run ? { run } : {}) }),
-      edit: view => document.dispatchEvent(new window.CustomEvent('open-canvas', { detail: {
-        id: name.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64), title: name,
-        language: ['md','markdown'].includes(view.language) ? 'markdown' : ['html','svg','mermaid','js','ts','css','python','go'].includes(view.language) ? view.language : 'text', content: view.text,
-      } })),
     });
   }
   function bind(node, name, run) {

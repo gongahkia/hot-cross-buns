@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/gongahkia/hot-cross-buns/internal/action"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
@@ -29,11 +30,27 @@ func (c hotCrossBunsAppController) prepareScheduledAccess(ctx context.Context, n
 		if *change.Mode != action.Inspect && *change.Mode != action.Draft {
 			return nil, "", errors.New("scheduled work can inspect or prepare drafts; external actions require foreground review")
 		}
-		next.Mode = *change.Mode
-		if next.Mode == action.Draft {
+		if next.Mode != *change.Mode {
+			next.Mode = *change.Mode
+			if next.Mode == action.Draft {
+				next.Contract = artifact.OptionalDraftContract()
+			} else {
+				next.Contract = artifact.InspectionContract()
+			}
+		}
+	}
+	if change.Artifact != nil {
+		if next.Mode != action.Draft {
+			return nil, "", errors.New("a required artifact needs scheduled draft mode")
+		}
+		path := strings.TrimSpace(*change.Artifact)
+		if path == "" {
 			next.Contract = artifact.OptionalDraftContract()
 		} else {
-			next.Contract = artifact.InspectionContract()
+			next.Contract, err = workContract(action.Draft, action.Forbid, artifactFlags{path}, nil)
+			if err != nil {
+				return nil, "", err
+			}
 		}
 	}
 	if change.Limits != nil {
@@ -63,6 +80,9 @@ func (c hotCrossBunsAppController) prepareScheduledAccess(ctx context.Context, n
 	}
 	var sources []connector.Descriptor
 	lines := []string{"Execution: " + string(next.Mode) + "; sending, publishing and app control require separate foreground approval."}
+	for _, output := range next.Contract.Artifacts {
+		lines = append(lines, "Required draft: "+output.Path)
+	}
 	if change.ConnectorIDs != nil || change.ReadOperations != nil {
 		next.CredentialPins = map[string]string{}
 		for _, id := range next.ConnectorIDs {

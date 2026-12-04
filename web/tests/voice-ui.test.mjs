@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 import { fileURLToPath } from 'node:url';
 import mathjax from 'mathjax-full/package.json' with { type: 'json' };
 
-const dom = new JSDOM('', { url: 'http://127.0.0.1:4317/' });
+const dom = new JSDOM('', { url: 'http://127.0.0.1:4317/', pretendToBeVisual: true });
 Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location });
 dom.window.HTMLElement.prototype.showPopover = function () { this.dataset.open = 'true'; };
 dom.window.HTMLElement.prototype.hidePopover = function () { delete this.dataset.open; };
@@ -17,13 +17,19 @@ const turn = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function fixture({ enabled = false } = {}) {
   const calls = [], appended = [], submitted = [];
-  let preferences = { enabled, provider: 'whisper-local', model: 'base' }, context = 'a', finish, rejectAudio, captured = 0;
-  const status = () => ({ preferences, provider: preferences.provider, model: preferences.model, ready: preferences.enabled, route: JSON.stringify(preferences) });
+  let preferences = { enabled, provider: 'whisper-local', model: 'base' }, context = 'a', finish, rejectAudio, captured = 0, pendingStatus;
+  const localModels = [{ id: 'tiny', bytes: 77691713, available: false }, { id: 'base', bytes: 147951465, available: true }];
+  const status = () => ({ preferences, provider: preferences.provider,
+    model: preferences.model || (preferences.provider === 'openai' ? 'gpt-transcribe' : 'gemini-default'),
+    local: preferences.provider === 'whisper-local' ? { supported: true, models: localModels } : undefined,
+    ready: preferences.enabled, route: JSON.stringify(preferences) });
   const environment = { document, navigator: { mediaDevices: { getUserMedia() {} } }, MediaRecorder() {}, AudioContext() {}, OfflineAudioContext() {}, speechSynthesis: { cancel() {} },
     fetch: async (url, request) => {
       if (url.startsWith('/api/voice/audio')) { calls.push({ action: 'transcribe' }); return { ok: true, json: async () => ({ context, text: 'Spoken fixture text' }) }; }
       const body = JSON.parse(request.body); calls.push(body);
+      if (body.action === 'status' && pendingStatus) await pendingStatus;
       if (body.action === 'configure') preferences = body.preferences;
+      if (body.action === 'download') localModels.find(model => model.id === body.model).available = true;
       return { ok: true, json: async () => body.action === 'authorize' ? { grant: 'grant' } : status() };
     } };
   const view = voiceInput({ environment, capture: async ({ onLevel }) => {
@@ -32,10 +38,11 @@ function fixture({ enabled = false } = {}) {
   }, getDraft: () => ({ context, text: '', files: 0 }), append: text => appended.push(text), submit: () => submitted.push(true) });
   document.body.replaceChildren(view.trigger, view.settings, view.bar);
   view.update({ context, connected: true }, true);
-  return { view, calls, appended, submitted, captured: () => captured, switchChat() { context = 'b'; view.update({ context, connected: true }, true); }, changeRoute() { preferences = { ...preferences, model: 'tiny' }; } };
+  return { view, calls, appended, submitted, captured: () => captured, switchChat() { context = 'b'; view.update({ context, connected: true }, true); }, changeRoute() { preferences = { ...preferences, model: 'tiny' }; },
+    holdStatus() { let release; pendingStatus = new Promise(resolve => { release = resolve; }); return release; } };
 }
 
-test('transcription is off by default; setup lives in Settings and enabling never opens a microphone', async () => {
+test('transcription is off by default and enabling never opens a microphone', async () => {
   const { view, calls, captured } = fixture(); await turn();
   assert.equal(view.trigger.hidden, true);
   assert.equal(view.trigger.disabled, true);
@@ -43,6 +50,15 @@ test('transcription is off by default; setup lives in Settings and enabling neve
   assert.equal(view.settings.hasAttribute('popover'), false);
   assert.equal(view.trigger.hasAttribute('aria-haspopup'), false);
   assert.equal(view.settings.querySelector('#voice-enabled').checked, false);
+  const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  try {
+    document.dispatchEvent(new dom.window.Event('visibilitychange'));
+    assert.equal(view.bar.hidden, true);
+  } finally {
+    if (hidden) Object.defineProperty(document, 'hidden', hidden);
+    else delete document.hidden;
+  }
   view.trigger.click(); await turn(); assert.equal(captured(), 0);
   const toggle = view.settings.querySelector('#voice-enabled'); toggle.checked = true; toggle.dispatchEvent(new dom.window.Event('change')); await turn();
   assert.deepEqual(calls.find(call => call.action === 'configure').preferences, { enabled: true, provider: 'whisper-local', model: 'base' });
@@ -51,6 +67,49 @@ test('transcription is off by default; setup lives in Settings and enabling neve
   toggle.checked = false; toggle.dispatchEvent(new dom.window.Event('change')); await turn();
   assert.equal(view.trigger.hidden, true);
   assert.doesNotMatch(JSON.stringify(calls), /api_key|OPENAI_API_KEY/);
+});
+
+test('hiding the tab during voice startup silently cancels even if it becomes visible before status returns', async () => {
+  const { view, holdStatus, calls, captured } = fixture({ enabled: true });
+  await turn();
+  const release = holdStatus();
+  view.trigger.click();
+  Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+  try { document.dispatchEvent(new dom.window.Event('visibilitychange')); }
+  finally { delete document.hidden; release(); }
+  await turn();
+  assert.equal(view.bar.hidden, true);
+  assert.equal(captured(), 0);
+  assert.equal(calls.some(call => call.action === 'authorize'), false);
+});
+
+test('voice catalog manages local downloads and cloud defaults or custom models without enabling recording', async () => {
+  const { view, calls, captured } = fixture(); await turn();
+  const model = label => view.settings.querySelector(`button[aria-label="${label}"]`);
+  const action = label => [...view.settings.querySelectorAll('button')].find(button => button.textContent === label);
+  assert.match(view.settings.textContent, /Whisper Tiny.*78 MB.*Download required/);
+  assert.match(view.settings.textContent, /Whisper Base.*148 MB.*Downloaded/);
+  assert.ok(model('Use Whisper Small'));
+  assert.ok(model('Use Google Gemini'));
+  model('Use Whisper Tiny').click(); await turn();
+  assert.ok(model('Selected Whisper Tiny'));
+  assert.equal(calls.some(call => call.action === 'download'), false);
+  action('Download selected model').click(); await turn();
+  assert.deepEqual(calls.at(-1), { context: 'a', action: 'download', model: 'tiny' });
+  assert.equal(action('Download selected model').hidden, true);
+  model('Use OpenAI').click(); await turn();
+  assert.deepEqual(calls.at(-1).preferences, { enabled: false, provider: 'openai', model: '' });
+  assert.match(model('Selected OpenAI').textContent, /gpt-transcribe/);
+  const input = view.settings.querySelector('#voice-cloud-model');
+  input.value = 'custom-transcription-model';
+  action('Save model').click(); await turn();
+  assert.deepEqual(calls.at(-1).preferences, { enabled: false, provider: 'openai', model: 'custom-transcription-model' });
+  assert.match(model('Selected OpenAI').textContent, /custom-transcription-model/);
+  model('Use Google Gemini').click(); await turn();
+  assert.deepEqual(calls.at(-1).preferences, { enabled: false, provider: 'gemini', model: '' });
+  assert.match(model('Selected Google Gemini').textContent, /gemini-default/);
+  assert.equal(view.trigger.hidden, true);
+  assert.equal(captured(), 0);
 });
 
 test('composer microphone starts directly, meters real capture levels and finishes into an unsent draft', async () => {

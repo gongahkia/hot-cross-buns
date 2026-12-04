@@ -1,4 +1,23 @@
-# Desktop message attachments
+# Capturing into chat
+
+Use the local browser app's existing draft to collect material from another app.
+Open the intended HCB chat, enable unsent draft retention, and call the capture
+script from a terminal or a macOS Shortcut that receives shared input.
+
+```sh
+node scripts/capture.mjs url 'https://example.com/article'
+pbpaste | node scripts/capture.mjs text 'https://example.com/article'
+node scripts/capture.mjs file '/path/to/screenshot.png'
+```
+
+Run the script with an absolute path from Shortcuts. Its Run Shell Script action
+can pass a shared URL or file as an argument, or feed selected text over stdin.
+The optional text argument records the selection's source URL. Files retain
+their names. HCB adds the capture to the existing draft for review before Send.
+Set `HOT_CROSS_BUNS_CAPTURE_ORIGIN` if the browser app uses a different loopback
+port. Existing attachment size and format limits apply.
+
+## Historical desktop message attachments
 
 > Historical interface record: the Electron and terminal frontends are retired.
 > The implementation and verification below describe their original checkpoint,

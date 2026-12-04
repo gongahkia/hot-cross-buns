@@ -1,4 +1,5 @@
-import { element } from './text.mjs';
+import { element, prose } from './text.mjs';
+import { icon } from './icons.mjs';
 
 export function currentPlan(state = {}) {
   const phases = ['preparing','revising','review','approved','dispatching'];
@@ -74,26 +75,121 @@ export function planReview(review) {
   return root;
 }
 
-export function filesystemApprovalActions(choose) {
- const root=element('div',undefined,'review-actions');
- for(const [label,approved,choice] of [['Decline',false],['Allow once',true,'once'],['Always for this folder',true,'always'],['Full filesystem access',true,'full']]) {
-  const button=element('button',label,choice==='once'?'send approval-primary':'');button.type='button';button.addEventListener('click',()=>choose(approved,choice));root.append(button);
- }
- return root;
+export function describeResult(result) {
+  const content = document.createDocumentFragment();
+  if (result.summary) content.append(element('p', result.summary));
+  for (const field of result.fields || []) content.append(element('p', field.label + ' · ' + field.value));
+  for (const item of result.items || []) content.append(element('p', [item.label, item.state, item.detail].filter(Boolean).join(' · ')));
+  for (const section of result.sections || []) content.append(element('h3', section.title), describeResult(section));
+  for (const line of result.lines || []) content.append(element('p', line));
+  if (result.markdown) content.append(prose(result.markdown));
+  if (result.preview !== undefined) content.append(element('pre', JSON.stringify(result.preview, null, 2)));
+  if (result.footer) content.append(element('p', result.footer, 'hint'));
+  return content;
 }
 
-export function schedulingApprovalActions(choose) {
- const root=element('div',undefined,'review-actions');
- for(const [label,approved,choice] of [['Decline',false],['Allow once',true,'once'],['Always allow scheduling',true,'always']]) {
-  const button=element('button',label,choice==='once'?'send approval-primary':'');button.type='button';button.addEventListener('click',()=>choose(approved,choice));root.append(button);
- }
- return root;
-}
+export function inlineApproval({ choose, correct }) {
+  const root = element('section', undefined, 'inline-approval');
+  root.hidden = true;
+  const header = element('div', undefined, 'inline-approval-header');
+  const toggle = element('button', undefined, 'quiet inline-approval-toggle');
+  toggle.type = 'button';
+  const title = element('span');
+  title.id = 'inline-approval-title';
+  root.setAttribute('aria-labelledby', title.id);
+  const chevron = icon('chevron-right');
+  chevron.classList.add('disclosure-icon');
+  toggle.append(chevron, title);
+  const actions = element('div', undefined, 'inline-approval-actions');
+  actions.setAttribute('role', 'group');
+  actions.setAttribute('aria-label', 'Approval choices');
+  header.append(toggle, actions);
+  const scope = element('p', undefined, 'inline-approval-scope');
+  scope.id = 'inline-approval-scope';
+  actions.setAttribute('aria-describedby', scope.id);
+  const details = element('div', undefined, 'inline-approval-details');
+  details.id = 'inline-approval-details';
+  details.tabIndex = 0;
+  details.setAttribute('aria-label', 'Request details');
+  toggle.setAttribute('aria-controls', details.id);
+  root.append(header, scope, details);
+  let id, context;
 
-export function mcpApprovalActions(choose) {
- const root=element('div',undefined,'review-actions');
- for(const [label,approved,choice] of [['Decline',false],['Allow once',true,'once'],['Always allow this MCP',true,'always']]) {
-  const button=element('button',label,choice==='once'?'send approval-primary':'');button.type='button';button.addEventListener('click',()=>choose(approved,choice));root.append(button);
- }
- return root;
+  function expand(open) {
+    details.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+  }
+  toggle.addEventListener('click', () => expand(details.hidden));
+
+  function actionButton(label, iconName, run, primary = false, description) {
+    const button = element('button', undefined, 'quiet icon-button');
+    button.type = 'button';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    if (description) button.setAttribute('aria-description', description);
+    if (primary) button.classList.add('approval-primary');
+    button.append(icon(iconName));
+    button.addEventListener('click', run);
+    return button;
+  }
+
+  function update(review, owner) {
+    if (id === review?.id && context === owner) return;
+    id = review?.id;
+    context = owner;
+    root.hidden = !review;
+    actions.replaceChildren();
+    details.replaceChildren();
+    if (!review) return;
+
+    const result = review.result;
+    title.textContent = result.title || 'Review requested action';
+    const folder = result.fields?.find(field => field.label === 'Folder')?.value;
+    const access = result.fields?.find(field => field.label === 'Access')?.value;
+    const memoryReason = result.preview?.setting === 'memory'
+      ? result.preview.reason || 'Review the exact memory statement before it can be saved.' : '';
+    scope.textContent = review.permission && folder ? [access, folder].filter(Boolean).join(' · ')
+      : result.summary || memoryReason;
+    scope.hidden = !scope.textContent;
+    const { preview, ...reviewDetails } = result;
+    if (reviewDetails.footer?.includes('/approve')) delete reviewDetails.footer;
+    details.append(describeResult(reviewDetails));
+    if (preview !== undefined) {
+      const raw = element('details', undefined, 'task-evidence');
+      raw.append(element('summary', 'Exact request data'), element('pre', JSON.stringify(preview, null, 2)));
+      // The exact payload is the main detail when the host has no formatted preview.
+      raw.open = !review.permission && !result.summary;
+      details.append(raw);
+    }
+
+    const scoped = review.permission || review.scheduling || review.mcp;
+    const decide = (approved, choice) => () => choose(review, owner, approved, choice);
+    if (!scoped && review.canCorrect) actions.append(actionButton('Request correction', 'pencil', () => correct(review, owner)));
+    actions.append(actionButton('Decline', 'x', decide(false)),
+      actionButton(scoped ? 'Allow once' : 'Approve this action', 'check', decide(true, scoped ? 'once' : undefined), true));
+    if (review.permission) {
+      actions.append(
+        actionButton('Always for this folder', 'folder-check', decide(true, 'always'), false, 'Save the requested access for this folder for future tasks.'),
+        actionButton('Full filesystem access', 'shield-check', decide(true, 'full'), false, 'Save read, create, update, and delete access across the accessible filesystem for future tasks.'),
+      );
+    } else if (review.scheduling) {
+      actions.append(actionButton('Always allow scheduling', 'calendar-days', decide(true, 'always')));
+    } else if (review.mcp) {
+      actions.append(actionButton('Always allow this MCP', 'shield-check', decide(true, 'always')));
+    }
+    expand(!scope.textContent);
+  }
+
+  function reveal(owner, request) {
+    if (root.hidden || owner !== context || request !== id) return false;
+    expand(true);
+    toggle.focus({ preventScroll: true });
+    return true;
+  }
+
+  function setEnabled(enabled) {
+    for (const button of actions.children) button.disabled = !enabled;
+  }
+
+  return { element: root, update, reveal, setEnabled };
 }

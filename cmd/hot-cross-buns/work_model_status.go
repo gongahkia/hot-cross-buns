@@ -44,6 +44,15 @@ func workModelStatusForSettings(settings config.Settings, stateDir string) (stat
 		return status, nil
 	}
 
+	if status.Provider == codexOrchestrator {
+		status.Model = valueOrDefault(status.Model, codexOrchestratorModel())
+		status.Access = "Local Codex CLI · ChatGPT plan"
+		status.Processing = workapp.ModelProcessing{Kind: "remote", Destination: "OpenAI", Description: "The installed Codex CLI uses hosted inference under its ChatGPT login. Selected context is sent to OpenAI and uses your plan allowance."}
+		if err := codexOrchestratorIssue(settings, status.Model); err != nil {
+			status.Issue = err.Error()
+		}
+		return status, nil
+	}
 	if custom, found := configuredCustomProvider(settings, status.Provider); found {
 		if status.Model == "" {
 			status.Model = custom.DefaultModel

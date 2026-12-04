@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { JSDOM } from 'jsdom';
+import { agentChanges } from '../agent-changes.mjs';
 
 const dom = new JSDOM('<textarea id="human">A human draft</textarea><div id="preview"></div>');
 globalThis.window = dom.window;
@@ -11,7 +16,7 @@ const preview = document.querySelector('#preview');
 
 const result = await build({
   stdin: {
-    contents: 'export * from "./public/edit-replay.mjs"; export * from "./public/agent-activity.mjs"; export * from "./public/local-browser.mjs";',
+    contents: 'export * from "./public/attachments.mjs"; export * from "./public/edit-replay.mjs"; export * from "./public/agent-activity.mjs"; export * from "./public/local-browser.mjs";',
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
   bundle: true, format: 'esm', write: false, platform: 'browser',
@@ -23,15 +28,15 @@ const result = await build({
     }));
   } }],
 });
-const { editParts, textSteps, textReplay, workbookReplay, agentActivityPanel, localBrowser } =
+const { editParts, textSteps, presentFileEdit, previewContent, agentActivityPanel, agentEditFollower, localBrowser } =
   await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].contents).toString('base64'));
 
 function clock() {
   const tasks = new Map();
   let seq = 0;
-  const timer = (fn, repeat) => { tasks.set(++seq, { fn, repeat }); return seq; };
+  const timer = (fn, repeat, delay) => { tasks.set(++seq, { fn, repeat, delay }); return seq; };
   return {
-    setTimeout: fn => timer(fn, false), clearTimeout: id => tasks.delete(id),
+    setTimeout: (fn, delay) => timer(fn, false, delay), clearTimeout: id => tasks.delete(id),
     setInterval: fn => timer(fn, true), clearInterval: id => tasks.delete(id),
     step() {
       const next = [...tasks].find(([, task]) => !task.repeat);
@@ -40,12 +45,19 @@ function clock() {
     },
     flush() { for (let i = 0; this.step(); i++) assert.ok(i < 500, 'rendering work exceeded budget'); },
     tick() { for (const {fn,repeat} of [...tasks.values()]) if (repeat) fn(); },
+    get delay() { return [...tasks.values()][0]?.delay; },
     get size() { return tasks.size; },
   };
 }
 
 function mount() { preview.replaceChildren(); return preview; }
-const render = (oldText, newText, options) => textReplay(mount(), {oldText,newText}, options);
+const textView = (text, language) => ({ kind: 'text', text, language });
+function render(oldText, newText, options, language) {
+  const original = textView(oldText, language), result = textView(newText, language);
+  const file = previewContent(original);
+  mount().append(file);
+  return presentFileEdit(file, { original, result }, options);
+}
 const turn = async () => { for (let i=0;i<8;i++) await Promise.resolve(); };
 
 test('replacement masks its final text, then removes and reveals graphemes without touching the human draft', () => {
@@ -55,6 +67,8 @@ test('replacement masks its final text, then removes and reveals graphemes witho
   render('a wrong result', 'a 👩🏽‍💻e\u0301 result', { clock:time, follow:span=>followed.push(span) });
   const text = preview.querySelector('pre');
   assert.equal(text.textContent,'a wrong result');
+  assert.equal(preview.querySelector('.file-edit-target').textContent, 'wrong');
+  assert.ok(time.delay >= 1000);
   time.step();
   assert.equal(preview.querySelector('.agent-edit-removed').textContent,'wrong');
   time.step();
@@ -64,7 +78,7 @@ test('replacement masks its final text, then removes and reveals graphemes witho
   time.step();
   assert.equal(text.textContent,'a 👩🏽‍💻e\u0301 result');
   time.flush();
-  assert.equal(preview.querySelector('.agent-edit-caret'),null);
+  assert.equal(preview.querySelector('.file-edit-target, .file-edit-active'),null);
   assert.equal(followed.length,1);
   assert.deepEqual([human.value,human.selectionStart,human.selectionEnd,document.activeElement],['A human draft',2,7,human]);
   assert.equal(time.size,0);
@@ -111,22 +125,111 @@ test('interruption, obsolete revisions, reduced motion and closure cancel callba
   assert.equal(preview.querySelector('pre').textContent,'first');
 });
 
-test('following newer revisions ignores a stale callback and stops polling when closed', async () => {
-  const time=clock(), pending=new Map();
-  const row=(id,before,after)=>({id, kind:'edit', agent:'Code',scope:'Staged code',state:'committed',resources:[{path:'same.txt',before,after}]});
-  const first=row('1','a','b'), next=row('2','b','c');
-  let operations=[first];
-  const pane=agentActivityPanel(mount(),{clock:time,request:body=>body.id?
-    new Promise(resolve=>pending.set(body.id,resolve)):Promise.resolve({operations})});
-  pane.activate(); await turn();
-  const follow=preview.querySelector('input'); follow.checked=true; follow.dispatchEvent(new dom.window.Event('change'));
-  operations=[first,next]; time.tick(); await turn();
-  pending.get('1')({kind:'text',oldText:'first',newText:'obsolete',before:'a',after:'b'});
-  pending.get('2')({kind:'text',oldText:'second',newText:'latest',before:'b',after:'c'});
-  await turn(); time.flush(); await turn();
-  assert.equal(preview.querySelector('pre').textContent,'latest');
-  assert.doesNotMatch(preview.textContent,/obsolete/);
-  pane.deactivate(); assert.equal(time.size,0); assert.equal(preview.querySelector('pre'),null);
+test('closing activity discards an outstanding poll', async () => {
+  const time = clock();
+  let resolve;
+  const pane = agentActivityPanel(mount(), {
+    clock: time, request: () => new Promise(done => { resolve = done; }),
+  });
+  pane.activate();
+  pane.deactivate();
+  resolve({ operations: [{ id: 'late', kind: 'edit', path: 'late.txt' }] });
+  await turn();
+  assert.equal(time.size, 0);
+  assert.doesNotMatch(preview.textContent, /late\.txt/);
+});
+
+test('automatic file edits follow the active chat and respect dismissal for the current run', async () => {
+  const time = clock();
+  const seen = [], requests = [];
+  let now = 10;
+  const entry = (ms, scope, source = 'main') => ({
+    id: String(ms * 1_000_000).padStart(20, '0') + '-aaaaaaaaaaaaaaaa',
+    state: 'committed', scope, source, resources: [{ path: 'note.md' }],
+  });
+  const old = entry(9, 'Live file'), own = entry(11, 'Live file'), child = entry(13, 'Staged code', 'child');
+  let operations = [old, own, entry(12, 'Staged output'), { ...child, state: 'executing' }];
+  const follower = agentEditFollower({
+    clock: time, now: () => now,
+    request: async (context, options) => { requests.push({ context, ...options }); return { operations }; },
+    open: (context, operation) => seen.push([context, operation]),
+  });
+  follower.observe('main', false);
+  assert.equal(requests.length, 0);
+  follower.observe('main', true);
+  await turn();
+  assert.deepEqual(seen, [['main', own]]);
+  operations = [own, child];
+  follower.observe('main', false);
+  await turn();
+  assert.deepEqual(seen, [['main', own], ['main', child]]);
+  follower.observe('main', true);
+  follower.dismiss();
+  operations = [entry(14, 'Live file')];
+  time.tick();
+  await turn();
+  follower.observe('main', false);
+  await turn();
+  assert.equal(seen.length, 2);
+  now = 15;
+  const next = entry(16, 'Live file');
+  operations = [...operations, next];
+  follower.observe('main', true);
+  await turn();
+  assert.deepEqual(seen.at(-1), ['main', next]);
+  assert.equal(seen.length, 3);
+  follower.observe('other', false);
+  assert.equal(time.size, 0);
+});
+
+test('a chat can follow a linked task journal without reading unrelated edits', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'hcb-edit-journal-'));
+  const digest = text => createHash('sha256').update(text).digest('hex');
+  const id = '01700000000000000000-aaaaaaaaaaaaaaaa';
+  const backend = { state: { conversation_id: 'main', dialogue: [{ task_chat: 'child' }] } };
+  const host = { backend, backendStateRoot: root, sessions: { workers: new Set() } };
+  try {
+    for (const source of ['child', 'unrelated']) {
+      const folder = join(root, 'hot-cross-buns', 'agent-changes', digest(source));
+      await mkdir(folder, { recursive: true });
+      const revision = text => ({ sha256: digest(text), data: Buffer.from(text).toString('base64') });
+      const before = revision('before'), after = revision('after');
+      const summary = { id, state: 'committed', scope: 'Staged code' };
+      await writeFile(join(folder, id + '.index.json'), JSON.stringify({ ...summary, resources: [{ path: 'note.txt' }] }));
+      await writeFile(join(folder, id + '.json'), JSON.stringify({ ...summary, changes: [{ path: 'note.txt', before, after }] }));
+    }
+    assert.deepEqual((await agentChanges(host, { children: true })).operations.map(op => op.source), ['child']);
+    const edit = await agentChanges(host, { id, source: 'child', path: 'note.txt', format: 'file' });
+    assert.equal(edit.result.text, 'after');
+    await assert.rejects(agentChanges(host, { id, source: 'unrelated', path: 'note.txt' }), { status: 409 });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('bulk edits open ordinary file tabs with marked targets and dismiss the history tab', async () => {
+  const sidebar = localBrowser();
+  document.body.append(sidebar.element);
+  const resources = ['src/a.ts', 'src/b.ts', 'tests/a.test.ts'].map(path => ({ path, before: 'a', after: 'b' }));
+  const operation = { id: 'edit', agent: 'HCB', scope: 'Staged code', state: 'committed', resources };
+  try {
+    sidebar.openActivity({ context: 'conversation', request: async body => body.id
+      ? { before: 'a', after: 'b', original: textView('let oldName = 1;', 'ts'), result: textView('let newName = 1;', 'ts') }
+      : { operations: [operation] } });
+    await turn();
+    [...sidebar.element.querySelectorAll('button')].find(node => node.textContent === 'Open all changed files').click();
+    await turn();
+    const tabs = [...sidebar.element.querySelectorAll('[role="tab"]')];
+    assert.deepEqual(tabs.map(tab => tab.textContent), resources.map(resource => resource.path));
+    assert.ok(tabs.every(tab => tab.parentElement.classList.contains('file-edit-target')));
+    assert.equal(sidebar.element.querySelectorAll('.file-preview .code-block .file-edit-target').length, 3);
+    assert.equal(sidebar.element.querySelectorAll('.browser-panel:not([hidden])').length, 1);
+    assert.equal(sidebar.element.querySelector('.browser-panel:not([hidden]) pre').textContent, 'let oldName = 1;');
+    assert.equal(sidebar.element.querySelector('.agent-activity'), null);
+  } finally {
+    sidebar.close();
+    sidebar.element.remove();
+  }
 });
 
 test('the existing sidebar opens the recorded command in its terminal output tab',async()=>{
@@ -145,18 +248,21 @@ test('the existing sidebar opens the recorded command in its terminal output tab
   sidebar.element.remove();
 });
 
-test('workbook grid replaces formula text in order and keeps adjacent cells stable',()=>{
-  const time=clock(), item={address:'B1',row:1,col:2,before:{formula:'A1*2',value:'8'},after:{formula:'A1*3',value:'12'},formula:true};
-  workbookReplay(mount(),{
-    sheets:[{name:'Budget',rows:1,cols:3,changes:[item],neighborhood:[[1,1,'4'],[1,2,'=A1*3'],[1,3,'Elsewhere']]}],
-    structure:[],truncated:false,
-  },{clock:time});
-  const values=()=>Array.from(preview.querySelector('table').rows[1].cells,entry=>entry.textContent);
-  assert.deepEqual(values(),['1','4','=A1*2','Elsewhere']);
+test('the native workbook grid marks each changed cell and retains adjacent cells', () => {
+  const time = clock();
+  const original = { kind: 'table', rows: [['4', '=A1*2', 'Elsewhere']] };
+  const result = { kind: 'table', rows: [['6', '=A1*3', 'Elsewhere']] };
+  const file = previewContent(original);
+  mount().append(file);
+  presentFileEdit(file, { original, result }, { clock: time });
+  const values = () => Array.from(file.querySelector('table').rows[0].cells, entry => entry.textContent);
+  assert.deepEqual(values(), ['4', '=A1*2', 'Elsewhere']);
+  assert.equal(file.querySelectorAll('td.file-edit-target').length, 2);
   time.step();
-  assert.equal(preview.querySelector('.agent-edit-removed').textContent,'=A1*2');
-  time.step(); assert.equal(values()[2],'');
-  time.step(); assert.equal(values()[2],'=');
+  assert.deepEqual(values(), ['6', '=A1*2', 'Elsewhere']);
+  assert.equal(file.querySelector('td.file-edit-active').textContent, '6');
+  time.step();
+  assert.deepEqual(values(), ['6', '=A1*3', 'Elsewhere']);
   time.flush();
-  assert.deepEqual(values(),['1','4','=A1*3','Elsewhere']);
+  assert.equal(file.querySelector('td.file-edit-active, td.file-edit-target'), null);
 });

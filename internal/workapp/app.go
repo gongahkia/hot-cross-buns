@@ -255,6 +255,7 @@ type Config struct {
 	EnsureMainConversation   func(string) (string, error)
 	BindPrimaryConversation  func(string) error
 	Jobs                     []jobs.Definition
+	DesktopNotifications     bool
 	SupervisorRunning        bool
 	Inbox                    []inbox.Entry
 	InboxStore               *inbox.Store

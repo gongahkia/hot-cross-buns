@@ -1,12 +1,62 @@
-import { element } from './text.mjs';
+import { copyTextButton, element } from './text.mjs';
 import { icon } from './icons.mjs';
 import { localAppURL } from './local-url.mjs';
-import { previewContent } from './attachments.mjs';
+import { downloadBlob, previewContent } from './attachments.mjs';
 import { agentActivityPanel } from './agent-activity.mjs';
-import { recordedEdit } from './edit-replay.mjs';
+import { presentFileEdit } from './edit-replay.mjs';
 
-export function localBrowser({ inspect } = {}) {
-  const root = element('aside', undefined, 'local-browser'); root.hidden = true; root.setAttribute('aria-label', 'Files, terminals and apps');
+export function localBrowser({ inspect, onDismiss } = {}) {
+  const root = element('aside', undefined, 'local-browser'); root.hidden = true; root.inert = true; root.setAttribute('aria-label', 'Files, terminals and apps');
+  const divider = element('div', undefined, 'browser-resize');
+  divider.tabIndex = 0;
+  divider.setAttribute('role', 'separator');
+  divider.setAttribute('aria-label', 'Resize chat and preview');
+  divider.setAttribute('aria-orientation', 'vertical');
+  divider.setAttribute('aria-controls', 'main');
+  const minChatWidth = 30, maxChatWidth = 70, defaultChatWidth = 50;
+  divider.setAttribute('aria-valuemin', String(minChatWidth));
+  divider.setAttribute('aria-valuemax', String(maxChatWidth));
+  divider.setAttribute('aria-valuenow', String(defaultChatWidth));
+  divider.setAttribute('aria-valuetext', '50% chat, 50% preview');
+  let chatWidth = defaultChatWidth, resize;
+
+  function setChatWidth(value) {
+    chatWidth = Math.min(maxChatWidth, Math.max(minChatWidth, value));
+    document.body.style.setProperty('--browser-chat-width', chatWidth + 'vw');
+    const percent = Math.round(chatWidth);
+    divider.setAttribute('aria-valuenow', String(percent));
+    divider.setAttribute('aria-valuetext', percent + '% chat, ' + (100 - percent) + '% preview');
+  }
+  function stopResize() {
+    if (!resize) return;
+    const { pointer } = resize;
+    resize = undefined;
+    if (divider.hasPointerCapture(pointer)) divider.releasePointerCapture(pointer);
+    document.body.classList.remove('local-browser-resizing');
+  }
+  divider.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || resize) return;
+    event.preventDefault();
+    divider.focus({ preventScroll: true });
+    resize = { pointer: event.pointerId, x: event.clientX, width: chatWidth };
+    divider.setPointerCapture(event.pointerId);
+    document.body.classList.add('local-browser-resizing');
+  });
+  divider.addEventListener('pointermove', event => {
+    if (event.pointerId === resize?.pointer) setChatWidth(resize.width + (event.clientX - resize.x) * 100 / window.innerWidth);
+  });
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    divider.addEventListener(name, event => { if (event.pointerId === resize?.pointer) stopResize(); });
+  }
+  divider.addEventListener('keydown', event => {
+    const step = event.shiftKey ? 10 : 2;
+    const sizes = { ArrowLeft: chatWidth - step, ArrowRight: chatWidth + step, Home: minChatWidth, End: maxChatWidth, Enter: defaultChatWidth };
+    if (!Object.hasOwn(sizes, event.key)) return;
+    event.preventDefault();
+    setChatWidth(sizes[event.key]);
+  });
+  divider.addEventListener('dblclick', () => setChatWidth(defaultChatWidth));
+  window.addEventListener('blur', stopResize);
   const tabs = element('div', undefined, 'browser-tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Files, terminals and apps');
   const announcement = element('span', '', 'sr-only'); announcement.setAttribute('role', 'status');
   const toolbar = element('div', undefined, 'browser-toolbar');
@@ -14,10 +64,28 @@ export function localBrowser({ inspect } = {}) {
   function tool(label, name, action) { const node = element('button', undefined, 'quiet icon-button'); node.type = 'button'; node.title = label; node.setAttribute('aria-label', label); node.append(icon(name)); node.addEventListener('click', action); return node; }
   const external = element('a', undefined, 'quiet icon-button'); external.target = '_blank'; external.rel = 'noopener noreferrer'; external.title = 'Open in browser'; external.setAttribute('aria-label', 'Open in browser'); external.append(icon('external-link'));
   const frames = element('div', undefined, 'browser-frames');
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   const reload = tool('Reload local app', 'refresh-cw', () => { const tab = entries.find(item => item.id === selected); if (tab) void load(tab); });
-  const download = tool('Download file', 'download', () => { const tab = entries.find(item => item.id === selected); if (tab?.download) tab.download(); });
-  toolbar.append(reload, address, external, download, tool('Close current tab', 'x', () => remove(selected))); root.append(tabs, toolbar, frames, announcement);
-  let entries = [], selected, counter = 0, origin, dragging;
+  const selectedTab = () => entries.find(item => item.id === selected);
+  const markdown = tool('Markdown preview', 'eye', () => selectedTab()?.toggleMarkdown?.());
+  const copy = copyTextButton('Copy Markdown', () => selectedTab()?.markdownSource?.(), () => selectedTab()?.toggleMarkdown?.(false));
+  const download = tool('Download file', 'download', () => {
+    const tab = selectedTab();
+    (tab?.download || tab?.downloadMarkdown)?.();
+  });
+  toolbar.append(reload, address, external, markdown, copy, download, tool('Close current tab', 'x', () => remove(selected))); root.append(divider, tabs, toolbar, frames, announcement);
+  let entries = [], selected, counter = 0, origin, dragging, closing;
+  function updateFileControls(entry) {
+    if (entry.id !== selected) return;
+    const rendered = Boolean(entry.markdownPreview && !entry.playingEdit);
+    markdown.hidden = !entry.toggleMarkdown;
+    markdown.disabled = Boolean(entry.playingEdit);
+    copy.hidden = !entry.markdownSource;
+    copy.disabled = markdown.disabled;
+    markdown.setAttribute('aria-pressed', String(rendered));
+    markdown.title = rendered ? 'Show raw Markdown' : 'Show Markdown preview';
+    download.hidden = !(entry.download || entry.downloadMarkdown);
+  }
   function select(id) {
     selected = id;
     for (const entry of entries) {
@@ -29,29 +97,47 @@ export function localBrowser({ inspect } = {}) {
       }
       entry.button.setAttribute('aria-selected', String(active)); entry.button.tabIndex = active ? 0 : -1; entry.panel.hidden = !active;
       if (active) {
-        const app = entry.kind === 'app'; address.value = app ? entry.url : entry.title;
+        const app = entry.kind === 'app'; address.value = app ? entry.url : entry.location || entry.title;
         address.type = app ? 'url' : 'text'; address.setAttribute('aria-label', app ? 'Local app address' : entry.kind === 'terminal' ? 'Terminal name' : 'File name');
         external.hidden = !app; if (app) external.href = entry.url; else external.removeAttribute('href');
-        download.hidden = !entry.download;
+        updateFileControls(entry);
         reload.hidden = entry.kind === 'terminal' || entry.kind === 'activity'; reload.title = app ? 'Reload local app' : 'Reload file'; reload.setAttribute('aria-label', reload.title);
       }
     }
   }
   function remove(id) {
     const index = entries.findIndex(entry => entry.id === id); if (index < 0) return;
-    const [entry] = entries.splice(index, 1); entry.suspend?.(); entry.row.remove(); entry.panel.remove();
-    if (!entries.length) { close(true); return; }
+    if (entries.length === 1) { close(true); return; }
+    const [entry] = entries.splice(index, 1); entry.suspend?.(); entry.stopEdit?.(); entry.row.remove(); entry.panel.remove();
     if (selected === id) select(entries[Math.min(index, entries.length - 1)].id);
     entries.find(item => item.id === selected)?.button.focus();
   }
   function close(restoreFocus = false) {
+    if (!entries.length) return;
+    stopResize();
     endDrag();
-    for (const entry of entries) { entry.suspend?.(); entry.panel.remove(); } entries = []; tabs.replaceChildren(); root.hidden = true; document.body.classList.remove('local-browser-open');
+    const retired = closing = entries;
+    for (const entry of retired) { entry.suspend?.(); entry.stopEdit?.(); }
+    entries = []; root.inert = true; root.classList.remove('browser-expanded'); document.body.classList.remove('local-browser-open');
     if (restoreFocus) {
-      const target = origin?.isConnected && !origin.closest('dialog:not([open]), [hidden]') ? origin : document.getElementById('message');
+      const target = origin?.isConnected && !origin.closest('dialog:not([open]), [hidden], [inert]')
+        ? origin : document.querySelector('#composer [role="textbox"], #message:not([hidden])');
       target?.focus({preventScroll:true});
+      onDismiss?.();
     }
     origin = undefined;
+    const transitions = root.getAnimations?.() || [];
+    const finish = () => {
+      if (closing !== retired) return;
+      root.hidden = true;
+      clearClosed();
+    };
+    if (!transitions.length) finish();
+    else void Promise.allSettled(transitions.map(animation => animation.finished)).then(finish);
+  }
+  function clearClosed() {
+    for (const entry of closing || []) { entry.row.remove(); entry.panel.remove(); }
+    closing = undefined;
   }
   function closeFiles() { for (const entry of [...entries]) if (entry.kind === 'file') remove(entry.id); }
   function reorder(id, destination) {
@@ -66,9 +152,12 @@ export function localBrowser({ inspect } = {}) {
   }
   function endDrag() { dragging = undefined; for (const entry of entries) entry.row.classList.remove('tab-dragging', 'tab-drop-before', 'tab-drop-after'); }
   function add(title, key, kind) {
+    clearClosed();
     const id = 'preview-' + ++counter, row = element('div', undefined, 'browser-tab');
-    const button = element('button', title, 'quiet'); button.type = 'button'; button.id = id + '-tab'; button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', id); button.title = title + ' · Drag to reorder, or use Alt+Shift+Arrow keys'; button.draggable = true;
+    const button = element('button', title, 'quiet'); button.type = 'button'; button.id = id + '-tab'; button.setAttribute('role', 'tab'); button.setAttribute('aria-controls', id); button.title = title; button.draggable = true;
+    button.setAttribute('aria-keyshortcuts', 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
     const panel = element('section', undefined, 'browser-panel'); panel.id = id; panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', button.id);
+    button.setAttribute('aria-selected', 'false'); button.tabIndex = -1; panel.hidden = true;
     button.addEventListener('click', () => select(id));
     button.addEventListener('keydown', event => {
       if (event.key === 'Delete') { event.preventDefault(); remove(id); return; }
@@ -95,11 +184,15 @@ export function localBrowser({ inspect } = {}) {
       reorder(dragging, target + Number(after) - Number(from < target)); endDrag();
     });
     row.append(button, tool('Close ' + title, 'x', () => remove(id))); tabs.append(row); frames.append(panel);
+    if (!reducedMotion?.matches) {
+      row.animate?.([{ opacity: 0, translate: '0 4px' }, { opacity: 1, translate: '0 0' }],
+        { duration: 160, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+    }
     const entry = { id, title, key, kind, row, button, panel, page: 1 }; entries.push(entry); return entry;
   }
   function reveal(entry, trigger, focus = true) {
     origin = trigger;
-    root.hidden = false; document.body.classList.add('local-browser-open'); select(entry.id);
+    root.inert = false; root.hidden = false; root.classList.add('browser-expanded'); document.body.classList.add('local-browser-open'); select(entry.id);
     if (focus) entry.button.focus({preventScroll:true});
   }
   function notice(entry, message, loading = false) {
@@ -116,15 +209,24 @@ export function localBrowser({ inspect } = {}) {
     frame.addEventListener('error', () => { if (entry.panel.contains(frame)) notice(entry, 'This app could not load in the preview. Try reloading, or open it in your browser.'); });
     frame.src = entry.url; entry.panel.replaceChildren(frame);
   }
-  async function load(entry, focusSheet = false) {
+  async function load(entry, focusSheet = false, readEdit) {
     const generation = entry.generation = (entry.generation || 0) + 1;
     if (entry.kind === 'file') {
-      entry.suspend?.();
+      entry.stopEdit?.();
+      entry.toggleMarkdown = undefined;
+      entry.markdownSource = undefined;
+      entry.downloadMarkdown = undefined;
+      updateFileControls(entry);
+      const valid = () => entries.includes(entry) && entry.generation === generation;
+      const clearHighlight = () => entry.row.classList.remove('file-edit-target', 'file-edit-active');
+      clearHighlight();
+      if (readEdit) entry.row.classList.add('file-edit-target');
       entry.panel.setAttribute('aria-busy', 'true');
       entry.panel.replaceChildren(element('p', 'Loading preview…', 'hint'));
       try {
-        const view = await entry.load(entry.page);
-        if (!entries.includes(entry) || entry.generation !== generation) return;
+        const change = readEdit && await readEdit(entry.page);
+        const view = change?.result || await entry.load(entry.page);
+        if (!valid()) return;
         const tools = element('div', undefined, 'preview-actions');
         if (view.kind === 'pdf') {
           entry.page = view.page;
@@ -152,36 +254,74 @@ export function localBrowser({ inspect } = {}) {
             if (entry.id === selected) select.focus({ preventScroll: true });
           });
         }
-        if (entry.edit && view.kind === 'text' && view.editable !== false && !view.truncated) {
-          const edit = element('button', 'Open in Canvas', 'quiet'); edit.type = 'button'; edit.onclick = () => entry.edit(view); tools.append(edit);
-        }
-        const original = entry.prepare ? entry.prepare(view) : previewContent(view);
+        const path = entry.location || entry.title;
+        const markdownFile = !entry.prepare && view.kind === 'text' &&
+          (['md', 'markdown'].includes(view.language) || /\.(md|markdown)$/i.test(path));
+        const downloadable = !markdownFile || Boolean(entry.download || !view.truncated);
+        const renderSource = source => previewContent(source, false, { downloadable, copy: !markdownFile });
+        const original = entry.prepare ? entry.prepare(view) : renderSource(change?.original || view);
         entry.panel.replaceChildren(tools, original);
-        if (view.replay && entry.readReplay && !entry.prepare) {
-          const play = element('button', 'Replay edits', 'quiet'); play.type = 'button';
-          tools.append(play);
-          play.onclick = () => {
-            if (entry.suspend) { entry.suspend(); return; }
-            const panel = element('div', undefined, 'agent-edit-preview'); original.hidden = true;
-            play.textContent = 'Show file';
-            original.after(panel);
-            let stop;
-            const cancel = () => {
-              stop?.(); panel.remove(); original.hidden = false; play.textContent = 'Replay edits'; entry.suspend = undefined;
-            };
-            entry.suspend = cancel;
-            const valid = () => entry.id === selected && entry.generation === generation && entry.suspend === cancel;
-            void entry.readReplay(view.replay).then(replay => {
-              if (!valid()) return;
-              if (replay.before !== view.replay.before || replay.after !== view.replay.after) throw new Error('The recorded revision changed. Reload this file.');
-              stop = recordedEdit(panel, replay, { valid, motion: window.matchMedia?.('(prefers-reduced-motion: reduce)') });
-            }).catch(error => {
-              if (valid()) panel.append(element('p', error.message || 'Could not load this edit.', 'issue'));
-            });
+        entry.playingEdit = Boolean(change);
+        let updateMarkdown;
+        if (markdownFile) {
+          let rendered;
+          updateMarkdown = () => {
+            const show = Boolean(entry.markdownPreview && !entry.playingEdit);
+            if (show && !rendered) {
+              rendered = previewContent(view, false, { markdown: true, downloadable });
+              original.after(rendered);
+            }
+            original.hidden = show;
+            if (rendered) rendered.hidden = !show;
+            updateFileControls(entry);
           };
+          entry.markdownSource = () => original.querySelector('pre > code, pre.document-text');
+          entry.toggleMarkdown = (show = !entry.markdownPreview) => {
+            if (entry.playingEdit) return;
+            entry.markdownPreview = show;
+            updateMarkdown();
+          };
+          if (!view.truncated && !entry.download) {
+            entry.downloadMarkdown = () => downloadBlob(new Blob([view.text], { type: 'text/markdown;charset=utf-8' }), path.split(/[\\/]/).at(-1));
+          }
+          updateMarkdown();
+        }
+        if (view.replay && entry.readReplay && !entry.prepare) {
+          const play = element('button', 'Show edit', 'quiet'); play.type = 'button';
+          tools.append(play);
+          play.onclick = () => void load(entry, false, async page => {
+            const edit = await entry.readReplay(view.replay, page);
+            if (edit.before !== view.replay.before || edit.after !== view.replay.after) {
+              throw new Error('The recorded revision changed. Reload this file.');
+            }
+            return { ...edit, result: { ...edit.result, replay: view.replay } };
+          });
+        }
+        if (change) {
+          const stop = presentFileEdit(original, change, {
+            valid, renderSource, motion: window.matchMedia?.('(prefers-reduced-motion: reduce)'),
+            started: () => {
+              entry.row.classList.remove('file-edit-target');
+              entry.row.classList.add('file-edit-active');
+            },
+            done: () => {
+              clearHighlight();
+              entry.playingEdit = false;
+              updateMarkdown?.();
+            },
+            follow: node => {
+              if (!entry.active) return;
+              const panel = entry.panel.getBoundingClientRect(), target = node.getBoundingClientRect();
+              if (target.top < panel.top || target.bottom > panel.bottom) {
+                entry.panel.scrollTop += target.top - panel.top - 12;
+              }
+            },
+          });
+          entry.stopEdit = () => { stop(); clearHighlight(); entry.stopEdit = undefined; };
         }
       } catch (error) {
-        if (!entries.includes(entry) || entry.generation !== generation) return;
+        if (!valid()) return;
+        clearHighlight();
         const message = element('p', error.message || 'The file could not be loaded. Reload to try again.', 'issue'); message.setAttribute('role', 'alert'); entry.panel.replaceChildren(message);
       } finally { if (entry.generation === generation) entry.panel.removeAttribute('aria-busy'); }
       return;
@@ -206,12 +346,33 @@ export function localBrowser({ inspect } = {}) {
     }
     reveal(entry, trigger); return true;
   }
-  function openFile({ key, name, load: read, download, edit, prepare, readReplay, context, trigger, focus = true }) {
-    document.dispatchEvent(new window.Event('local-file-preview-open'));
+  function openFile({ key, name, location, load: read, download, prepare, readReplay, readEdit, context, trigger, focus = true, selectFile = true, automatic = false }) {
+    if (!automatic) document.dispatchEvent(new window.Event('local-file-preview-open'));
     let entry = entries.find(item => item.kind === 'file' && item.key === key);
     if (!entry) entry = add(name, key, 'file');
-    Object.assign(entry, { load: read, download, edit, prepare, readReplay, context }); entry.panel.classList.add('browser-file');
-    void load(entry); reveal(entry, trigger, focus);
+    Object.assign(entry, { load: read, download, prepare, readReplay, context, location }); entry.panel.classList.add('browser-file');
+    void load(entry, false, readEdit);
+    if (selectFile) reveal(entry, trigger, focus);
+  }
+  function openEdits({ context, operation, resources = operation.resources, request, trigger, automatic = false }) {
+    const revealFirst = !automatic || root.inert || !root.contains(document.activeElement);
+    for (const [index, change] of resources.entries()) {
+      const read = async page => {
+        const view = await request({ id: operation.id, path: change.path, source: operation.source, format: 'file', page });
+        if ((view.before || '') !== (change.before || '') || (view.after || '') !== (change.after || '')) {
+          throw new Error('The recorded revision changed. Select the file again.');
+        }
+        if (operation.scope === 'Staged code') {
+          for (const file of [view.original, view.result]) file.note = [file.note, 'Staged code'].filter(Boolean).join(' · ');
+        }
+        return view;
+      };
+      const group = automatic ? operation.scope : operation.id;
+      const name = /^(?:[a-z]:)?[\\/]/i.test(change.path) ? change.path.split(/[\\/]/).at(-1) : change.path;
+      openFile({ context, name, location: change.path, key: JSON.stringify([context, operation.source || context, group, change.path]),
+        trigger, selectFile: index === 0 && revealFirst, focus: !automatic, automatic,
+        load: async page => (await read(page)).result, readEdit: read });
+    }
   }
   function renderTerminal(entry, task, connected = true) {
     entry.task = task;
@@ -251,8 +412,12 @@ export function localBrowser({ inspect } = {}) {
       entry.context = context;
       entry.panel.classList.add('browser-file', 'agent-activity');
       const activity = agentActivityPanel(entry.panel, {
-        request, motion: window.matchMedia?.('(prefers-reduced-motion: reduce)'),
+        request,
         openCommand: (operation, origin) => openCommand(operation, { context, request, trigger: origin }),
+        openFiles: (operation, resources, origin) => {
+          openEdits({ context, operation, resources, request, trigger: origin });
+          remove(entry.id);
+        },
       });
       entry.resume = activity.activate;
       entry.suspend = activity.deactivate;
@@ -274,7 +439,7 @@ export function localBrowser({ inspect } = {}) {
         if (pending) return;
         pending = true;
         try {
-          const value = await request({ id: operation.id });
+          const value = await request({ id: operation.id, source: operation.source });
           if (current !== token || !entry.active) return;
           const command = value.command;
           if (!command) return;
@@ -306,5 +471,5 @@ export function localBrowser({ inspect } = {}) {
   }
   root.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); remove(selected); } });
   window.addEventListener('blur', endDrag);
-  return {element:root, open, openFile, openTerminal, openActivity, updateTerminals, closeFiles, close};
+  return {element:root, open, openFile, openEdits, openTerminal, openActivity, updateTerminals, closeFiles, close};
 }

@@ -164,17 +164,18 @@ func TestJobWorkUsesCanonicalWorkHistory(t *testing.T) {
 	}
 }
 
-func TestDueReminderDeliversLiteralTextOnceWithoutWork(t *testing.T) {
+func TestDueReminderCatchesUpAfterRestartAndDeliversOnceWithoutWork(t *testing.T) {
 	stateDir := t.TempDir()
 	store, err := jobs.Open(stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	due := time.Now().UTC().Truncate(time.Minute)
+	now := time.Now().UTC()
+	due := now.Truncate(time.Minute).Add(-8 * time.Minute)
 	const text = "bring the passport"
 	if _, err := store.Save(jobs.Definition{
 		Name: text, Enabled: true, RunAt: due, Timezone: "UTC", Missed: "run_once", Reminder: true,
-		SourcePath: t.TempDir(), Objective: text, Mode: action.Inspect, Contract: artifact.InspectionContract(),
+		SourcePath: t.TempDir(), Objective: text, Mode: action.Inspect, Contract: artifact.InspectionContract(), OriginConversationID: "work-reminder",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -182,15 +183,20 @@ func TestDueReminderDeliversLiteralTextOnceWithoutWork(t *testing.T) {
 		t.Fatal("literal reminder started model-backed Work")
 		return jobResult{}, nil
 	}
+	runDueJobsContextWith(context.Background(), store, stateDir, false, due.Add(-time.Minute), neverExecute)
 	for i := 0; i < 2; i++ {
-		runDueJobsContextWith(context.Background(), store, stateDir, false, due, neverExecute)
+		reopened, err := jobs.Open(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runDueJobsContextWith(context.Background(), reopened, stateDir, false, now, neverExecute)
 	}
 	mailbox, err := inbox.Open(stateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	entries, err := mailbox.List(false, 20)
-	if err != nil || len(entries) != 1 || entries[0].Summary != text || entries[0].Status != "completed" {
+	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Summary, "Delayed by ") || !strings.HasSuffix(entries[0].Summary, text) || entries[0].Status != "completed" || entries[0].OriginConversationID != "work-reminder" {
 		t.Fatalf("inbox entries = %+v, err = %v", entries, err)
 	}
 }

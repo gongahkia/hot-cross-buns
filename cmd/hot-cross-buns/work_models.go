@@ -46,7 +46,12 @@ func (defaults workModelDefaults) SetDefaults(provider, modelName string) error 
 		return errors.New("default model is invalid")
 	}
 	return defaults.settings.Update(func(settings *config.Settings) error {
-		if custom, found := configuredCustomProvider(*settings, provider); found {
+		if provider == codexOrchestrator {
+			modelName = valueOrDefault(modelName, codexOrchestratorModel())
+			if err := codexOrchestratorIssue(*settings, modelName); err != nil {
+				return err
+			}
+		} else if custom, found := configuredCustomProvider(*settings, provider); found {
 			if modelName == "" {
 				modelName = custom.DefaultModel
 			}

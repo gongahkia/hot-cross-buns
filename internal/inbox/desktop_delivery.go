@@ -29,7 +29,7 @@ func (d DesktopDelivery) validate() error {
 
 func (e Entry) DesktopRetryDue(now time.Time) bool {
 	d := e.DesktopDelivery
-	return d != nil && d.State != "handed_off" && d.Attempts < maxDesktopAttempts && !now.Before(d.NextAttemptAt) && e.DesktopNotifiedAt.IsZero() && e.ReadAt.IsZero() && e.ResolvedAt.IsZero()
+	return d != nil && d.State != "handed_off" && d.Attempts < maxDesktopAttempts && !now.Before(d.NextAttemptAt) && e.DesktopNotifiedAt.IsZero() && e.NeedsAttention(now)
 }
 
 func (e Entry) DesktopDeliveryStatus() string {
@@ -83,7 +83,7 @@ func (s Store) SendDesktopNotification(entryID string, now time.Time, send func(
 		unlock()
 		return false, err
 	}
-	if !e.DesktopNotifiedAt.IsZero() || !e.ReadAt.IsZero() || !e.ResolvedAt.IsZero() || e.DesktopDelivery != nil && !e.DesktopRetryDue(now) {
+	if !e.DesktopNotifiedAt.IsZero() || !e.NeedsAttention(now) || e.DesktopDelivery != nil && !e.DesktopRetryDue(now) {
 		unlock()
 		return false, nil
 	}

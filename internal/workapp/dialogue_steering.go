@@ -38,6 +38,11 @@ func preferredSteering(request workrun.ConversationRequest, input ConversationIn
 		}
 		return workrun.ConversationDecision{Kind: "guide", Target: targets[0].ID, Instruction: request.Text}, true
 	}
+	if len(targets) == 1 && targets[0].CanCorrectAction {
+		// Let the dialogue router distinguish a correction from an unrelated
+		// question. The execution owner still checks the exact review token.
+		return workrun.ConversationDecision{}, false
+	}
 	text := "That task has finished or changed. Send a new request after checking its result."
 	if len(targets) > 1 {
 		text = "Which running task should I steer? Open that task or reply to its task update so I can apply your instruction to the right work."

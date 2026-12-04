@@ -133,6 +133,7 @@ func (r Runner) Run(ctx context.Context, options RunOptions) (runResult Result, 
 		return checkpoint.save(ctx, RunCheckpoint{State: state, NextStep: step, Messages: messages, Archived: archived, Summary: contextSummary, ActiveTools: activeDefinitions, FallbackApplied: fallbackApplied, PendingCall: pending, Budget: checkpointBudget(r.Model)})
 	}
 
+	var requiredTool string
 turnLoop:
 	for step := startStep; step <= maxSteps; step++ {
 		if err := ctx.Err(); err != nil {
@@ -149,10 +150,12 @@ turnLoop:
 		r.consumeSteering(&messages, options.Steering, options.OnEvent, now, step)
 		r.emit(options.OnEvent, Event{Kind: EventTurnStarted, At: now(), Step: step})
 		request := TurnRequest{
-			System:   options.System,
-			Messages: append([]Message(nil), messages...),
-			Tools:    activeDefinitions,
+			System:       options.System,
+			Messages:     append([]Message(nil), messages...),
+			Tools:        activeDefinitions,
+			RequiredTool: requiredTool,
 		}
+		requiredTool = ""
 		if computer, ok := r.Model.(ComputerUseModel); ok {
 			configuration, enabled := computer.ComputerUse()
 			if enabled {
@@ -204,7 +207,7 @@ turnLoop:
 			request = addFeedback(request, options.WorkFeedback())
 		}
 		var streamedText bool
-		retriedEmpty := false
+		retriedEmpty, guidedMalformed := false, false
 		for attempt := 1; !final && attempt <= maxTransientAttempts; attempt++ {
 			if err := saveCheckpoint("model_pending", step, nil); err != nil {
 				return Result{Messages: messages, Steps: step}, err
@@ -275,6 +278,10 @@ turnLoop:
 			}
 			if attempt < maxTransientAttempts && !streamedText && wasReduced && IsMalformedToolCall(err) {
 				request.Messages = append(append([]Message(nil), messages...), Message{Role: RoleUser, Content: "The previous response had a malformed function call. Retry with one available tool call and valid JSON arguments, or answer in plain text if no tool is needed. Do not claim an artifact exists unless a tool created it."})
+			}
+			if attempt < maxTransientAttempts && !streamedText && !guidedMalformed && IsMalformedToolCall(err) {
+				guidedMalformed = true
+				request = addFeedback(request, "The previous tool call was rejected before execution. Return one available tool call with valid, correctly escaped JSON arguments. Follow the output schema's instructions for file content.")
 			}
 			retry, waitErr := retryProvider(ctx, err, attempt, maxTransientAttempts, streamedText, Event{At: now(), Step: step, Attempt: attempt}, options.OnEvent)
 			if waitErr != nil {
@@ -351,6 +358,24 @@ turnLoop:
 			}
 			if options.CompletionCheck != nil {
 				if err := options.CompletionCheck(append([]Message(nil), messages...)); err != nil {
+					var rejected CompletionRejected
+					if errors.As(err, &rejected) {
+						return Result{Messages: messages[:len(messages)-1], Steps: step}, err
+					}
+					var required ToolResultRequired
+					if errors.As(err, &required) {
+						// Keep the host's correction and discard the rejected completion.
+						messages = messages[:len(messages)-1]
+						for _, definition := range activeDefinitions {
+							if definition.Name == required.Name {
+								requiredTool = required.Name
+								break
+							}
+							if definition.Name == "discover_tools" {
+								requiredTool = definition.Name
+							}
+						}
+					}
 					message := "You cannot complete the task yet: " + err.Error()
 					messages = append(messages, Message{Role: RoleUser, Content: message})
 					r.emit(options.OnEvent, Event{Kind: EventCompletionBlocked, At: now(), Step: step, Text: message})

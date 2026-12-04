@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { existsSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startWeb } from "./server.mjs";
@@ -16,11 +18,29 @@ const workspace = resolve(env.HOT_CROSS_BUNS_WEB_WORKSPACE || env.HOT_CROSS_BUNS
 const port = Number(env.HOT_CROSS_BUNS_WEB_PORT ?? 4317);
 
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Choose a valid local port.");
-const app = await startWeb({ binary, workspace, userData, startScheduler: true, env: { ...env, HOT_CROSS_BUNS_UI_FRONTEND: "web" } }, port);
+const notifier = join(resolve(binary, '..'), 'HCBNotifications.app', 'Contents', 'MacOS', 'hcb-notifications');
+const notifications = process.platform === 'darwin' && existsSync(notifier) ? {
+  executable: notifier,
+  launch: {
+    node: process.execPath, workspace, userData: resolve(userData), binary: resolve(binary),
+    environment: Object.fromEntries(['PATH', 'HOT_CROSS_BUNS_CONFIG_DIR', 'XDG_CONFIG_HOME', 'CODEX_HOME',
+      'HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL', 'HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_EFFORT'].filter(key => env[key]).map(key => [key, env[key]])),
+  },
+} : undefined;
+const app = await startWeb({ binary, workspace, userData, notifications, startScheduler: true, env: { ...env, HOT_CROSS_BUNS_UI_FRONTEND: "web" } }, port);
 console.log("Hot Cross Buns · " + app.url);
+let voicePopup;
+if (process.platform === 'darwin' && process.argv.includes('--voice-popup')) {
+  const executable = fileURLToPath(new URL('../runtime/HCBVoice.app/Contents/MacOS/hcb-voice-popup', import.meta.url));
+  voicePopup = spawn(executable, [app.url, env.HOT_CROSS_BUNS_VOICE_SHORTCUT || 'cmd+shift+space'], {
+    env: { HOME: home, TMPDIR: env.TMPDIR || '/tmp' }, stdio: ['pipe', 'ignore', 'inherit'],
+  });
+  voicePopup.on('error', () => console.error('Could not start the global voice popup. Start it with make run-voice.'));
+}
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
   if (stopping) return;
   stopping = true;
+  voicePopup?.stdin.end();
   void app.close().catch(error => { console.error(error.message); process.exitCode = 1; });
 });

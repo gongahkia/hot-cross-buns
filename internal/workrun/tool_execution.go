@@ -16,6 +16,62 @@ import (
 const compactWorkInputLimit = 32768
 const availabilityTool = "check_availability"
 
+func requireLiveFileResult(objective string, check func([]agent.Message) error) func([]agent.Message) error {
+	return func(messages []agent.Message) error {
+		start := -1
+		for i, message := range slices.Backward(messages) {
+			if message.Role == agent.RoleUser && !message.IsObservation && message.Content == objective {
+				start = i
+				break
+			}
+		}
+		if start < 0 || !slices.ContainsFunc(messages[start+1:], isLiveFileResult) {
+			return agent.ToolResultRequired{Name: "filesystem", Reason: "no live filesystem result was recorded for this request. Call the HCB filesystem tool to read the target file. If filesystem is not listed, use discover_tools to expose it. A text response cannot request access"}
+		}
+		if err := liveFileEditOutcome(messages[start+1:]); err != nil {
+			return err
+		}
+		if check != nil {
+			return check(messages)
+		}
+		return nil
+	}
+}
+
+func isLiveFileResult(message agent.Message) bool {
+	return message.Role == agent.RoleTool && message.ToolName == "filesystem"
+}
+
+func liveFileEditOutcome(messages []agent.Message) error {
+	for _, message := range slices.Backward(messages) {
+		if message.Role == agent.RoleTool && message.ToolName == "await_agent" {
+			return nil
+		}
+		if !isLiveFileResult(message) {
+			continue
+		}
+		var response struct {
+			OK     *bool
+			Error  string
+			Result struct{ Operation string }
+		}
+		if json.Unmarshal([]byte(message.Content), &response) != nil || response.OK == nil {
+			continue
+		}
+		if *response.OK {
+			if response.Result.Operation == "write" {
+				return nil
+			}
+			continue
+		}
+		if strings.Contains(response.Error, "needs the exact SHA-256 from a fresh read") {
+			return agent.ToolResultRequired{Name: "filesystem", Reason: "the file version did not match. Read the target again and apply the requested edit to that version using expected_sha256 set to last_read"}
+		}
+		return agent.CompletionRejected{Reason: response.Error}
+	}
+	return agent.ToolResultRequired{Name: "filesystem", Reason: "the live file edit is still pending after reading or requesting access. Read the target file if needed, then apply the edit with filesystem write and expected_sha256 set to last_read. HCB handles any required write approval"}
+}
+
 // ValidWorkToolHint permits only advisory ordering of existing read tools.
 func ValidWorkToolHint(name string) bool {
 	switch name {
@@ -37,6 +93,15 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 	if _, available := definitions[request.ToolHint]; available && ValidWorkToolHint(request.ToolHint) {
 		hint = request.ToolHint
 	}
+	var controls []string
+	if request.BrowserSession != "" || request.DesktopSession != "" {
+		for _, tool := range surface {
+			name := tool.Definition().Name
+			if strings.HasPrefix(name, "browser_") || strings.HasPrefix(name, "desktop_") || name == "computer_action" {
+				controls = append(controls, name)
+			}
+		}
+	}
 	explicitCalculation := request.Mode == action.Inspect && request.reviewedPlan == nil && RequestsCalculation(request.Objective)
 	// Leave room for tool calls and evidence before adding optional schemas.
 	startupLimit := limit - max(2560, limit/4)
@@ -54,7 +119,7 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 	if limit > compactWorkInputLimit {
 		var names []string
 		if deferred && request.reviewedPlan == nil && len(surface) > 24 {
-			names = initialWorkTools(surface, false)
+			names = append(controls, initialWorkTools(surface, false)...)
 			if hint != "" && !slices.Contains(names, hint) {
 				names = append([]string{hint}, names...)
 			}
@@ -82,7 +147,18 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 	names := []string{}
 	// The next turn includes the discovery schema, the tool call and a JSON
 	// evidence page. Escaping can make that page larger than its raw bytes.
-	candidates := append(taskWorkTools(request), "read_file")
+	candidates := append(controls, taskWorkTools(request)...)
+	candidates = append(candidates, "filesystem", "read_file")
+	if request.ScheduledJobID != "" && len(request.ScheduledReads) != 0 {
+		var reviewed []string
+		for _, tool := range surface {
+			name := tool.Definition().Name
+			if strings.HasPrefix(name, "connector_") {
+				reviewed = append(reviewed, name)
+			}
+		}
+		candidates = append(reviewed, candidates...)
+	}
 	if hint != "" {
 		candidates = append([]string{hint}, candidates...)
 	}
@@ -97,7 +173,13 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 	for _, name := range candidates {
 		if definition, available := definitions[name]; available && !slices.Contains(names, name) {
 			turn.Tools = append(turn.Tools, definition)
-			if policy.RequestTokens(turn) > startupLimit {
+			fit := turn
+			// The runner can compact prior messages, but it cannot recover
+			// reviewed controls we omitted from its initial tool catalog.
+			if slices.Contains(controls, name) && len(initial) > 1 {
+				fit.Messages = initial[len(initial)-1:]
+			}
+			if policy.RequestTokens(fit) > startupLimit {
 				turn.Tools = turn.Tools[:len(turn.Tools)-1]
 				continue
 			}
@@ -109,7 +191,8 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 
 func scopedInspectionStartup(request Request, initial []agent.Message, definitions map[string]agent.ToolDefinition, policy agent.ContextPolicy, limit int, explicitCalculation bool) (string, []string) {
 	if request.Mode != action.Inspect || request.reviewedPlan != nil || request.GoalID != "" || request.System != "" ||
-		request.ReplyToUpdateID != "" || len(request.ConnectorIDs)+len(request.WebOrigins) != 0 {
+		request.ReplyToUpdateID != "" || request.BrowserSession != "" || request.DesktopSession != "" ||
+		len(request.ConnectorIDs)+len(request.WebOrigins) != 0 {
 		return "", nil
 	}
 	var guidance string

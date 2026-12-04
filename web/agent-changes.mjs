@@ -10,6 +10,7 @@ import { workbookChanges } from './workbook-changes.mjs';
 const fingerprint = bytes => createHash('sha256').update(bytes).digest('hex');
 const operationID = /^[0-9]{20}-[a-f0-9]{16}$/;
 const indexName = /^[0-9]{20}-[a-f0-9]{16}\.index\.json$/;
+const conversationID = /^[a-zA-Z0-9_-]{1,96}$/;
 const unavailable = message => Object.assign(new Error(message), { status: 409 });
 
 async function readRecord(path) {
@@ -37,28 +38,44 @@ export async function artifactReplaySelection(host, view, ref) {
   }
 }
 
-export async function agentChanges(host, { id, path } = {}) {
+export async function agentChanges(host, { id, path, format, page, children, source, since } = {}) {
   const owner = host.backend, conversation = owner.state?.conversation_id;
   if (!conversation) return { operations: [] };
   const sameOwner = () => owner === host.backend && conversation === owner.state?.conversation_id && !host.sessions.switching;
-  const directory = join(host.backendStateRoot, 'hot-cross-buns', 'agent-changes', fingerprint(conversation));
+  const directory = thread => join(host.backendStateRoot, 'hot-cross-buns', 'agent-changes', fingerprint(thread));
   const current = () => {
     if (!sameOwner()) throw unavailable('The conversation changed.');
   };
+  function sources() {
+    const threads = new Set([conversation]);
+    for (const worker of host.sessions.workers) {
+      if (worker.state?.dialogue_task?.parent_id === conversation && worker.state.conversation_id) threads.add(worker.state.conversation_id);
+    }
+    for (const turn of (owner.state.dialogue || []).slice(-16)) {
+      if (turn.task_chat && conversationID.test(turn.task_chat)) threads.add(turn.task_chat);
+    }
+    return threads;
+  }
   if (id === undefined && path === undefined) {
-    const files = await readdir(directory).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+    if (since !== undefined && !/^[0-9]{20}$/.test(since)) throw unavailable('Choose a valid activity cursor.');
     const operations = [];
-    for (const name of files.filter(name => indexName.test(name)).sort().slice(-64)) {
-      try {
-        const operation = await readRecord(join(directory, name));
-        if (name === operation.id + '.index.json') operations.push(operation);
-      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    for (const thread of children ? sources() : [conversation]) {
+      const folder = directory(thread);
+      const files = await readdir(folder).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+      for (const name of files.filter(name => indexName.test(name) && (!since || name >= since)).sort().slice(-64)) {
+        try {
+          const operation = await readRecord(join(folder, name));
+          if (name === operation.id + '.index.json') operations.push(children ? { ...operation, source: thread } : operation);
+        } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
     }
     current();
-    return { operations };
+    return { operations: children ? operations.sort((a, b) => a.id.localeCompare(b.id)).slice(-64) : operations };
   }
   if (typeof id !== 'string' || !operationID.test(id) || path !== undefined && (typeof path !== 'string' || Buffer.byteLength(path) > 4096)) throw unavailable('Choose a recorded operation.');
-  const operation = await readRecord(join(directory, id + '.json')).catch(error => {
+  const thread = source === undefined ? conversation : source;
+  if (thread !== conversation && (typeof thread !== 'string' || !sources().has(thread))) throw unavailable('This operation belongs to another conversation.');
+  const operation = await readRecord(join(directory(thread), id + '.json')).catch(error => {
     if (error.code === 'ENOENT') throw unavailable('This operation has left the activity history.');
     throw error;
   });
@@ -71,6 +88,13 @@ export async function agentChanges(host, { id, path } = {}) {
   if (!change) throw unavailable('There is no committed revision for that file.');
   const start = revision(change.before), end = revision(change.after);
   const extension = extname(path).toLowerCase();
+  if (format === 'file') {
+    return {
+      ...fileEditViews(path, start, end, page),
+      before: change.before?.sha256,
+      after: change.after?.sha256,
+    };
+  }
   if (extension === '.xlsx') {
     const sheets = bytes => bytes ? inspectOffice("xlsx", bytes, { changeMetadata: true }).sheets : [];
     return { kind: 'workbook', ...workbookChanges(sheets(start), sheets(end)), before: change.before?.sha256, after: change.after?.sha256 };
@@ -87,6 +111,31 @@ export async function agentChanges(host, { id, path } = {}) {
   };
   return { kind: 'text', oldText: text(start), newText: text(end), extracted: extension === '.docx',
     before: change.before?.sha256, after: change.after?.sha256 };
+}
+
+function fileEditViews(path, start, end, page = 1) {
+  const inspect = bytes => bytes && inspectContent(path, bytes, { retainedOutput: true });
+  const original = inspect(start), result = inspect(end);
+  if (result?.kind === 'workbook' || original?.kind === 'workbook') {
+    const active = result || original;
+    const preview = attachmentPreview(active, page);
+    const sheet = active.sheets[page - 1]?.name;
+    const workbookView = view => {
+      const index = view?.sheets.findIndex(value => value.name === sheet) ?? -1;
+      return { ...preview, rows: index === -1 ? [] : attachmentPreview(view, index + 1).rows };
+    };
+    const metadata = bytes => bytes ? inspectOffice('xlsx', bytes, { changeMetadata: true }).sheets : [];
+    const changes = workbookChanges(metadata(start), metadata(end)).sheets.find(value => value.name === sheet)?.changes || [];
+    return { original: workbookView(original), result: workbookView(result), cells: changes.map(change => ({
+      row: change.row - 1, col: change.col - 1,
+      label: change.cache ? change.address + ' recalculated · ' + change.before.value + ' → ' + change.after.value
+        : change.formula ? change.address + ' formula changed' : change.style ? change.address + ' formatting changed' : change.address,
+    })) };
+  }
+  const first = original && attachmentPreview(original);
+  const last = result && attachmentPreview(result);
+  const empty = { ...(last || first), text: '', rows: [], truncated: false };
+  return { original: first || empty, result: last || empty };
 }
 
 function revision(value) {

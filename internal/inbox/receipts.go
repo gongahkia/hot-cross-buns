@@ -81,7 +81,7 @@ func (s Store) Receipt(conversationID, entryID, action string, version uint64, n
 		}
 		entry.DeliveredAt = now.UTC()
 	case "read":
-		if !entry.ReadAt.IsZero() {
+		if !entry.ReadAt.IsZero() && !entry.snoozeEndedSinceRead(now) {
 			return entry, nil
 		}
 		entry.ReadAt = now.UTC()
@@ -99,6 +99,7 @@ func (s Store) Receipt(conversationID, entryID, action string, version uint64, n
 		entry.ResolutionVersion++
 		if resolved {
 			entry.ResolvedAt = now.UTC()
+			entry.SnoozedUntil = time.Time{}
 		} else {
 			entry.ResolvedAt = time.Time{}
 		}

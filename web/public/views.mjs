@@ -14,7 +14,7 @@ export function settingsView({ state = {}, scheduled = {}, navigate, backend, re
   root.append(status);
   const groups = [
     ['Assistant', [
-      ['Models', 'cpu', 'Choose a chat model or configure a provider.', () => navigate('/model')],
+      ['Models', 'cpu', 'Manage assistant models, voice models, and providers.', () => navigate('/model')],
       ['Your details & time zone', 'message-circle', 'Review your introduction answers and the time zone used for schedules.', () => navigate('/introduction')],
       ['Voice models', 'mic', 'Enable transcription and choose local or cloud voice models.', () => navigate('/voice')],
       ['Connections', 'link', 'Accounts, connected sources, and their permissions.', () => navigate('/connections')],

@@ -343,6 +343,7 @@ func runWorkTask(arguments []string, in io.Reader, out io.Writer, modelFactory w
 		DesktopSession:       strings.TrimSpace(*desktopSession),
 		ApproveDesktop:       workDesktopApprover(*jsonOutput, in, out),
 	}
+	executor.WorkerModels = []workrun.WorkerModel{{Provider: request.Provider, Model: backend}}
 	if *externalAgents && !settings.LocalOnly() {
 		request.ExternalAgents = settings.ExternalAgents
 	}

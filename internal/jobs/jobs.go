@@ -22,6 +22,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
 	"github.com/gongahkia/hot-cross-buns/internal/projectcapture"
 	"github.com/gongahkia/hot-cross-buns/internal/snapshot"
+	"github.com/gongahkia/hot-cross-buns/internal/tools"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 	"github.com/robfig/cron/v3"
 )
@@ -29,6 +30,9 @@ import (
 const Version = 2
 
 type Definition struct {
+	AttentionDigest      bool                      `json:"attention_digest,omitempty"`
+	AccountTrigger       *AccountTrigger           `json:"account_trigger,omitempty"`
+	RuntimeAccountEvent  string                    `json:"-"`
 	Reminder             bool                      `json:"reminder,omitempty"`
 	Trigger              *EventTrigger             `json:"trigger,omitempty"`
 	RuntimeEvents        []InputEvent              `json:"-"`
@@ -61,6 +65,8 @@ type Definition struct {
 	WatchSources         []WatchSource             `json:"watch_sources,omitempty"`
 	RuntimeWatchChanges  []WatchChange             `json:"-"`
 	RuntimeWatchItems    []WatchItem               `json:"-"`
+	WatchURL             string                    `json:"watch_url,omitempty"`
+	RuntimeWatchPage     *tools.PublicPage         `json:"-"`
 	Objective            string                    `json:"objective"`
 	Provider             string                    `json:"provider,omitempty"`
 	Model                string                    `json:"model,omitempty"`
@@ -127,6 +133,8 @@ type WatchCursor struct {
 }
 
 type Attempt struct {
+	AccountTriggerDone       bool           `json:"account_trigger_done,omitempty"`
+	AccountTriggerIDs        []string       `json:"account_trigger_ids,omitempty"`
 	InputEvents              []InputEvent   `json:"input_events,omitempty"`
 	LimitReason              string         `json:"limit_reason,omitempty"`
 	Runs                     []RunReference `json:"runs,omitempty"`
@@ -354,13 +362,21 @@ func (d Definition) Validate() error {
 	if d.Mode != action.Inspect && d.Mode != action.Draft {
 		return errors.New("scheduled jobs may only inspect or draft")
 	}
+	if d.AttentionDigest && (d.Schedule == "" || d.Mode != action.Inspect || d.Trigger != nil || d.AccountTrigger != nil ||
+		d.Reminder || d.GoalID != "" || d.GoalWatch || d.ChangeOnly || d.EnableCode || d.Routine != nil || d.AlertWhen != "" || d.WatchURL != "" ||
+		len(d.ConnectorIDs)+len(d.WebOrigins)+len(d.Contract.Artifacts) != 0 || d.Contract.AllowOptionalArtifacts) {
+		return errors.New("an attention digest requires a recurring timer and local attention records only")
+	}
 	if d.Reminder && (d.RunAt.IsZero() || d.Mode != action.Inspect || d.Trigger != nil || d.GoalWatch || d.ChangeOnly ||
-		d.EnableCode || d.Routine != nil || d.AlertWhen != "" || len(d.ConnectorIDs)+len(d.WebOrigins)+len(d.Contract.Artifacts) != 0 ||
+		d.EnableCode || d.Routine != nil || d.AlertWhen != "" || d.WatchURL != "" || len(d.ConnectorIDs)+len(d.WebOrigins)+len(d.Contract.Artifacts) != 0 ||
 		d.Contract.AllowOptionalArtifacts || len(d.Objective) > 128 || strings.ContainsAny(d.Objective, "\r\n")) {
 		return errors.New("a reminder requires a single time and literal text without Work capabilities")
 	}
 	if d.Contract.AllowOptionalArtifacts && d.Mode != action.Draft {
 		return errors.New("optional scheduled drafts require draft mode")
+	}
+	if err := d.validateAccountTrigger(); err != nil {
+		return err
 	}
 	if d.Routine != nil {
 		if err := d.Routine.Validate(); err != nil {
@@ -403,6 +419,16 @@ func (d Definition) Validate() error {
 	}
 	if d.ChangeOnly && (!d.RefreshSnapshot || len(d.WebOrigins) > 0 || len(d.ConnectorIDs) > 0 && len(d.WatchSources) == 0) {
 		return errors.New("change-only jobs require refreshed local source and only bounded watch connector reads")
+	}
+	if d.WatchURL != "" {
+		canonical, err := tools.PublicHTTPURL(d.WatchURL)
+		if err != nil || canonical != d.WatchURL || len(canonical) > 2048 {
+			return errors.New("choose an exact public HTTPS page to watch")
+		}
+		if d.Schedule == "" || d.Mode != action.Inspect || strings.TrimSpace(d.AlertWhen) == "" || d.Trigger != nil || d.GoalID != "" ||
+			d.GoalWatch || d.ChangeOnly || d.EnableCode || d.Routine != nil || len(d.ConnectorIDs)+len(d.WebOrigins)+len(d.Contract.Artifacts) != 0 {
+			return errors.New("a web page watch requires recurring inspect-only checks, one page, and an alert condition")
+		}
 	}
 	expectedWatchSchedule := "* * * * *"
 	if len(d.WatchSources) > 0 {
@@ -1087,6 +1113,9 @@ func (s Store) ClaimBegin(id string, scheduled time.Time) (Definition, Attempt, 
 	history, err := s.History(id, 0)
 	if err != nil {
 		return definition, Attempt{}, false, err
+	}
+	if definition.AccountTriggerFinished(history) {
+		return definition, Attempt{}, false, nil
 	}
 	for _, attempt := range history {
 		if attempt.ScheduledAt.Equal(scheduled) {

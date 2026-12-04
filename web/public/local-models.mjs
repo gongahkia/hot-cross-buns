@@ -5,8 +5,10 @@ import { icon } from './icons.mjs';
 export function localModelsView({ request }) {
   const root = element('section', undefined, 'local-models-view');
   const notice = element('p', undefined, 'issue'); notice.setAttribute('role', 'alert'); notice.hidden = true;
-  const body = element('div'); root.append(notice, body);
+  const catalog = element('div', undefined, 'models-local-inventory');
+  const body = element('div', undefined, 'models-local-management'); root.append(notice, catalog, body);
   let status, review, receipt, runtime, runtimeReview, busy = false, appOwned = true, timer;
+  let query = '';
   function button(label, run, symbol) {
     const node = element('button', undefined, 'quiet'); node.type = 'button';
     if (symbol) node.append(icon(symbol)); node.append(document.createTextNode(label));
@@ -36,7 +38,9 @@ export function localModelsView({ request }) {
     busy = true;
     if (!polling) notice.hidden = true;
     root.setAttribute('aria-busy', 'true');
-    if (!polling) for (const control of root.querySelectorAll('button')) control.disabled = true;
+    if (!polling) for (const scope of [body, catalog]) {
+      for (const control of scope.querySelectorAll('button')) control.disabled = true;
+    }
     const previous = JSON.stringify(runtime), oldState = runtime?.state, oldPhase = runtime?.receipt?.phase;
     try {
       observe(await request(action));
@@ -51,6 +55,13 @@ export function localModelsView({ request }) {
       if (['runtime_start', 'runtime_stop', 'runtime_download'].includes(action.action)) runtimeReview = undefined;
       busy = false; root.removeAttribute('aria-busy');
       if (!polling || previous !== JSON.stringify(runtime)) render();
+      const panel = action.action === 'local_review_select' ? body.querySelector('.local-selection-review') :
+        action.action.startsWith('runtime_review_') ? body.querySelector('.local-runtime-review') : null;
+      if (panel) {
+        panel.tabIndex = -1;
+        panel.scrollIntoView?.({ block: 'nearest' });
+        panel.focus({ preventScroll: true });
+      }
       schedule();
     }
   }
@@ -102,6 +113,7 @@ export function localModelsView({ request }) {
     return section;
   }
   function render() {
+    renderCatalog();
     const runtimeDetailsOpen = body.querySelector('.local-runtime details')?.open;
     body.replaceChildren(element('p', 'Manage local models for future requests. Opening this view does not start a model.', 'hint'));
     body.append(button('Refresh status', () => perform(localAction({ action: 'local_status' })), 'refresh-cw'), renderRuntime());
@@ -124,7 +136,7 @@ export function localModelsView({ request }) {
     if (!appOwned) body.append(element('p', 'This source uses your configured endpoint. Other runtime processes and model stores are read-only here.', 'hint'));
     if (appOwned && status.installed_known) {
       const installed = status.installed?.some(model => model.tag === 'embeddinggemma:latest');
-      const recall = element('section', undefined, 'view-section local-model-row');
+      const recall = element('section', undefined, 'view-section');
       recall.append(element('strong', 'Enhanced local recall'),
         element('p', installed ? 'EmbeddingGemma installed. Memory uses it when Local recall is selected.' : 'EmbeddingGemma · 622 MB for finding relevant saved context by meaning.', 'hint'));
       if (!installed) {
@@ -148,24 +160,54 @@ export function localModelsView({ request }) {
         button('Cancel', () => perform(localAction({ action: 'local_cancel_review', review_id: review.id, generation: review.generation }))),
         button('Confirm future selection', () => perform(localAction({ action: 'local_select', review_id: review.id, generation: review.generation, model_id: review.model_id })))); body.append(section);
     }
-    if (status.catalog?.length) body.append(element('h3', 'Local model catalog'));
-    for (const model of status.catalog || []) {
-      const row = element('section', undefined, 'view-section local-model-row');
-      const title = element('strong', model.name); title.prepend(brandIcon('ollama'));
-      row.append(title, element('p', model.tag + (model.package_size ? ' · ' + model.package_size : ''), 'hint'));
-      row.append(element('p', model.downloaded === true ? 'Downloaded' : model.downloaded === false ? 'Not downloaded' : 'Download status unknown', 'hint'));
-      if (model.reason) row.append(element('p', model.reason, 'hint'));
-      const choose = button('Review selection', () => perform(localAction({ action: 'local_review_select', model_id: model.id })));
-      choose.disabled = !!review || !!runtimeReview || !!status.selection_block || !status.reachable || appOwned && runtime?.state !== 'running' || !model.eligible || model.downloaded !== true || !/^(sha256:)?[a-f0-9]{64}$/i.test(model.digest) || ['prepared', 'uncertain'].includes(receipt?.phase);
-      row.append(choose);
-      if (appOwned && model.downloaded === false) {
-        const download = button('Download', () => perform({ action: 'runtime_review_download', model_id: model.id }), 'download');
-        download.disabled = !model.eligible || runtime?.state !== 'running' || !!runtime?.active || !!runtimeReview || !!review || ['prepared', 'working', 'uncertain'].includes(runtime?.receipt?.phase);
-        row.append(download);
-      }
-      body.append(row);
+  }
+  function renderModel(model) {
+    const row = element('div', undefined, 'local-model-row');
+    const selected = status.selected_provider === 'hot-cross-buns-local' && status.selected_model === model.tag;
+    if (selected) row.dataset.selected = 'true';
+    const mark = element('span', undefined, 'model-catalog-mark'); mark.setAttribute('aria-hidden', 'true');
+    if (selected) mark.append(icon('check'));
+    else if (model.downloaded === false) mark.append(icon('download'));
+    else if (model.downloaded !== true) mark.append(icon('circle-dashed'));
+    const name = element('div', undefined, 'model-catalog-name');
+    const title = element('strong', model.name || model.tag);
+    const tag = element('small', undefined, 'model-catalog-provider');
+    tag.append(brandIcon('ollama'), document.createTextNode(model.tag || 'Ollama'));
+    name.append(title, tag);
+    if (model.capabilities) name.append(element('small', model.capabilities, 'hint'));
+    if (model.reason) name.append(element('small', model.reason, 'hint'));
+    if (selected) name.append(element('small', 'Default for future requests', 'local-model-default'));
+    const choose = button('Review selection', () => perform(localAction({ action: 'local_review_select', model_id: model.id })));
+    choose.disabled = busy || !!review || !!runtimeReview || !!status.selection_block || !status.reachable || appOwned && runtime?.state !== 'running' || !model.eligible || model.downloaded !== true || !/^(sha256:)?[a-f0-9]{64}$/i.test(model.digest) || ['prepared', 'uncertain'].includes(receipt?.phase);
+    choose.hidden = model.downloaded !== true;
+    const controls = element('div', undefined, 'local-model-actions'); controls.append(choose);
+    if (appOwned && model.downloaded === false) {
+      const download = button('Download', () => perform({ action: 'runtime_review_download', model_id: model.id }), 'download');
+      download.disabled = busy || !model.eligible || runtime?.state !== 'running' || !!runtime?.active || !!runtimeReview || !!review || ['prepared', 'working', 'uncertain'].includes(runtime?.receipt?.phase);
+      controls.append(download);
     }
+    row.append(mark, name, element('span', model.package_size || '', 'local-model-size'), controls);
+    return row;
+  }
+  function renderCatalog() {
+    catalog.replaceChildren();
+    if (!status) return;
+    const models = (status.catalog || []).filter(model => [model.name, model.tag, model.capabilities, 'Ollama']
+      .join(' ').toLowerCase().includes(query));
+    for (const [label, available] of [['Downloaded', true], [appOwned ? 'Available to download' : 'Not downloaded', false], ['Download status unknown', null]]) {
+      const group = models.filter(model => (model.downloaded ?? null) === available);
+      if (!group.length) continue;
+      const section = element('section', undefined, 'models-local-group');
+      const heading = element('div', undefined, 'models-local-group-heading');
+      heading.append(element('h4', label), element('span', 'Size', 'hint'));
+      section.append(heading, ...group.map(renderModel)); catalog.append(section);
+    }
+    if (!models.length && query) catalog.append(element('p', 'No runtime models match your search.', 'hint'));
   }
   render();
-  return { element: root, load: () => perform(localAction({ action: 'local_status' })) };
+  return { element: root, catalog, load: () => perform(localAction({ action: 'local_status' })), filter(value) {
+    const next = value.trim().toLowerCase();
+    if (next === query) return;
+    query = next; renderCatalog();
+  } };
 }

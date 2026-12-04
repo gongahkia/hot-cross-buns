@@ -16,9 +16,12 @@ type Check struct {
 	CoverageGap                                          jobs.CoverageGap
 	Unsuccessful                                         int
 	ID, GoalID, Title, Outcome, State, Issue, NextAction string
+	AccountResult                                        string
 	LastSuccess, LastAttempt, NextDue                    time.Time
+	OfflineSlot                                          time.Time
 	Enabled                                              bool
 	DueNow                                               bool
+	CatchUp                                              bool
 	Definition                                           jobs.Definition
 	ChecksToday, ModelRequests                           int
 	Tokens                                               int64
@@ -108,7 +111,15 @@ func ReadChecks(stateDir string, supervisor bool, now time.Time) ([]Check, error
 		if err != nil {
 			return nil, err
 		}
-		if definition.Expired(now) {
+		if definition.AccountTriggerFinished(history) {
+			check.State, check.NextAction = "completed", "Review the reply-tracking result"
+			for _, attempt := range history {
+				if attempt.AccountTriggerDone && attempt.NotificationPolicySHA256 == policy {
+					check.AccountResult = attempt.Summary
+					break
+				}
+			}
+		} else if definition.Expired(now) {
 			check.State, check.NextAction = "ended", "Review a new end date to continue this check"
 		} else if !definition.RunAt.IsZero() && !definition.LastScheduledAt.Before(definition.RunAt) && check.State == "completed" {
 			check.NextAction = "One-time task finished; review its result"
@@ -119,6 +130,23 @@ func ReadChecks(stateDir string, supervisor bool, now time.Time) ([]Check, error
 			}
 		} else if !supervisor {
 			check.State, check.NextAction = "offline", "Start the local supervisor"
+			if definition.Trigger == nil && (definition.RunAt.IsZero() || definition.LastScheduledAt.Before(definition.RunAt)) {
+				schedule, err := jobs.Schedule(definition)
+				if err != nil {
+					return nil, err
+				}
+				check.OfflineSlot = schedule.Next(now)
+				if at, due, err := jobs.Due(definition, now); err != nil {
+					return nil, err
+				} else if due {
+					check.OfflineSlot = at
+					check.CatchUp = definition.Missed == "run_once"
+				}
+				if definition.Expired(check.OfflineSlot) {
+					check.OfflineSlot = time.Time{}
+					check.CatchUp = false
+				}
+			}
 		} else {
 			schedule, scheduleErr := jobs.Schedule(definition)
 			if scheduleErr != nil {

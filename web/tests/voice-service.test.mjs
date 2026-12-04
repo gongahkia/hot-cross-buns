@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { browserVoice } from '../voice-service.mjs';
 
-function setup(run) {
+function setup(run, options = {}) {
   const host = new EventEmitter();
   Object.assign(host, { context: 'chat-a', backend: { state: {}, refreshPreferences: async () => {} }, sessions: {}, mutable() { if (this.backend.closed) throw new Error('Disconnected'); } });
   const calls = [];
   let clock = 0;
-  const voice = browserVoice(host, { now: () => clock, run: async (_binary, _workspace, _env, request, signal) => {
+  const voice = browserVoice(host, { ...options, now: () => clock, run: async (_binary, _workspace, _env, request, signal) => {
     calls.push(request);
-    if (request.action === 'status') return { ready: true, route: 'local-route' };
+    if (request.action === 'status') return options.status?.() ?? { ready: true, route: 'local-route' };
     if (run) return run(request, signal);
     return { text: 'A spoken request' };
   } });
@@ -77,4 +77,34 @@ test('a model download can be cancelled without blocking normal voice controls',
   await voice.action({ context: 'chat-a', action: 'cancel-download' });
   assert.equal(signal.aborted, true); await assert.rejects(operation, /Download cancelled/);
   assert.ok(await voice.action({ context: 'chat-a', action: 'status' })); voice.close();
+});
+
+test('live speech is scoped to the completed HCB reply and aborted when review starts', async () => {
+  const spoken = [];
+  const { host, voice, grant } = setup(undefined, {
+    status: () => ({ route: 'local-route', preferences: { enabled: true, realtime: true } }),
+    eleven: {
+      status: { ready: true },
+      start: async () => ({ token: 'single-use' }),
+      synthesize: async (text, signal) => { spoken.push({ text, signal }); return 'stream'; },
+    },
+  });
+  try {
+    const context = host.context;
+    await assert.rejects(voice.action({ context, action: 'realtime-start', route: 'different' }), /start the conversation again/);
+    const { session } = await voice.action({ context, action: 'realtime-start', route: 'local-route' });
+    await assert.rejects(grant(), /Finish the current recordings/);
+    const request = { context, session, dialogueId: 'turn-one', text: 'Arbitrary content' };
+    const state = { dialogue: [{ id: 'turn-one', response: 'Open [the chat](https://example.test).' }] };
+    await assert.rejects(voice.speak(request, state, new AbortController().signal), /completed voice reply/);
+    voice.noteLiveTurn(context, session, { dialogueId: 'turn-one', text: 'Read my reply', messageOffset: 0 });
+    await assert.rejects(voice.speak(request, { ...state, running: true }, new AbortController().signal), /completed voice reply/);
+    assert.equal(await voice.speak(request, state, new AbortController().signal), 'stream');
+    assert.deepEqual(spoken.map(item => item.text), ['Open the chat.']);
+    await assert.rejects(voice.speak(request, state, new AbortController().signal), /completed voice reply/);
+    host.backend.state.approval = { id: 'approval' };
+    host.emit('change');
+    assert.equal(spoken[0].signal.aborted, true);
+    assert.throws(() => voice.checkLive(context, session), /Open a live voice session/);
+  } finally { voice.close(); }
 });

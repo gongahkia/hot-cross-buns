@@ -40,6 +40,7 @@ type desktopVoiceStatus struct {
 	Route         string               `json:"route"`
 	Ready         bool                 `json:"ready"`
 	Issue         string               `json:"issue,omitempty"`
+	RealtimeIssue string               `json:"realtime_issue,omitempty"`
 	Provider      string               `json:"provider"`
 	Model         string               `json:"model"`
 	Preferences   config.VoiceSettings `json:"preferences"`
@@ -53,6 +54,20 @@ func voiceConfiguration(settings config.Settings, stateDir string) (speech.Confi
 		status.Ready = false
 		if status.Issue == "" {
 			status.Issue = "Transcription is off. Enable it in Settings → Voice models."
+		}
+	}
+	if settings.Desktop.Voice.Enabled && settings.Desktop.Voice.Realtime {
+		switch {
+		case settings.LocalOnly():
+			status.RealtimeIssue = errLocalInference.Error()
+		case err == nil:
+			ledger, ledgerErr := sharedusage.Open(stateDir)
+			if ledgerErr == nil {
+				ledgerErr = ledger.Admission(time.Now())
+			}
+			if ledgerErr != nil {
+				status.RealtimeIssue = ledgerErr.Error()
+			}
 		}
 	}
 	return backend, status, err

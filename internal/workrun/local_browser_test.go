@@ -39,7 +39,8 @@ func TestTextOnlyLocalModelUsesGrantedBrowserAndRetainsFreshMutationReviews(t *t
 			}}}
 			controller := &textBrowser{}
 			reviews := 0
-			out, err := (Executor{Model: model, Browser: controller, StateDir: t.TempDir()}).Execute(context.Background(), Request{Provider: "hot-cross-buns-local/qwen3:4b", SourcePath: t.TempDir(), Objective: "Read the selected project page", Mode: action.Inspect, Contract: artifact.InspectionContract(), BrowserSession: "browser-local", DisableDelegation: true, MaxSteps: 4, ApproveBrowser: func(context.Context, []string) (tools.CommandDecision, error) {
+			backend := agent.WithContextPolicy(model, agent.ContextPolicy{Window: 32768})
+			out, err := (Executor{Model: backend, Browser: controller, StateDir: t.TempDir(), DeferredTools: true}).Execute(context.Background(), Request{Provider: "hot-cross-buns-local/qwen3:4b", SourcePath: t.TempDir(), Objective: "Read the selected project page", Mode: action.Inspect, Contract: artifact.InspectionContract(), BrowserSession: "browser-local", DisableDelegation: true, MaxSteps: 4, ApproveBrowser: func(context.Context, []string) (tools.CommandDecision, error) {
 				reviews++
 				if allow {
 					return tools.CommandAllowOnce, nil
@@ -52,10 +53,12 @@ func TestTextOnlyLocalModelUsesGrantedBrowserAndRetainsFreshMutationReviews(t *t
 			if reviews != 1 || controller.clicks != map[bool]int{false: 0, true: 1}[allow] {
 				t.Fatal("mutation bypassed review", reviews, controller.clicks)
 			}
+			available := make(map[string]bool)
 			for _, definition := range model.requests[0].Tools {
-				if definition.Name == "browser_screenshot" {
-					t.Fatal("text model received screenshot tool")
-				}
+				available[definition.Name] = true
+			}
+			if !available["browser_tabs"] || !available["browser_snapshot"] || !available["browser_click"] || available["browser_screenshot"] {
+				t.Fatalf("unexpected browser tools on startup: %v", available)
 			}
 			if !strings.Contains(model.requests[1].Messages[len(model.requests[1].Messages)-1].Content, "2030-05-16") {
 				t.Fatal("snapshot did not reach local model")
@@ -68,5 +71,23 @@ func TestExplicitBrowserOptOutStillRejectsGrantedSession(t *testing.T) {
 	_, err := (Executor{Model: textOnlyScriptedModel{&scriptedModel{}}, Browser: &textBrowser{}, StateDir: t.TempDir()}).Execute(context.Background(), Request{SourcePath: t.TempDir(), Objective: "Read selected page", Mode: action.Inspect, Contract: artifact.InspectionContract(), BrowserSession: "browser-local", DisableBrowser: true})
 	if err == nil || !strings.Contains(err.Error(), "disabled for this request") {
 		t.Fatal("explicit browser restriction ignored", err)
+	}
+}
+
+func TestBrowserToolsStartBeforeLongChatHistoryIsCompacted(t *testing.T) {
+	request := Request{Mode: action.Inspect, Contract: artifact.InspectionContract(), BrowserSession: "browser-local"}
+	surface := tools.BrowserSessionTools(tools.BrowserSessionOptions{
+		SessionID: request.BrowserSession, Controller: &textBrowser{}, TextOnly: true,
+	})
+	initial := []agent.Message{
+		{Role: agent.RoleAgent, Content: strings.Repeat("Earlier conversation. ", 2000)},
+		{Role: agent.RoleUser, Content: "Open the shared RSVP form."},
+	}
+	_, names := workBootstrap(request, initial, surface, agent.ContextPolicy{Window: 32768}, true, "")
+	available := strings.Join(names, ",")
+	for _, name := range []string{"browser_tabs", "browser_navigate", "browser_fill", "browser_click"} {
+		if !strings.Contains(available, name) {
+			t.Fatalf("startup dropped %s from the granted browser: %v", name, names)
+		}
 	}
 }

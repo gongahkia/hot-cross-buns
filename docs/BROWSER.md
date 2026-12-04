@@ -83,6 +83,11 @@ internal Code specialist needs a separate `--code-browser-session SESSION_ID`
 and its existing `--code-capability browser` grant; neither role can borrow the
 other's browser authority.
 
+When the signed-in Codex CLI orchestrator is selected, it reads browser
+accessibility snapshots and requests HCB tool calls. HCB runs the browser and
+presents action reviews in chat, including separate reviews for filling a form
+and clicking Submit.
+
 - `browser_tabs`, `browser_snapshot`, and `browser_screenshot` read selected
   browser state. Screenshots need a separate session-level visual-capture
   grant and become bounded untrusted image observations for vision-capable

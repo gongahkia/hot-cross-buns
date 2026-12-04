@@ -47,7 +47,7 @@ func TestWatchHealthDeliveryDeduplicatesAcrossRestartAndRetainsQuietRecovery(t *
 	}
 	callbacks := 0
 	for i := 0; i < 2; i++ {
-		if err := sendJobNotification(context.Background(), state, e.ID, time.Now(), func(context.Context, string, string) error { callbacks++; return nil }); err != nil {
+		if err := sendJobNotification(context.Background(), state, e.ID, time.Now(), func(context.Context, string, inbox.Entry) error { callbacks++; return nil }); err != nil {
 			t.Fatal(err)
 		}
 	}

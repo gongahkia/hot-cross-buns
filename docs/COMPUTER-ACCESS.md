@@ -2,6 +2,10 @@
 
 HCB can give an ordinary function-calling local or cloud model access to an explicitly selected macOS app. The model reads a bounded accessibility tree and uses opaque control references to press buttons, increment/decrement supported controls or replace ordinary text fields. This path does not require image input, screenshots or OpenAI's computer protocol.
 
+The signed-in Codex CLI orchestrator uses these same text tools. HCB drives the
+approved app, reviews each action and requires a fresh accessibility read after
+the action.
+
 ## Use it
 
 1. Open **Settings → Computer access** in the local browser app, or use `/computer`.

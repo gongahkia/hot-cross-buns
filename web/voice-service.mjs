@@ -1,20 +1,46 @@
 import { randomUUID } from 'node:crypto';
 import { MAX_AUDIO_BYTES, runSpeechRequest } from '../app-host/src/voice.mjs';
+import { elevenLabs, elevenSpeechLimit } from './elevenlabs.mjs';
+import { selectVoiceReply, voiceText } from './public/voice-reply.mjs';
+import { activeVoiceControl } from './run-control.mjs';
 
 // Audio grants belong to a backend instance as well as a conversation. They
 // expire and are consumed once; switching away invalidates outstanding work.
-export function browserVoice(host, { run = runSpeechRequest, now = Date.now } = {}) {
+export function browserVoice(host, { run = runSpeechRequest, now = Date.now, eleven = elevenLabs(host.env) } = {}) {
   const grants = new Map();
-  let closed = false, download;
+  let closed = false, configuring = false, revision = 0, download, live;
   const current = grant => !closed && grant.owner === host.backend && grant.context === host.context && !host.sessions.switching && !host.backend?.closed && !host.backend?.state?.panel && !host.backend?.state?.external;
   const check = context => {
     host.mutable();
     if (closed || context !== host.context || host.sessions.switching || host.backend.state?.panel) throw new Error('Return to the original chat before using voice.');
   };
   const call = (request, signal) => run(host.binary, host.workspace, host.env, request, signal);
+  const projection = ({ realtime_issue: issue, ...value }) => ({
+    ...value, realtime: issue ? { ready: false, issue } : eleven.status,
+  });
+  const verifyLiveRoute = (status, route) => {
+    if (status.realtime_issue) throw new Error(status.realtime_issue);
+    if (!status.preferences?.enabled || !status.preferences?.realtime || route !== status.route) {
+      throw new Error('Enable ElevenLabs in Models → Voice, then start the conversation again.');
+    }
+  };
+  const review = state => state?.approval || state?.pending_approval || state?.needsApproval ||
+    (state?.plans || state?.task_plans)?.some(plan => plan.state === 'queued' && plan.phase === 'review');
+  const endLive = () => {
+    if (!live) return;
+    clearTimeout(live.timer);
+    live.controller.abort();
+    live = undefined;
+  };
+  const findLive = (id, context) => {
+    changed();
+    if (!live || live.id !== id || live.context !== context || !live.ready) throw new Error('Open a live voice session in this chat first.');
+    return live;
+  };
   const changed = () => {
     for (const [id, grant] of grants) if (!current(grant) || (!grant.used && grant.expires <= now())) { grant.controller.abort(); grants.delete(id); }
     if (download && !current(download)) download.controller.abort();
+    if (live && (!current(live) || live.expires <= now() || review(live.owner.state))) endLive();
   };
   host.on('change', changed);
   return {
@@ -34,12 +60,47 @@ export function browserVoice(host, { run = runSpeechRequest, now = Date.now } = 
       if (action === 'status') {
         const status = await call({ action: 'status' });
         check(context); if (owner !== host.backend) throw new Error('The voice conversation changed.');
-        return status;
+        return projection(status);
+      }
+      if (action === 'realtime-stop') {
+        if (live?.id === body.session && live.context === context) endLive();
+        return {};
+      }
+      if (action === 'realtime-status') {
+        findLive(body.session, context);
+        return {};
+      }
+      if (action === 'realtime-start') {
+        if (live || grants.size || configuring) throw new Error('Finish the current voice session first.');
+        const settingsRevision = revision;
+        const status = await call({ action: 'status' });
+        check(context); changed();
+        if (owner !== host.backend || live || grants.size || configuring || revision !== settingsRevision ||
+            review(owner.state) || owner.state?.dialogue_busy || owner.state?.pending_operation ||
+            (owner.state?.running && (!body.control || activeVoiceControl(host)?.id !== body.control)) ||
+            (body.control && activeVoiceControl(host)?.id !== body.control)) throw new Error('Finish the current chat step before starting live voice.');
+        verifyLiveRoute(status, body.route);
+        const operation = { id: randomUUID(), owner, context, route: status.route, expires: now() + 300000, controller: new AbortController() };
+        live = operation;
+        operation.timer = setTimeout(endLive, 300000);
+        operation.timer.unref?.();
+        try {
+          const token = await eleven.start(operation.controller.signal);
+          if (live !== operation || !current(operation)) throw new Error('The voice conversation changed.');
+          operation.ready = true;
+          return { ...token, session: operation.id };
+        } catch (error) {
+          if (live === operation) endLive();
+          throw error;
+        }
       }
       if (action === 'authorize') {
-        if (grants.size >= 8) throw new Error('Finish the current recordings before starting another.');
+        if (live || grants.size >= 8 || configuring) throw new Error('Finish the current recordings before starting another.');
+        const settingsRevision = revision;
         const status = await call({ action: 'status' });
         check(context); if (owner !== host.backend) throw new Error('The voice conversation changed.');
+        changed();
+        if (live || grants.size >= 8 || configuring || revision !== settingsRevision) throw new Error('Voice changed. Start a new recording.');
         if (!status.ready) throw new Error(status.issue || 'Set up a voice provider first.');
         if (typeof body.route !== 'string' || body.route !== status.route) throw new Error('The voice destination changed. Review Voice settings before recording.');
         const id = randomUUID();
@@ -48,16 +109,22 @@ export function browserVoice(host, { run = runSpeechRequest, now = Date.now } = 
       }
       if (action === 'configure') {
         const p = body.preferences;
-        if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).some(key => !['enabled', 'provider', 'model', 'language'].includes(key)) || (p.enabled !== undefined && typeof p.enabled !== 'boolean') || !['whisper-local', 'openai', 'gemini'].includes(p.provider) || typeof p.model !== 'string' || p.model.length > 128 || typeof (p.language ?? '') !== 'string' || (p.language ?? '').length > 32) throw new Error('Choose valid voice settings.');
+        if (!p || typeof p !== 'object' || Array.isArray(p) || Object.keys(p).some(key => !['enabled', 'provider', 'model', 'language', 'realtime'].includes(key)) || (p.enabled !== undefined && typeof p.enabled !== 'boolean') || (p.realtime !== undefined && typeof p.realtime !== 'boolean') || !['whisper-local', 'openai', 'gemini'].includes(p.provider) || typeof p.model !== 'string' || p.model.length > 128 || typeof (p.language ?? '') !== 'string' || (p.language ?? '').length > 32) throw new Error('Choose valid voice settings.');
+        if (configuring) throw new Error('Wait for the current voice settings change.');
+        configuring = true;
+        revision++;
         // Reconfiguration revokes capture consent even when the chat is unchanged.
         for (const grant of grants.values()) grant.controller.abort(); grants.clear();
-        const status = await call({ action: 'configure', preferences: p });
-        await owner.refreshPreferences();
-        check(context); if (owner !== host.backend) throw new Error('The voice conversation changed.');
-        return status;
+        endLive();
+        try {
+          const status = await call({ action: 'configure', preferences: p });
+          await owner.refreshPreferences();
+          check(context); if (owner !== host.backend) throw new Error('The voice conversation changed.');
+          return projection(status);
+        } finally { configuring = false; }
       }
       if (action === 'download') {
-        if (download || !['tiny', 'base', 'small'].includes(body.model)) throw new Error('Finish the current download and choose a listed Whisper model.');
+        if (download || live || !['tiny', 'base', 'small'].includes(body.model)) throw new Error('Finish the current voice session or download and choose a listed Whisper model.');
         const operation = { context, owner, controller: new AbortController() }; download = operation;
         try {
           const result = await call({ action: 'download', model: body.model }, operation.controller.signal);
@@ -66,6 +133,33 @@ export function browserVoice(host, { run = runSpeechRequest, now = Date.now } = 
         } finally { if (download === operation) download = undefined; }
       }
       throw new Error('This voice action is unavailable.');
+    },
+    stopLive() { revision++; endLive(); },
+    checkLive(context, id) { findLive(id, context); },
+    noteLiveTurn(context, id, submission) {
+      if (live?.id === id && live.context === context) {
+        live.submission = submission;
+        live.spoken = false;
+      }
+    },
+    async speak(body, state, signal) {
+      const operation = findLive(body?.session, body?.context);
+      const submission = operation.submission;
+      if (operation.spoken || !submission || submission.dialogueId !== body.dialogueId ||
+          (!submission.controlReply && (state.running || state.working || state.dialogue_busy)) || review(state)) {
+        throw new Error('Wait for the completed voice reply.');
+      }
+      const reply = selectVoiceReply(state, submission);
+      const text = typeof reply === 'string' ? voiceText(reply).slice(0, elevenSpeechLimit) : '';
+      if (!text) throw new Error('Open the chat to read this reply.');
+      operation.spoken = true;
+      const active = AbortSignal.any([signal, operation.controller.signal]);
+      const status = await call({ action: 'status' }, active);
+      verifyLiveRoute(status, operation.route);
+      findLive(body.session, body.context);
+      active.throwIfAborted();
+      if (operation.submission !== submission) throw new Error('This voice reply has moved on.');
+      return eleven.synthesize(text, active);
     },
     async transcribe(id, bytes, mediaType, disconnected) {
       changed();

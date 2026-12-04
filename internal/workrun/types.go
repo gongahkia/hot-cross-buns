@@ -74,6 +74,7 @@ func (p CodePolicy) HasCapability(name string) bool {
 // Request describes one bounded local work session.
 type Request struct {
 	resumeFilePolicy uint64
+	workerProvider   string
 	ResumeScope      string `json:"-"`
 	Resume           bool   `json:"-"`
 	changes          workchange.Recorder
@@ -96,6 +97,8 @@ type Request struct {
 	ScheduledRoutine      *RoutineReference
 	CheckScheduledFiles   func() error      `json:"-"`
 	ApproveFilesystem     fileaccess.Decide `json:"-"`
+	RequireLiveFileResult bool
+	FollowLiveFileEdit    bool
 	FilesystemProtected   []string
 	files                 *fileaccess.Task
 	LearnFromChats        bool
@@ -116,6 +119,7 @@ type Request struct {
 	Limits                agent.Limits
 	Budget                *agent.Budget
 	WebOrigins            []string
+	ScheduledWebPage      *tools.PublicPage `json:"-"`
 	// ApproveWebAccess reviews an additional read-only grant for this task.
 	// Only the foreground owner can supply it; it is never retained as a grant.
 	ApproveWebAccess        func(context.Context, WebAccessReview) (bool, error)
@@ -310,12 +314,14 @@ type Executor struct {
 	RoleSteps         map[string]int
 	HTTP              tools.HTTPFetchOptions
 	RoleModels        map[string]agent.Model
-	Model             agent.Model
-	Now               func() time.Time
-	StateDir          string
-	Connectors        connector.Runtime
-	Code              CodeDelegate
-	CodeSession       CodeSessionFactory
+	// WorkerModels enables tool-free routing followed by supervised Work execution.
+	WorkerModels []WorkerModel
+	Model        agent.Model
+	Now          func() time.Time
+	StateDir     string
+	Connectors   connector.Runtime
+	Code         CodeDelegate
+	CodeSession  CodeSessionFactory
 	// Browser is the private local controller for an explicitly granted Work
 	// browser session. A nil value fails closed if BrowserSession is requested.
 	Browser browser.Controller

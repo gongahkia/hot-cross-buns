@@ -20,27 +20,170 @@ Go](https://github.com/google/adk-go) would duplicate the agent loop Hot Cross B
 already owns. A second runtime would split provider behavior, approvals,
 logging, and evidence without adding a capability Hot Cross Buns currently lacks.
 
+## Provider direction
+
+Hot Cross Buns is a local personal assistant harness. It owns the conversation,
+memory, task state, scheduling, tool permissions, approvals, and verification.
+Users choose the engine for the main assistant in **Models → Orchestrator**.
+
+Cloud API keys are a supported route today. The first subscription-backed release
+targets two additional choices, each subject to live qualification.
+
+| Subscription route | How it uses the user's subscription |
+| --- | --- |
+| **Sign in with ChatGPT** (planned) | The user authorizes Hot Cross Buns to use an eligible plan. HCB's Go runtime sends model requests to OpenAI's Responses API. |
+| **Signed-in Codex CLI** | The user selects an installed Codex CLI that already has a ChatGPT login. HCB can use the CLI for grounded chat, tool-free Work routing, and a separately supervised worker. |
+
+The first implementation is a Codex CLI pilot. Direct sign-in
+through OpenAI's documented flow for local and open-source tools remains a
+separate route. Reuse the Responses adapter where the plan-usage contract
+permits it. Pi's direct sign-in is a reference for letting an existing account
+power an independent harness. [Pi subscription documentation](https://docs.pi.dev/latest/subscriptions) · [OpenAI plan-usage integration](https://developers.openai.com/siwc/token-sharing-open-source) · [Responses preview requirements](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+
+For the CLI pilot, HCB uses Codex App Server with the selected native login.
+Each model request has an ephemeral Codex thread. Worker requests receive the
+relevant HCB conversation and tool results. HCB validates the worker's structured
+tool requests and executes them through its existing tool and approval loop. Codex
+runs in an isolated directory with its shell, apps, plugins, hooks, and web
+search disabled. The `cli_codex` specialist remains available for delegated
+assignments. [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Current CLI adapters](SUBAGENTS_AND_CLI_INTEROP.md)
+
+### Run the Codex CLI pilot
+
+Use an installed Codex CLI with a ChatGPT login and a model available to that
+account. The pilot uses the existing CLI isolation on macOS and Linux. It reads
+the private file-based login in the active `CODEX_HOME` and stages it only for the
+child process. The launch environment sets the model and reasoning effort.
+
+```sh
+codex login status
+HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL=gpt-6-luna \
+  HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_EFFORT=xhigh make run
+```
+
+In the browser, open **Models → Orchestrator**. Choose **Allow cloud inference**
+if needed, then select **Cloud models → gpt-6-luna · Codex**. The pilot handles
+text chat, foreground Work, and Work dispatched by HCB's local scheduler. It
+uses the launch environment's reasoning effort for both interactive and
+scheduled inference. Choose a route with image or native PDF support when a
+task needs those inputs.
+
+On 2 December 2026, Codex CLI 0.172.0 on macOS used a ChatGPT Pro login
+to run GPT-6 Luna at `xhigh` from the HCB browser without an API key.
+The isolated fixture produced a cited Markdown draft in 68 seconds of Work
+time. A read-only continuation recovered the source fact and denied a read
+outside the workspace in 44 seconds of Work time. The Work traces reported
+139,877 input and 1,207 output tokens for the draft, and 66,571 input and 1,317
+output tokens for the continuation. The user-facing stop control also stopped
+an in-flight run. Lower-plan eligibility still needs live qualification.
+
+HCB owns reviewed schedules, due times, job leases, missed runs, source
+access, Work tools, action approvals, and delivery. The scheduler submits a
+bounded model request through the same adapter used by chat. A literal
+reminder runs entirely in HCB. A web page watch captures and fingerprints its
+reviewed page in HCB before asking the model to assess a changed capture.
+Scheduled connected work uses the saved read scope and stages drafts for
+foreground review. [Job authority and page watches](JOBS.md#authority-boundary)
+
+### Scheduled Work comparison
+
+The local browser saved a reviewed one-time reminder before shutdown. The
+supervisor caught it up about three seconds after it was due. The inbox had
+one delivery after a second restart, with zero model requests.
+
+The following runs used the signed-in Codex CLI with GPT-6 Luna on ChatGPT Pro.
+The public page transport and Gmail account were controlled fixtures. Each
+effort used the same source content, notification condition, read scope, and
+reviewed 220,000-token run limit. Times below are Work attempt durations.
+
+| Effort | Page watch | Connected draft |
+| --- | --- | --- |
+| `low` | Passed, 9.5 s initial check and 6.9 s changed check | Stopped by the run budget after 84.7 s, with no external write |
+| `medium` | Passed, 11.4 s initial check and 7.0 s changed check | Passed, 50.2 s, 109,156 input and 662 output tokens |
+| `xhigh` | Passed, 10.8 s initial check and 9.9 s changed check | Passed, 47.4 s, 110,524 input and 1,298 output tokens |
+
+Each page run skipped both unchanged captures without inference and surfaced
+one cited inbox alert after the page changed. Both successful connected runs
+created a verified, unsent draft from the reviewed read operation. Use
+`medium` as the starting point when one HCB instance runs both kinds of task.
+Use `low` for a watch-only evaluation. These are single fixture runs on one
+account. Repeat the comparison before setting a general default.
+
+```sh
+for effort in low medium xhigh; do
+  HCB_RUN_LIVE_CODEX_SCHEDULES=1 \
+    HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL=gpt-6-luna \
+    HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_EFFORT="$effort" \
+    go test ./cmd/hot-cross-buns -run '^TestLiveCodexScheduledWork$' -count=1 -v
+done
+```
+
+Both subscription routes require **Allow cloud inference**. The CLI runs on the
+user's machine and uses hosted inference. Show the selected account or login
+status and how usage is charged. A missing login, incompatible model, exhausted
+allowance, or unavailable CLI should surface a recoverable error and let the user
+choose another configured route explicitly.
+
+### Qualification for release
+
+- Run the entry-plan gate with a CLI already signed in on the intended lowest
+  plan. It checks the actual signed-in plan before making model requests and
+  requires both a quiet/changed page watch and a connected draft to succeed.
+  For example, to qualify a Plus account:
+
+  ```sh
+  HCB_CODEX_EXPECTED_PLAN=plus \
+    HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL=gpt-6-luna \
+    HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_EFFORT=medium \
+    go test ./cmd/hot-cross-buns -run '^TestLiveCodexEntryPlanQualification$' -count=1 -v
+  ```
+
+- Exercise each route without an API key. Verify the selected account can use
+  the route and record the lowest plan tested successfully. Try GPT-6 Luna at
+  `xhigh` where the account exposes that model and effort. Record the accepted
+  configuration alongside latency and usage. [Plan eligibility](https://learn.chatgpt.com/docs/sign-in-with-chatgpt) · [Luna model reference](https://developers.openai.com/api/docs/models/gpt-6-luna)
+- Use each route through the browser's main chat. Have the assistant read a
+  selected source with an HCB tool, create a verified draft, and pick it up in a
+  later turn using HCB's saved context. Exercise one bounded delegation and one
+  denied permission through the same main assistant.
+- Verify cancellation and recovery when authentication or quota runs out. Test
+  scheduled execution separately across restart, quiet and changed inputs,
+  and reviewed read-and-draft work.
+
+Active optimization for local inference on low-GPU hardware is paused until
+models can handle representative tool-using Work reliably on that hardware.
+Existing local model support remains available. Claude Code as a main assistant
+engine is future exploration. [Local model support](LOCAL_MODELS.md) · [Laptop evaluation](verification/local-model-evaluation.md#laptop-provider-trial-2026-11-30)
+
 ## Runtime shape
 
 ```text
 user objective
       |
       v
-Hot Cross Buns manager ────────────────────> final answer + sealed artifacts
+Orchestrator ── complexity and configured worker model
       |
-      +── delegate_agents (bounded budget, up to 3 parallel tasks)
-              |
-              +── source_researcher  (read-only frozen source)
-              +── artifact_reviewer  (read-only source and staged output)
-              +── goal_reviewer      (read-only goal history and knowledge)
-              +── code               (isolated Hot Cross Buns Code worktree)
+      v
+Supervised Work worker ── HCB tools, permissions, approvals, and verification
+      |
+      +── bounded specialists when the task needs them
+      |
+      v
+final answer + sealed artifacts
 ```
 
-The manager owns the conversation, decides whether delegation is useful,
-receives only bounded results, verifies material claims, and remains responsible
-for the final answer. Specialists start with fresh context unless the manager explicitly selects a
-retained result using `continue`. Only the connected researcher receives selected
-read-only service tools. Specialists cannot recursively delegate or publish.
+The selected orchestrator answers reasoning-only chat and routes Work by
+complexity and suitable configured model. The supervised Work worker receives
+the task context and owns model-directed tool calls, including filesystem
+operations, web search, MCP, browser use, and connector actions. HCB enforces
+the same permission and review rules for the worker, retains the resulting
+evidence, and returns the outcome in the owning chat. A single eligible model
+can serve both roles through separate invocations. Scheduled model bindings
+and provider-specific computer sessions keep their selected worker model.
+
+Within a Work worker, bounded specialists start with fresh context unless a
+retained result is explicitly selected using `continue`. Specialist tools are
+scoped to their assignment. HCB owns scheduling and approval decisions.
 
 ## Registry: one manager type, two backends
 

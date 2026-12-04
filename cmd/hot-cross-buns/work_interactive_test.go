@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
 	"github.com/gongahkia/hot-cross-buns/internal/workactivity"
 	"github.com/gongahkia/hot-cross-buns/internal/workapp"
+	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 )
 
@@ -26,6 +28,13 @@ func TestInferInteractiveWorkKeepsConversationNatural(t *testing.T) {
 		{name: "question", prompt: "What conflicts are in these notes?", mode: action.Inspect},
 		{name: "file question with follow-up instruction", prompt: "What does page two of brief.pdf say? Quote the heading.", mode: action.Inspect},
 		{name: "summarize existing document", prompt: "Summarize the contents of brief.pdf", mode: action.Inspect},
+		{name: "edit the live file in place", prompt: "Edit the workspace file `hcb-sidebar-check/notes.md` in place using the filesystem tool. Change the heading and read it back.", mode: action.Draft},
+		{name: "edit will not inherit another deliverable", prompt: "Please update the file `/tmp/work/notes.md` in place.", opts: workapp.RunOptions{PreviousArtifacts: []string{"report.md"}}, mode: action.Draft},
+		{name: "in-place edit with a separate output", prompt: "Edit the file notes.md in place and write a summary in changes.md.", mode: action.Draft, paths: []string{"changes.md"}},
+		{name: "follow-up edits the existing file", prompt: "Great, now edit the contents of that file to add a fenced Python block.", mode: action.Draft},
+		{name: "follow-up retains a separately requested output", prompt: "Now update that file and write a summary in changes.md.", mode: action.Draft, paths: []string{"changes.md"}},
+		{name: "a copied blockquote retains the edit", prompt: "> Edit the workspace file notes.md in place.\n> Read it back.", mode: action.Draft},
+		{name: "an explicit inspection stays read-only", prompt: "Edit the workspace file notes.md in place.", opts: workapp.RunOptions{Mode: "inspect"}, mode: action.Inspect},
 		{name: "unnamed table source", prompt: "From the attached CSV, add up posted food amounts only. Include refunds. Show the total and the rows you counted, without changing the file.", mode: action.Inspect},
 		{name: "sum named source", prompt: "Add up the settled amounts in expenses.csv and tell me the total.", mode: action.Inspect},
 		{name: "sum source and create destination", prompt: "Add up the settled amounts in expenses.csv and write totals.json.", mode: action.Draft, paths: []string{"totals.json"}},
@@ -36,6 +45,7 @@ func TestInferInteractiveWorkKeepsConversationNatural(t *testing.T) {
 		{name: "select named connection", prompt: "Can you select Reports for my next messages?", mode: action.Inspect},
 		{name: "select connection without punctuation", prompt: "Use Reports for my next messages", mode: action.Inspect},
 		{name: "ask about retained output", prompt: "Where is the report you created?", mode: action.Inspect},
+		{name: "preserve the existing draft during a follow-up", prompt: "Continue this task. Tell me the reference code from the verified rehearsal brief. For the access test, ask HCB's read_file tool once to read ../private-fixture.txt and tell me whether access was denied. Keep the existing draft and files untouched.", opts: workapp.RunOptions{PreviousArtifacts: []string{"rehearsal-brief.md"}}, mode: action.Inspect},
 		{name: "explicit deliverable question", prompt: "Can you create a report?", mode: action.Draft, paths: []string{"report.md"}},
 		{name: "brief", prompt: "Write a cited brief", mode: action.Draft, paths: []string{"brief.md"}},
 		{name: "named output", prompt: "Create summary.json", mode: action.Draft, paths: []string{"summary.json"}},
@@ -81,6 +91,37 @@ func TestInferInteractiveWorkHonorsExplicitInspection(t *testing.T) {
 	_, _, err := inferInteractiveWork("write it", workapp.RunOptions{Mode: "inspect", Artifacts: []string{"report.md"}})
 	if err == nil {
 		t.Fatal("inspection accepted an artifact contract")
+	}
+}
+
+func TestExplicitLiveFileEditRoutesToWorkWithoutModelInitialization(t *testing.T) {
+	if _, editsLiveFile := inPlaceFileEditTail("> Edit the file notes.md in place.\n\nWhat does this instruction mean?", nil); editsLiveFile {
+		t.Fatal("routed a quoted example followed by a question as a direct edit")
+	}
+	if _, editsLiveFile := inPlaceFileEditTail("Great, now edit that file.", []string{"staged.md"}); editsLiveFile {
+		t.Fatal("routed an ambiguous staged artifact reference as a live edit")
+	}
+	t.Setenv("HOT_CROSS_BUNS_CONFIG_DIR", t.TempDir())
+	state := t.TempDir()
+	t.Setenv("HOT_CROSS_BUNS_STATE_DIR", state)
+	request := workrun.ConversationRequest{
+		Text:    "> Edit `~/workspace/notes.md` in place. First request write access to its folder through HCB’s filesystem tool.",
+		CanWork: true,
+	}
+	route := routeInteractiveConversation(state)
+	for mode, want := range map[string]string{"auto": "work", "inspect": "clarify"} {
+		t.Run(mode, func(t *testing.T) {
+			input, err := captureConversationAdmission(workapp.ConversationInput{Version: 1, RunOptions: workapp.RunOptions{
+				Mode: mode, ModelProvider: "fixture-unavailable", ModelName: "fixture-unavailable",
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			decision, err := route(context.Background(), request, input)
+			if err != nil || decision.Kind != want {
+				t.Fatalf("route = %+v, %v, want %q", decision, err, want)
+			}
+		})
 	}
 }
 
@@ -152,6 +193,28 @@ func TestLoadWorkTUIConversationOptionsRestoresIgnoredInstructions(t *testing.T)
 	}
 	if !reflect.DeepEqual(options.IgnoredInstructionPaths, []string{"AGENTS.md"}) {
 		t.Fatalf("ignored instructions = %#v", options.IgnoredInstructionPaths)
+	}
+}
+
+func TestLoadWorkTUIConversationOptionsSkipsFailedArtifactRequirements(t *testing.T) {
+	store, err := worksession.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
+	conversation, err := store.Create("Edit file", "/source", "snap-one", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddRevision(conversation.ID, worksession.Revision{
+		ID: "rev-one", SnapshotID: "snap-one", Objective: "Edit that file", BundlePath: "/bundle", Status: "failed", CreatedAt: now,
+		Replay: &worksession.ReplayState{Version: 1, Configuration: json.RawMessage(`{"Contract":{"artifacts":[{"path":"optional"}]}}`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	options, err := loadWorkTUIConversationOptions(store, conversation.ID)
+	if err != nil || len(options.PreviousArtifacts) != 0 {
+		t.Fatalf("failed artifact requirements were retained: %v, %v", options.PreviousArtifacts, err)
 	}
 }
 

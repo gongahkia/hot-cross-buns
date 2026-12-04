@@ -43,11 +43,26 @@ tracking if an older binary rewrites an entry, so back up before a downgrade.
 
 ## Native command boundary
 
-On macOS the AppleScript source is fixed and notification text is supplied as
-argv. Previously the summary was interpolated into a quoted script literal.
-On Linux `notify-send` uses an option terminator before text arguments. Both
-paths now return failures rather than silently claiming successful delivery.
-Windows native desktop notification support remains unimplemented.
+On macOS 13 and later, `make run` builds and registers the Hot Cross Buns
+notification app for this local profile. Enable desktop notifications in the
+profile and allow Hot Cross Buns in macOS Notifications. Select a notification
+to open the retained update in its originating chat. A watch update can also
+open the original run and sources. **Reply about this update** binds a text or
+voice follow-up to that exact entry.
+
+Live action notifications open the exact pending review. The normal review
+controls still handle approval or decline. If the action was already decided
+or its owning process ended, the old notification cannot open a new review.
+Saved update notifications can start the browser app from the source checkout
+when its server is stopped. HCB checks the profile before opening a destination.
+The notification helper launches the browser app with its registered local
+paths. Set any required provider credentials in the app’s normal local
+`.env` for a cold start.
+
+macOS installations without a registered helper use the fixed AppleScript
+notification with content passed as arguments. Linux uses `notify-send` with
+an option terminator before text arguments. The OS handoff can fail on either
+platform. [Apple’s notification action lifecycle](https://developer.apple.com/documentation/usernotifications/handling-notifications-and-notification-related-actions)
 
 ## Evidence and remaining acceptance
 
@@ -63,6 +78,10 @@ and `internal/workapp`; focused command/race checks matching desktop delivery,
 notification, Inbox projection, read/resolution and goal-review behavior. The
 multi-package focused race run also includes the added backup/projection tests.
 
-Physical OS notification display, permission denial, Focus/Do Not Disturb,
-Linux desktop-session delivery, mobile push and channel escalation remain
-separate acceptance work. This implementation does not close competitive item 8.
+The local browser acceptance tests exercise the exact update and review
+destinations, opening retained source work, following up by voice, and
+approving or declining separately. The signed helper built successfully in
+the local macOS smoke test. macOS denied notification authorization for that
+test, leaving the saved update in Inbox. Physical banner display, clicking a banner
+from Notification Center, Focus behavior, and Linux desktop-session delivery
+require a graphical acceptance run.

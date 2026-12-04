@@ -287,6 +287,9 @@ func TestRunnerReducesOptionalToolsAfterMalformedFunctionCall(t *testing.T) {
 	if len(model.requests[0].Messages) != len(model.requests[1].Messages) {
 		t.Fatal("malformed retry changed conversation history")
 	}
+	if !strings.Contains(model.requests[1].System, "The previous tool call was rejected before execution") {
+		t.Fatal("first retry lacked repair guidance")
+	}
 	if !slices.Contains(eventKinds(events), EventToolSurfaceReduced) {
 		t.Fatalf("fallback was not recorded: %v", eventKinds(events))
 	}

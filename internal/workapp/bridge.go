@@ -49,6 +49,7 @@ type BridgeState struct {
 	CheckResult               *BridgeCheckResult                 `json:"check_result,omitempty"`
 	GoalResult                *BridgeGoalResult                  `json:"goal_result,omitempty"`
 	GoalBusy                  bool                               `json:"goal_busy,omitempty"`
+	DesktopNotifications      bool                               `json:"desktop_notifications,omitempty"`
 	SupervisorRunning         bool                               `json:"supervisor_running"`
 	TaskPlans                 []TaskPlanSummary                  `json:"task_plans,omitempty"`
 	RequestRecoveries         []RequestRecoveryView              `json:"request_recoveries,omitempty"`
@@ -191,6 +192,9 @@ type BridgeCommand struct {
 	NeedsInput  bool   `json:"needs_input"`
 }
 type BridgeCheck struct {
+	OfflineSlot string   `json:"offline_slot,omitempty"`
+	Missed      string   `json:"missed,omitempty"`
+	CatchUp     bool     `json:"catch_up,omitempty"`
 	Kind        string   `json:"kind"`
 	Timing      string   `json:"timing"`
 	Late        bool     `json:"late"`
@@ -198,6 +202,7 @@ type BridgeCheck struct {
 	Digest      string   `json:"digest"`
 	Outcome     string   `json:"outcome"`
 	Source      string   `json:"source"`
+	WatchURL    string   `json:"watch_url,omitempty"`
 	Connectors  []string `json:"connectors,omitempty"`
 	Timezone    string   `json:"timezone"`
 	Schedule    string   `json:"schedule"`
@@ -358,12 +363,15 @@ func (m Model) BridgeState() BridgeState {
 		state.Overview = &copy
 	}
 	state.OverviewIssue = m.overviewIssue
+	state.DesktopNotifications = m.config.DesktopNotifications
 	state.CheckResult, state.SupervisorRunning = m.bridgeCheckResult, m.config.SupervisorRunning
 	state.GoalResult = m.bridgeGoalResult
 	state.GoalBusy = m.bridgeGoalBusy
 	for _, check := range m.checks {
 		digest, _ := check.Definition.PolicyDigest()
-		state.Checks = append(state.Checks, BridgeCheck{Kind: check.Definition.ScheduleKind(), Timing: check.Definition.Timing(), Late: check.DueNow && check.NextDue.Before(time.Now().Truncate(time.Minute)), ID: check.ID, Digest: digest, GoalID: check.GoalID, Title: singleLine(check.Title), Outcome: check.Outcome, Health: check.HealthLine(), State: check.State, Tone: checkTone(check.State), Source: check.Definition.SourcePath, Connectors: append([]string(nil), check.Definition.ConnectorIDs...), Timezone: check.Definition.Timezone, Schedule: check.Definition.Schedule, NextDue: bridgeCheckTime(check.NextDue), LastSuccess: bridgeCheckTime(check.LastSuccess), NextAction: check.NextAction, Issue: check.Issue, EndsAt: bridgeCheckTime(check.Definition.EndsAt), Enabled: check.Enabled, Editable: check.Definition.GoalWatch || m.config.Controls != nil})
+		state.Checks = append(state.Checks, BridgeCheck{Kind: check.Definition.ScheduleKind(), Timing: check.Definition.Timing(), Late: check.DueNow && check.NextDue.Before(time.Now().Truncate(time.Minute)), ID: check.ID, Digest: digest, GoalID: check.GoalID, Title: singleLine(check.Title), Outcome: check.Outcome, Health: check.HealthLine(), State: check.State, Tone: checkTone(check.State), Source: check.Definition.SourcePath, WatchURL: check.Definition.WatchURL, Connectors: append([]string(nil), check.Definition.ConnectorIDs...), Timezone: check.Definition.Timezone, Schedule: check.Definition.Schedule, NextDue: bridgeCheckTime(check.NextDue), LastSuccess: bridgeCheckTime(check.LastSuccess), NextAction: check.NextAction, Issue: check.Issue, EndsAt: bridgeCheckTime(check.Definition.EndsAt), Enabled: check.Enabled, Editable: check.Definition.GoalWatch || m.config.Controls != nil})
+		row := &state.Checks[len(state.Checks)-1]
+		row.OfflineSlot, row.Missed, row.CatchUp = bridgeCheckTime(check.OfflineSlot), check.Definition.Missed, check.CatchUp
 		if m.conversation != "" && check.Definition.OriginConversationID == m.conversation {
 			state.ChatChecks = append(state.ChatChecks, BridgeChatCheck{ID: check.ID, Title: singleLine(check.Title), State: check.State, Issue: check.Issue, NextAction: check.NextAction, LastSuccess: bridgeCheckTime(check.LastSuccess), NextDue: bridgeCheckTime(check.NextDue), GapFrom: bridgeCheckTime(check.CoverageGap.From), GapTo: bridgeCheckTime(check.CoverageGap.To), Unsuccessful: check.Unsuccessful})
 		}

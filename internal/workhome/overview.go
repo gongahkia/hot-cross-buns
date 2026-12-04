@@ -156,8 +156,12 @@ func ReadOverview(ctx context.Context, stateDir string, supervisor bool, now tim
 		if entry.CreatedAt.After(view.Since) {
 			add(0, item)
 		}
-		if entry.ReadAt.IsZero() {
-			item.Detail = "Unread · " + item.Detail
+		if entry.Kind != "attention_digest" && entry.NeedsAttention(now) {
+			if !entry.SnoozedUntil.IsZero() {
+				item.Detail = "Snooze ended · " + item.Detail
+			} else {
+				item.Detail = "Unread · " + item.Detail
+			}
 			add(1, item)
 		}
 	}

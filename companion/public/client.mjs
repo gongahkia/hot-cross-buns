@@ -9,6 +9,8 @@ let browsing = false, catalogQuery = { query: '', scope: 'active', after: '' }, 
 let creationPending = null, creationIssue = '', newChatSource = '';
 const creationKey = 'hot-cross-buns.companion.creation.v1';
 const dialog = $('approval-dialog');
+const linkedChat = new URLSearchParams(window.location.hash.slice(1)).get('chat');
+if (linkedChat && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(linkedChat)) $('conversation').value = linkedChat;
 const draftKey = id => `hot-cross-buns.companion.draft.v1:${id}`;
 const report = message => { $('error').textContent = message; $('error').hidden = !message; };
 const node = (tag, text, className) => { const element = document.createElement(tag); element.textContent = text; if (className) element.className = className; return element; };

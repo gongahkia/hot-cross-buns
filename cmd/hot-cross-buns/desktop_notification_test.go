@@ -47,13 +47,13 @@ func TestDesktopNotificationRetryUsesOnlyAdmittedUnreadUpdates(t *testing.T) {
 	e := add("Queued")
 	_ = add("Historical unread")
 	now := time.Now()
-	if err := sendJobNotification(context.Background(), state, e.ID, now, func(context.Context, string, string) error { return errors.New("unavailable") }); err == nil {
+	if err := sendJobNotification(context.Background(), state, e.ID, now, func(context.Context, string, inbox.Entry) error { return errors.New("unavailable") }); err == nil {
 		t.Fatal("failed handoff accepted")
 	}
 	calls := 0
-	send := func(_ context.Context, title, body string) error {
+	send := func(_ context.Context, _ string, entry inbox.Entry) error {
 		calls++
-		if title != "Queued" {
+		if entry.Title != "Queued" {
 			t.Fatal("historical update was newly admitted")
 		}
 		return nil

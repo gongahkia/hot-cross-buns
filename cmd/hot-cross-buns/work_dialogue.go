@@ -177,8 +177,22 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 		if decision, ok := workrun.QuickAcknowledgement(request); ok {
 			return decision, nil
 		}
+		if !request.PlanFirst && (input.RunOptions.BrowserSession != "" || input.RunOptions.DesktopSession != "") {
+			if request.CanWork {
+				return workrun.ConversationDecision{Kind: "work"}, nil
+			}
+			return workrun.ConversationDecision{Kind: "clarify", Text: "Open an available chat with a model selected before using the shared browser or app."}, nil
+		}
 		if input.RunOptions.ReplyToUpdateID == "" && request.RoutesToCalculation() {
 			return workrun.ConversationDecision{Kind: "work"}, nil
+		}
+		if request.CanWork && !request.PlanFirst && !request.HasFiles && request.ReplyToTaskID == "" && input.RunOptions.ReplyToUpdateID == "" {
+			if _, editsLiveFile := inPlaceFileEditTail(request.Text, input.RunOptions.PreviousArtifacts); editsLiveFile {
+				if input.RunOptions.Mode == "inspect" {
+					return workrun.ConversationDecision{Kind: "clarify", Text: "Switch from Inspect to Auto or Draft mode to edit the live file."}, nil
+				}
+				return workrun.ConversationDecision{Kind: "work"}, nil
+			}
 		}
 		provider, model, err := resolveConfiguredProvider(input.RunOptions.ModelProvider, input.RunOptions.ModelName)
 		if err != nil {

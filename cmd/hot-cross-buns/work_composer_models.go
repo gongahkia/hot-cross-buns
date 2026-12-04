@@ -63,6 +63,9 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 			add(id, model.EffectiveModel(provider, settings.Defaults.Model))
 		}
 	}
+	if name := codexOrchestratorModel(); name != "" && !settings.LocalOnly() {
+		add(codexOrchestrator, name)
+	}
 	for _, provider := range settings.CustomProviders {
 		if settings.LocalOnly() && !localInferenceEndpoint(provider, provider.BaseURL) {
 			continue
@@ -79,6 +82,10 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 		selected.Defaults = config.Defaults{Provider: choices[i].Provider, Model: choices[i].Model}
 		status, err := workModelStatusForSettings(selected, stateDir)
 		choices[i].Processing = status.Processing.Kind
+		if choices[i].Provider == codexOrchestrator && status.Issue != "" {
+			choices[i].Unavailable = status.Issue
+			continue
+		}
 		if err != nil || status.Issue != "" {
 			choices[i].Unavailable = "Complete this provider's model, credentials and endpoint setup before using it."
 		}

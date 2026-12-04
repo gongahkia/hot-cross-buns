@@ -1,0 +1,80 @@
+import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { readBoundedFile } from '../app-host/src/files.mjs';
+
+const updateID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const conversationID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$/;
+const reviewID = /^[a-f0-9]{64}$/;
+
+export async function notificationProfile(stateRoot) {
+  const canonical = await realpath(stateRoot).catch(() => stateRoot);
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+export async function registerNotificationHost(host, address, profile, launch) {
+  const path = join(host.backendStateRoot, 'hot-cross-buns', 'notification-web.json');
+  const temporary = path + '.' + randomUUID();
+  try {
+    await writeFile(temporary, JSON.stringify({ profile, port: address.port, ...launch }), { flag: 'wx', mode: 0o600 });
+    await rename(temporary, path);
+  } finally { await rm(temporary, { force: true }); }
+  return path;
+}
+
+export function announceReview(executable, registration, owner, id) {
+  const child = spawn(executable, ['--deliver'], { stdio: ['pipe', 'ignore', 'ignore'] });
+  const timeout = setTimeout(() => child.kill(), 5000);
+  timeout.unref();
+  child.on('error', () => {});
+  child.once('close', () => clearTimeout(timeout));
+  child.stdin.on('error', () => {});
+  child.stdin.end(JSON.stringify({
+    title: 'Action needs review', body: 'Open Hot Cross Buns to review the proposed action.',
+    path: registration, kind: 'review', id, conversation: owner,
+  }));
+}
+
+export async function retainedUpdate(host, id) {
+  if (typeof id !== 'string' || !updateID.test(id)) throw new Error('Invalid Hot Cross Buns update.');
+  const directory = join(host.backendStateRoot, 'hot-cross-buns', 'inbox');
+  try {
+    const update = JSON.parse(await readBoundedFile(directory, id + '.json', 16384));
+    if (update.version === 1 && update.id === id && typeof update.title === 'string' && typeof update.summary === 'string') return update;
+  } catch {}
+  throw new Error('This notification’s update is no longer available in this profile.');
+}
+
+// Notification activation is navigation. The ordinary review and message
+// endpoints still bind a decision or request to its owning chat and content.
+export async function openNotification(host, body, profile, reviewFor) {
+  if (body.profile !== profile) throw new Error('This notification belongs to a different Hot Cross Buns profile.');
+  if (body.kind === 'review' && typeof body.id === 'string' && reviewID.test(body.id) && typeof body.conversation === 'string' && conversationID.test(body.conversation)) {
+    const owner = [...host.sessions.workers].find(worker => !worker.closed && worker.state?.conversation_id === body.conversation);
+    const review = reviewFor(owner?.state, 'conversation:' + body.conversation);
+    if (review?.id !== body.id) throw new Error('This exact action review is no longer pending.');
+    if (host.backend !== owner) await host.sessions.open({ conversation_id: body.conversation });
+    const current = reviewFor(host.backend.state, host.context);
+    if (current?.id !== body.id) throw new Error('This exact action review is no longer pending.');
+    return { context: host.context, review: current };
+  }
+  if (body.kind !== 'update' || typeof body.id !== 'string' || !updateID.test(body.id)) throw new Error('Invalid Hot Cross Buns notification.');
+  const update = await retainedUpdate(host, body.id);
+  const origin = body.view === 'run' ? update.conversation_id : update.origin_conversation_id || update.conversation_id;
+  let opened = false;
+  if (typeof origin === 'string' && conversationID.test(origin)) {
+    try {
+      if (host.backend.state?.conversation_id !== origin) await host.sessions.open({ conversation_id: origin });
+      opened = host.backend.state?.conversation_id === origin;
+    } catch {
+      // Retained Inbox entries can outlive their conversations.
+    }
+  }
+  if (body.view === 'run' && !opened) throw new Error('This update’s original run is no longer available.');
+  const evidence = Array.isArray(update.evidence) ? update.evidence.filter(item => typeof item === 'string').slice(0, 8) : [];
+  return { context: host.context, update: { id: update.id, title: update.title, summary: update.summary,
+    next_step: typeof update.next_step === 'string' ? update.next_step : undefined, evidence,
+    run: typeof update.conversation_id === 'string' && update.conversation_id !== origin,
+    reply: opened && origin === update.origin_conversation_id } };
+}

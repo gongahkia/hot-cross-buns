@@ -1,4 +1,4 @@
-.PHONY: build setup runtime run web-check harness-check check fmt test vet help
+.PHONY: build setup runtime run run-voice web-check harness-check check fmt test vet help
 
 VERSION ?= dev
 COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
@@ -26,6 +26,34 @@ runtime:
 run: build
 	node web/main.mjs
 
+ifeq ($(shell uname -s),Darwin)
+NOTIFICATION_APP := runtime/HCBNotifications.app
+NOTIFICATION_EXECUTABLE := $(NOTIFICATION_APP)/Contents/MacOS/hcb-notifications
+build: $(NOTIFICATION_EXECUTABLE)
+
+$(NOTIFICATION_EXECUTABLE): native/notifications/main.swift native/notifications/Info.plist
+	@mkdir -p "$(dir $@)"
+	@cp native/notifications/Info.plist "$(dir $@)../Info.plist"
+	xcrun swiftc -O -target "$$(uname -m)-apple-macosx13.0" native/notifications/main.swift -o "$@"
+	@codesign --force --sign - "$(NOTIFICATION_APP)"
+
+VOICE_APP := runtime/HCBVoice.app
+VOICE_EXECUTABLE := $(VOICE_APP)/Contents/MacOS/hcb-voice-popup
+
+$(VOICE_EXECUTABLE): native/voice-popup/main.swift native/voice-popup/Info.plist
+	@mkdir -p "$(dir $@)"
+	@cp native/voice-popup/Info.plist "$(dir $@)../Info.plist"
+	xcrun swiftc -O -target "$$(uname -m)-apple-macosx13.0" native/voice-popup/main.swift -o "$@"
+	@codesign --force --sign - "$(VOICE_APP)"
+
+run-voice: build $(VOICE_EXECUTABLE)
+	node web/main.mjs --voice-popup
+else
+run-voice:
+	@printf '%s\n' 'The global voice popup currently requires macOS. Browser voice is available via make run.'
+	@exit 1
+endif
+
 web-check: build
 	node --test --test-concurrency=$(WEB_TEST_CONCURRENCY) web/tests/*.test.mjs
 
@@ -50,6 +78,7 @@ vet:
 help:
 	@printf '%s\n' \
 	  'make run       Start the local browser app' \
+	  'make run-voice Start the local app and global voice shortcut on macOS' \
 	  'make build     Build the Go backend runtime and prepare browser dependencies' \
 	  'make web-check Test the browser gateway with the Go runtime' \
 	  'make harness-check Run harness race tests and gateway recovery scenarios' \

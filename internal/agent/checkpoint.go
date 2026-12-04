@@ -33,6 +33,7 @@ type CheckpointConfig struct {
 	Capture            func() json.RawMessage
 	Revalidate         func(context.Context, RunCheckpoint) error
 	Sanitize           func([]Message) []Message
+	ActiveDeadline     func() time.Time // Optional host budget, capped by the caller's deadline.
 }
 type RunCheckpoint struct {
 	HostState       json.RawMessage   `json:"host_state,omitempty"`
@@ -149,7 +150,7 @@ func (s *checkpointSession) save(ctx context.Context, snapshot RunCheckpoint) er
 		snapshot.Messages = s.config.Sanitize(snapshot.Messages)
 		snapshot.Archived = s.config.Sanitize(snapshot.Archived)
 	}
-	if deadline, ok := ctx.Deadline(); ok {
+	if deadline, ok := s.deadline(ctx); ok {
 		snapshot.Deadline = deadline
 	}
 	raw, err := json.Marshal(snapshot)
@@ -216,7 +217,7 @@ func (s *checkpointSession) load(ctx context.Context, maxSteps int) (RunCheckpoi
 		return RunCheckpoint{}, fmt.Errorf("%w: the original context policy, instructions or tool surface changed", ErrCheckpoint)
 	}
 	if !snapshot.Deadline.IsZero() {
-		deadline, ok := ctx.Deadline()
+		deadline, ok := s.deadline(ctx)
 		if !ok || deadline.After(snapshot.Deadline) {
 			return RunCheckpoint{}, fmt.Errorf("%w: original deadline exceeded or widened", ErrCheckpoint)
 		}
@@ -231,6 +232,17 @@ func (s *checkpointSession) load(ctx context.Context, maxSteps int) (RunCheckpoi
 		return RunCheckpoint{}, err
 	}
 	return snapshot, nil
+}
+
+func (s *checkpointSession) deadline(ctx context.Context) (time.Time, bool) {
+	deadline, ok := ctx.Deadline()
+	if s.config.ActiveDeadline != nil {
+		active := s.config.ActiveDeadline()
+		if !active.IsZero() && (!ok || active.Before(deadline)) {
+			return active, true
+		}
+	}
+	return deadline, ok
 }
 
 // CheckpointPath is useful for private diagnostics, never a resume capability.

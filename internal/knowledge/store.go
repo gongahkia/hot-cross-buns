@@ -368,6 +368,17 @@ func (s Store) updateNote(id, title, body string, refs []string, replaceRefs boo
 }
 
 func (s Store) UpdateSkill(id, description, body string) (Document, error) {
+	return s.updateSkill(id, "", &description, &body, nil)
+}
+
+func (s Store) UpdateRoutineReviewed(id, revision string, description, body *string, routine *Routine) (Document, error) {
+	if revision == "" || (description == nil && body == nil && routine == nil) {
+		return Document{}, errors.New("inspect the current routine and specify what to edit")
+	}
+	return s.updateSkill(id, revision, description, body, routine)
+}
+
+func (s Store) updateSkill(id, revision string, description, body *string, routine *Routine) (Document, error) {
 	release, err := s.lock(false)
 	if err != nil {
 		return Document{}, err
@@ -377,7 +388,20 @@ func (s Store) UpdateSkill(id, description, body string) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
-	d.Description, d.Body, d.UpdatedAt = strings.TrimSpace(description), strings.TrimSpace(body), s.nextUpdate(d.UpdatedAt)
+	if revision != "" && (d.Routine == nil || d.Revision() != revision) {
+		return Document{}, errors.New("routine changed; inspect its current revision before editing")
+	}
+	if description != nil {
+		d.Description = strings.TrimSpace(*description)
+	}
+	if body != nil {
+		d.Body = strings.TrimSpace(*body)
+	}
+	if routine != nil {
+		routine.CapturedFrom = d.Routine.CapturedFrom
+		d.Routine = routine
+	}
+	d.UpdatedAt = s.nextUpdate(d.UpdatedAt)
 	if err := validate(d); err != nil {
 		return Document{}, err
 	}

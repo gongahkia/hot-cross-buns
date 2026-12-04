@@ -38,9 +38,8 @@ func TestPreferredSteeringUsesCapturedLiveScopeAndRequiresUnambiguousTarget(t *t
 		t.Fatal("a replacement run received old input", decision)
 	}
 	r.Tasks = []workrun.ConversationTask{{ID: a.ID, State: "waiting for review", CanCorrectAction: true}}
-	decision, _ = preferredSteering(r, input, "")
-	if decision.Kind != "clarify" {
-		t.Fatal("steering bypassed exact review", decision)
+	if decision, handled := preferredSteering(r, input, ""); handled {
+		t.Fatal("eligible correction did not reach dialogue routing", decision)
 	}
 	for _, scoped := range []workrun.ConversationRequest{{HasFiles: true}, {PlanFirst: true}} {
 		if _, handled := preferredSteering(scoped, input, ""); handled {

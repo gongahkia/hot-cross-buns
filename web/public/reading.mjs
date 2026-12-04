@@ -29,7 +29,8 @@ export function readingPosition({ transcript, streaming, storage }) {
   function save() {
     if (!current || restoring || scheduled) return;
     const edge = document.querySelector('.top')?.getBoundingClientRect().bottom || 60;
-    const anchor = anchors().find(node => node.getBoundingClientRect().bottom > edge);
+    const available = following ? [] : anchors();
+    const anchor = available.find(node => node.getBoundingClientRect().bottom > edge) || available.at(-1);
     positions = positions.filter(item => item.id !== current);
     positions.push({ id: current, following, anchor: following ? '' : anchor?.dataset.messageId || '', offset: following ? 0 : (anchor?.getBoundingClientRect().top || 0) - edge });
     positions = positions.slice(-32);
@@ -53,7 +54,9 @@ export function readingPosition({ transcript, streaming, storage }) {
       if (following) window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
       else {
         const position = positions.find(item => item.id === current), available = anchors();
-        const anchor = available.find(node => node.dataset.messageId === position?.anchor) || available.find(node => node.dataset.messageId === position?.anchor?.replace(/:response$/, ':user')) || available[0];
+        // A browser scroll can end following while a restoration is queued.
+        // With no saved anchor for that position, keep the browser's scroll.
+        const anchor = available.find(node => node.dataset.messageId === position?.anchor) || available.find(node => node.dataset.messageId === position?.anchor?.replace(/:response$/, ':user'));
         if (anchor) {
           const edge = document.querySelector('.top')?.getBoundingClientRect().bottom || 60;
           window.scrollTo({ top: window.scrollY + anchor.getBoundingClientRect().top - edge - (anchor.dataset.messageId === position?.anchor ? position.offset : 0), behavior: 'instant' });

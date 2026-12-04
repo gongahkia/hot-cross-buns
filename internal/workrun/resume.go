@@ -33,6 +33,7 @@ type SavedWork struct {
 	Run, Conversation, Request, Source, Snapshot, Parent, Workspace string
 	Scope, Objective, Policy, DecisionOrigin, DecisionReason        string
 	Mode                                                            action.Mode
+	WorkerProvider                                                  string
 	Contract                                                        artifact.Contract
 	Project                                                         *projectcapture.Bundle
 }
@@ -93,7 +94,7 @@ func saveWorkBoundary(request Request, work workspace.Work, source snapshot.Mani
 	}
 	value := SavedWork{Run: request.RunID, Conversation: request.ConversationID, Request: request.UserRequestID, Source: source.SourcePath,
 		Snapshot: source.ID, Parent: request.ParentRevisionID, Workspace: work.Path, Scope: request.ResumeScope, Objective: request.Objective, Policy: policy,
-		Mode: request.Mode, Contract: request.Contract, Project: request.Project, RequestedAt: request.RequestedAt, SourceRefreshRequired: sourceRefreshRequired, FilePolicyRevision: request.resumeFilePolicy, DecisionOrigin: request.DecisionOrigin, DecisionReason: request.DecisionReason}
+		Mode: request.Mode, WorkerProvider: request.workerProvider, Contract: request.Contract, Project: request.Project, RequestedAt: request.RequestedAt, SourceRefreshRequired: sourceRefreshRequired, FilePolicyRevision: request.resumeFilePolicy, DecisionOrigin: request.DecisionOrigin, DecisionReason: request.DecisionReason}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return err

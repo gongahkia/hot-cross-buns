@@ -337,7 +337,7 @@
     "id": "codex",
     "label": "Codex",
     "file": "codex.png",
-    "providers": [],
+    "providers": ["codex-cli"],
     "connectors": [],
     "specialists": [
       "cli_codex"

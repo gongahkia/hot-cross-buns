@@ -4,7 +4,7 @@ import {
   Table, Presentation, ChartNoAxesCombined, CalendarDays, Mail, Brain, Minimize2,
   Lightbulb, ListChecks, BookOpen, Check, CircleDashed, CircleAlert, Pause,
   Square, WifiOff, Copy, LoaderCircle, Link, Bookmark, Settings, Eye, History,
-  Quote, Reply, GitFork, Smile, Cpu, Trash2, RotateCcw, RefreshCw, Play, ArrowDown, ChevronUp, Power, Download,
+  Quote, Reply, GitFork, Smile, Cpu, Trash2, RotateCcw, RefreshCw, Play, ArrowDown, ChevronUp, Power, Download, FolderCheck, ShieldCheck,
 } from 'lucide';
 export { default as brandCatalog } from '../internal/branding/catalog.json' with { type: 'json' };
 import activityIcons from '../internal/workactivity/icon-names.json' with { type: 'json' };
@@ -15,7 +15,7 @@ const catalog = {
   'external-link': ExternalLink,
   'message-circle': MessageCircle,
   quote: Quote, reply: Reply, 'git-fork': GitFork, smile: Smile, plus: Plus, 'arrow-up': ArrowUp, x: X, 'chevron-down': ChevronDown, 'chevron-right': ChevronRight, 'chevron-left': ChevronLeft,
-  clock: Clock, workflow: Workflow, 'file-text': FileText, 'folder-search': FolderSearch,
+  clock: Clock, workflow: Workflow, 'file-text': FileText, 'folder-search': FolderSearch, 'folder-check': FolderCheck, 'shield-check': ShieldCheck,
   search: Search, globe: Globe, terminal: Terminal, code: Code, pencil: Pencil,
   'notebook-pen': NotebookPen, table: Table, presentation: Presentation,
   'chart-no-axes-combined': ChartNoAxesCombined, 'calendar-days': CalendarDays, mail: Mail,

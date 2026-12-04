@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -417,8 +418,9 @@ func workInteractiveConversationForGoal(startConversationID, goalID string) erro
 		ChangeKnowledge: func(id, action, text, activeGoal, revision string) (string, error) {
 			return changeWorkKnowledge(stateDir, id, action, text, activeGoal, revision)
 		},
-		SaveFollowup: func(draft followup.Draft) (goal.Record, jobs.Definition, error) { return saveFollowup(stateDir, draft) },
-		ReadChecks:   func() ([]workhome.Check, bool, error) { return readFollowupChecks(stateDir) },
+		SaveFollowup:         func(draft followup.Draft) (goal.Record, jobs.Definition, error) { return saveFollowup(stateDir, draft) },
+		ReadChecks:           func() ([]workhome.Check, bool, error) { return readFollowupChecks(stateDir) },
+		DesktopNotifications: settings.Notifications.Desktop,
 		SetCheckEnabled: func(id string, enabled bool, expected string) error {
 			release, err := state.Guard(stateDir, false)
 			if err != nil {
@@ -842,6 +844,8 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 		mutation workrun.AppMutation
 	}
 	var appChangesMu sync.Mutex
+	_, editsLiveFile := inPlaceFileEditTail(prompt, options.PreviousArtifacts)
+	explicitLiveEdit := inPlaceEditMarker.MatchString(prompt)
 	request := workrun.Request{
 		BrowserSession:  options.BrowserSession,
 		BrowserPolicy:   options.BrowserPolicy,
@@ -861,8 +865,10 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 			defer appChangesMu.Unlock()
 			appChanges = append(appChanges, change)
 		},
-		ForegroundApp: true,
-		RunID:         resumeID, Resume: options.ResumeCheckpoint,
+		ForegroundApp:         true,
+		RequireLiveFileResult: editsLiveFile && explicitLiveEdit && mode != action.Inspect,
+		FollowLiveFileEdit:    editsLiveFile && !explicitLiveEdit && mode != action.Inspect,
+		RunID:                 resumeID, Resume: options.ResumeCheckpoint,
 		UserRequestID:      options.RuntimeRequestID,
 		EnableCode:         mode != action.Inspect,
 		RequestedAt:        requestedAt,
@@ -1107,6 +1113,9 @@ func ambiguousInteractivePrompt(prompt string, options workapp.RunOptions) bool 
 		return false
 	}
 	lower := strings.ToLower(strings.TrimSpace(prompt))
+	if _, editsLiveFile := inPlaceFileEditTail(prompt, options.PreviousArtifacts); editsLiveFile {
+		return false
+	}
 	// App schedules are saved state, while a requested schedule document is a
 	// deliverable. Let semantic routing distinguish these before verb heuristics.
 	if containsAny(lower, "reminder", "remind me", "scheduled task", "recurring task", "one-time task", "schedule ", "hcb schedule", "hot cross buns schedule", "follow-up check") {
@@ -1144,6 +1153,9 @@ func inferInteractiveWork(prompt string, options workapp.RunOptions) (action.Mod
 		return action.Draft, paths, nil
 	}
 	lower := strings.ToLower(prompt)
+	if tail, editsLiveFile := inPlaceFileEditTail(prompt, options.PreviousArtifacts); editsLiveFile {
+		return action.Draft, namedArtifactPaths(tail), nil
+	}
 	// A verified coding follow-up must not turn its retained .patch files
 	// into required document outputs or depend on a separate classifier call.
 	if codingContinuation(lower, options.PreviousArtifacts) {
@@ -1176,8 +1188,61 @@ func inferInteractiveWork(prompt string, options workapp.RunOptions) (action.Mod
 	return action.Draft, inferArtifactPaths(prompt), nil
 }
 
+var inPlaceEditMarker = regexp.MustCompile(`(?i)\s+in[ -]place\b`)
+var liveEditLeadIn = regexp.MustCompile(`(?i)^(?:(?:great|okay|ok|thanks|thank you)[,.!]?\s+)?(?:now\s+)?(?:please\s+)?`)
+var liveFileReference = regexp.MustCompile(`(?i)^(?:the contents of )?(?:that file|the same file)\b`)
+
+func inPlaceFileEditTail(prompt string, previousArtifacts []string) (string, bool) {
+	prompt = strings.TrimSpace(prompt)
+	// Copying a displayed prompt can preserve its Markdown blockquote. Treat
+	// it as a wrapper only when the entire message is quoted.
+	if strings.HasPrefix(prompt, ">") {
+		lines := strings.Split(prompt, "\n")
+		for i, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			unquoted, ok := strings.CutPrefix(trimmed, ">")
+			if !ok {
+				return "", false
+			}
+			lines[i] = strings.TrimSpace(unquoted)
+		}
+		prompt = strings.Join(lines, "\n")
+	}
+	prompt = liveEditLeadIn.ReplaceAllString(strings.TrimSpace(prompt), "")
+	verb, target, _ := strings.Cut(prompt, " ")
+	if !slices.Contains([]string{"edit", "update", "modify", "change", "replace", "rewrite"}, strings.ToLower(verb)) {
+		return "", false
+	}
+	if reference := liveFileReference.FindStringIndex(target); reference != nil && len(previousArtifacts) == 0 {
+		return target[reference[1]:], true
+	}
+	if !containsAny(strings.ToLower(target), "file ", "filesystem tool") {
+		return "", false
+	}
+	if marker := inPlaceEditMarker.FindStringIndex(prompt); marker != nil {
+		return prompt[marker[1]:], true
+	}
+	return "", false
+}
+
 func requestsWorkArtifact(lower string) bool {
-	return containsAny(lower, "write ", "create ", "draft ", "produce ", "generate ", "prepare ", "build ", "reconcile ", "design ", "export ", "turn this into", "make a ")
+	if containsAny(lower, "write ", "create ", "produce ", "generate ", "prepare ", "build ", "reconcile ", "design ", "export ", "turn this into", "make a ") {
+		return true
+	}
+	words := strings.Fields(lower)
+	for i := 0; i+1 < len(words); i++ {
+		if words[i] != "draft" {
+			continue
+		}
+		// A reference to an existing draft cannot supply a creation verb.
+		if i == 0 || !slices.Contains([]string{"a", "the", "this", "that", "my", "your", "our", "existing", "previous", "current", "saved", "verified", "retained", "original"}, words[i-1]) {
+			return true
+		}
+	}
+	return false
 }
 
 func codingContinuation(prompt string, previous []string) bool {
@@ -1526,8 +1591,10 @@ func loadWorkTUIConversationOptions(store worksession.Store, conversationID stri
 	if configuration.MaxSteps > 0 {
 		options.MaxSteps = configuration.MaxSteps
 	}
-	for _, requirement := range configuration.Contract.Artifacts {
-		options.PreviousArtifacts = append(options.PreviousArtifacts, requirement.Path)
+	if revision.Status == string(artifact.Completed) {
+		for _, requirement := range configuration.Contract.Artifacts {
+			options.PreviousArtifacts = append(options.PreviousArtifacts, requirement.Path)
+		}
 	}
 	options.ConnectorIDs = append([]string(nil), configuration.Connectors...)
 	options.WebOrigins = append([]string(nil), configuration.WebOrigins...)

@@ -113,6 +113,8 @@ func configuredWorkService(provider, modelName, stateDir string, request *workru
 	if err != nil {
 		return workrun.Service{}, err
 	}
+	executor.WorkerModels = configuredWorkWorkers(settingsStore, stateDir, request.Provider, backend,
+		request.ScheduledJobID != "" || request.DesktopSession != "" || len(request.Images) > 0)
 	request.FilesystemProtected = []string{filepath.Dir(settingsStore.Path())}
 	if request.ForegroundApp {
 		executor.App = hotCrossBunsAppController{stateDir: stateDir, settings: settingsStore, request: request}
@@ -170,6 +172,27 @@ func configuredWorkService(provider, modelName, stateDir string, request *workru
 		return workrun.Service{}, err
 	}
 	return workrun.Service{Executor: executor, Defaults: request}, nil
+}
+
+func configuredWorkWorkers(store config.Store, stateDir, selected string, fallback agent.Model, pinned bool) []workrun.WorkerModel {
+	workers := []workrun.WorkerModel{{Provider: selected, Model: fallback}}
+	if pinned {
+		return workers
+	}
+	choices, err := workComposerModels(store, stateDir)
+	if err != nil {
+		return workers
+	}
+	for _, choice := range choices {
+		id := choice.Provider + "/" + choice.Model
+		if id == selected || choice.Unavailable != "" {
+			continue
+		}
+		if model, err := nativeWorkModel(choice.Provider, choice.Model, ""); err == nil {
+			workers = append(workers, workrun.WorkerModel{Provider: id, Model: model})
+		}
+	}
+	return workers
 }
 
 // applyLearningContext keeps learning selection at the one application

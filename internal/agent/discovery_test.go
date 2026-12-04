@@ -37,3 +37,23 @@ func TestDiscoveryExposesOnlyHostInventoryAndCannotInvokeGuessedTools(t *testing
 		t.Fatal("host selection broadened")
 	}
 }
+
+func TestDiscoveryKeepsNamedFilesystemToolWithoutEchoingSchemas(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`)
+	catalog, err := newToolCatalog([]ToolDefinition{
+		{Name: "filesystem", Description: "Read or edit an exact path.", Parameters: schema},
+		{Name: "suggest_change", Description: "Inspect and edit a proposed plan or note.", Parameters: schema},
+		{Name: "delegate_agents", Description: "Delegate file inspection and edit tasks.", Parameters: schema},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := catalog.Execute(context.Background(), json.RawMessage(`{"query":"live filesystem exact path request_access read file write file edit in place; tools to inspect and edit ~/Desktop/hcb-test.md"}`))
+	if err != nil || result.Content != `{"tools":[{"name":"filesystem"}]}` {
+		t.Fatalf("unexpected discovery result: %q, %v", result.Content, err)
+	}
+	active := catalog.active()
+	if len(active) != 2 || active[1].Name != "filesystem" || string(active[1].Parameters) != string(schema) {
+		t.Fatalf("expected just discovery and the complete filesystem schema: %+v", active)
+	}
+}

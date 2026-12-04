@@ -68,8 +68,8 @@ func TestDueGoalReviewHonorsDesktopPolicyWithoutLosingInbox(t *testing.T) {
 	}
 	now, _ := time.Parse(time.RFC3339, "2026-10-18T00:00:00Z") // 08:00 Singapore
 	var delivered []string
-	visit := func(_ context.Context, title, summary string) error {
-		delivered = append(delivered, title+": "+summary)
+	visit := func(_ context.Context, _ string, entry inbox.Entry) error {
+		delivered = append(delivered, entry.Title+": "+entry.Summary)
 		return nil
 	}
 	setDue := func(name string, policy goal.NotificationPolicy) {

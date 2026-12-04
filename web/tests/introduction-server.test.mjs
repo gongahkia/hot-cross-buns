@@ -38,6 +38,28 @@ test('onboarding uses the real chat admission and one confirmed memory batch acr
  }finally{live?.close();await app.close();}
 });
 
+test('first browser connection leaves an established Main chat out of onboarding', { timeout: 30000 }, async () => {
+  const app = await fixture({ chatCount: 1, dialogueCount: 1 });
+  let live;
+  try {
+    live = await liveState(app);
+    const state = await live.until(value => value.state?.primary && value.state.dialogue?.length === 1);
+    const response = await fetch(app.url + '/api/action', {
+      method: 'POST',
+      headers: { Origin: app.url, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'introduction', action: 'intro_start', context: state.context, timezone: 'Asia/Singapore' }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).status, '');
+    live.close();
+    live = await liveState(app);
+    const updated = await live.until(value => value.context === state.context);
+    assert.ok(!updated.state.messages?.some(message => message.introduction));
+    assert.equal(updated.state.dialogue.length, 1);
+    assert.equal(app.payloads.length, 0);
+  } finally { live?.close(); await app.close(); }
+});
+
 test('first-load timezone is detected once and introduction answers save in one explicit batch', {timeout:30000},async()=>{
  const app=await fixture(),abort=new AbortController();
  try{

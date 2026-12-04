@@ -33,6 +33,7 @@ type Entry struct {
 	AttemptID            string           `json:"attempt_id,omitempty"`
 	DeliveredAt          time.Time        `json:"delivered_at,omitempty"`
 	ResolvedAt           time.Time        `json:"resolved_at,omitempty"`
+	SnoozedUntil         time.Time        `json:"snoozed_until,omitzero"`
 	ResolutionVersion    uint64           `json:"resolution_version,omitempty"`
 	Version              int              `json:"version"`
 	ID                   string           `json:"id"`
@@ -51,6 +52,7 @@ type Entry struct {
 	RatedAt              time.Time        `json:"rated_at,omitempty"`
 	RatingVersion        uint64           `json:"rating_version,omitempty"`
 	DesktopNotifiedAt    time.Time        `json:"desktop_notified_at,omitempty"`
+	PhoneNotifiedAt      time.Time        `json:"phone_notified_at,omitzero"`
 }
 
 type RatingSummary struct {
@@ -216,7 +218,7 @@ func (s Store) MarkRead(entryID string, now time.Time) error {
 	if now.IsZero() {
 		return errors.New("read time is required")
 	}
-	if entry.ReadAt.IsZero() {
+	if entry.ReadAt.IsZero() || entry.snoozeEndedSinceRead(now) {
 		entry.ReadAt = now.UTC()
 	}
 	_, err = s.write(entry)
@@ -244,6 +246,53 @@ func (s Store) RateForConversation(conversationID, entryID, rating string, versi
 }
 
 func (e Entry) CanRate() bool { return e.Kind == "job" && e.Status == "completed" }
+
+func (e Entry) NeedsAttention(now time.Time) bool {
+	return e.ResolvedAt.IsZero() && !e.SnoozedUntil.After(now) && (e.ReadAt.IsZero() || e.snoozeEndedSinceRead(now))
+}
+
+func (e Entry) snoozeEndedSinceRead(now time.Time) bool {
+	return !e.SnoozedUntil.IsZero() && !e.SnoozedUntil.After(now) && e.ReadAt.Before(e.SnoozedUntil)
+}
+
+func (s Store) SnoozeReviewed(entryID string, version uint64, until, now time.Time) (Entry, error) {
+	if now.IsZero() || !until.After(now) || until.After(now.AddDate(1, 0, 0)) {
+		return Entry{}, errors.New("choose a future snooze time within one year")
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return Entry{}, err
+	}
+	defer unlock()
+	entry, err := s.Load(entryID)
+	if err != nil {
+		return Entry{}, err
+	}
+	if !entry.ResolvedAt.IsZero() || entry.ResolutionVersion != version || version == ^uint64(0) {
+		return Entry{}, errors.New("this update changed; inspect its current attention state")
+	}
+	entry.SnoozedUntil = until.UTC()
+	entry.ResolutionVersion++
+	return s.write(entry)
+}
+
+func (s Store) MarkPhoneHandedOff(entryID string, now time.Time) error {
+	if now.IsZero() {
+		return errors.New("phone handoff time is required")
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	entry, err := s.Load(entryID)
+	if err != nil || !entry.PhoneNotifiedAt.IsZero() {
+		return err
+	}
+	entry.PhoneNotifiedAt = now.UTC()
+	_, err = s.write(entry)
+	return err
+}
 
 func (s Store) rate(entryID, rating, conversationID string, version *uint64, now time.Time) (Entry, error) {
 	if rating != "useful" && rating != "noise" && rating != "wrong" && rating != "clear" {

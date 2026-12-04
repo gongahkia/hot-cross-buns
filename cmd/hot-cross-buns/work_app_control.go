@@ -42,6 +42,12 @@ func (c hotCrossBunsAppController) Inspect(ctx context.Context, query workrun.Ap
 		return c.inspectMemorySync()
 	case "schedules":
 		return c.inspectSchedules(query)
+	case "attention":
+		return c.inspectAttention(ctx, query.ID)
+	case "routines":
+		return c.inspectRoutines(query)
+	case "meetings":
+		return meetingWorkflow(), nil
 	case "followups":
 		return c.inspectFollowups(query)
 	case "terminal":
@@ -154,6 +160,12 @@ func (c hotCrossBunsAppController) inspectOutputs(id string) (any, error) {
 }
 
 func (c hotCrossBunsAppController) Prepare(ctx context.Context, change workrun.AppChange) (workrun.AppMutation, error) {
+	if change.Setting == "snooze_update" {
+		return c.prepareSnooze(change)
+	}
+	if change.Setting == "routine" {
+		return c.prepareRoutine(change)
+	}
 	if change.Setting == "schedule" {
 		return c.prepareSchedule(ctx, change)
 	}

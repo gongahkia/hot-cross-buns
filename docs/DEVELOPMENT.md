@@ -6,6 +6,9 @@ Click the app name for Main chat, other chats, and settings. Use Models to selec
 a provider. Browser reloads reconnect to the running host. Ctrl+C stops the
 local server and its conversation processes.
 
+On macOS, `make run-voice` also builds and starts the optional global voice
+popup. [Voice setup and shortcut](BROWSER-VOICE.md#global-voice-popup-on-macos)
+
 `HOT_CROSS_BUNS_WEB_PORT` changes the local port.
 `HOT_CROSS_BUNS_WEB_WORKSPACE` selects a starting folder.
 `HOT_CROSS_BUNS_WEB_USER_DATA` selects the directory for app drafts.
@@ -267,9 +270,9 @@ when needed, an exact configured-account review. It may use model capacity to
 prepare a revised plan; approval and execution remain separate. Missing
 acknowledgements retire the submitted selection rather than replaying it.
 
-The [current product direction](CONVERSATIONAL-PRODUCT-DIRECTION.md#current-web-direction--22-november-2026)
-favors one persistent conversation. Retained-chat management remains secondary.
-Menu-bar/notch access, separate native windows, and the mascot are excluded.
+The [current product direction](CONVERSATIONAL-PRODUCT-DIRECTION.md#proactive-assistant-direction--2-december-2026)
+uses one persistent conversation for a proactive personal assistant. Retained
+chats remain available. The macOS voice popup is an optional entry point.
 
 ## Web completion of the former Swift surface
 

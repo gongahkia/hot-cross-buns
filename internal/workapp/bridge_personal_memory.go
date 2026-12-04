@@ -19,12 +19,22 @@ func (m Model) ApplyPersonalMemory(action personalization.CatalogAction) (tea.Mo
 		m.personalMemoryResult = &personalization.CatalogResult{RequestID: action.RequestID, Error: "Memory is unavailable or another memory operation is pending."}
 		return m, nil
 	}
+	if action.Action == "intro_start" && !m.canStartIntroduction() {
+		action.Action = "intro_status"
+	}
 	m.personalMemoryPending = action.RequestID
 	m.personalMemoryAction = &action
 	m.personalMemoryOwner = m.conversation
 	apply := m.config.PersonalMemory
 	return m, func() tea.Msg { return personalMemoryFinished{Result: apply(action)} }
 }
+
+func (m Model) canStartIntroduction() bool {
+	return m.primary && m.conversation != "" && !m.running && len(m.queue) == 0 &&
+		len(m.messages) == 0 && len(m.dialogueTurns) == 0 && !m.dialogueMore && m.dialogueIssue == "" &&
+		len(m.requests.Requests) == 0 && m.requestsIssue == ""
+}
+
 func (m Model) finishPersonalMemory(result personalization.CatalogResult) (tea.Model, tea.Cmd) {
 	if result.RequestID != m.personalMemoryPending {
 		return m, nil

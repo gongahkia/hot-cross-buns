@@ -100,6 +100,19 @@ func newNativeExecutorConfiguration(providerName, modelName, baseURL string) (na
 	if err != nil {
 		return nativeExecutorConfiguration{}, err
 	}
+	if providerName == codexOrchestrator {
+		if settings.LocalOnly() {
+			return nativeExecutorConfiguration{}, errLocalInference
+		}
+		if baseURL != "" {
+			return nativeExecutorConfiguration{}, errors.New("the Codex CLI orchestrator uses its ChatGPT login endpoint")
+		}
+		engine, err := configuredCodexOrchestrator(valueOrDefault(modelName, codexOrchestratorModel()))
+		if err != nil {
+			return nativeExecutorConfiguration{}, err
+		}
+		return executorConfigurationWithExtensions(cloudCodexModel{engine}, settings, providerName+"/"+engine.Config.Model)
+	}
 	custom, found := configuredCustomProvider(settings, providerName)
 	if found {
 		return newCustomExecutorConfiguration(settings, custom, modelName, baseURL)
@@ -321,6 +334,13 @@ func resolveConfiguredProvider(providerName, requestedModel string) (string, str
 	settings, err := loadSettings()
 	if err != nil {
 		return "", "", err
+	}
+	if providerName == codexOrchestrator {
+		modelName := valueOrDefault(requestedModel, codexOrchestratorModel())
+		if _, err := configuredCodexOrchestrator(modelName); err != nil {
+			return "", "", err
+		}
+		return providerName, modelName, nil
 	}
 	if custom, found := configuredCustomProvider(settings, providerName); found {
 		modelName := strings.TrimSpace(requestedModel)

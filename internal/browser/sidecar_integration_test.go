@@ -29,6 +29,8 @@ func TestSidecarManagedBrowserIntegration(t *testing.T) {
 			_, _ = writer.Write([]byte(`<!doctype html><title>Hot Cross Buns browser fixture</title><button id="change" onclick="document.body.dataset.clicked='yes';this.textContent='clicked'">change</button><script>fetch('/data')</script>`))
 		case "/data":
 			_, _ = writer.Write([]byte("ok"))
+		case "/form":
+			_, _ = writer.Write([]byte(`<!doctype html><title>RSVP</title><form action="/submit" method="post"><label>Attendee name <input name="attendee" aria-label="Attendee name"></label><output></output><button>Submit RSVP</button></form><script>document.querySelector('input').addEventListener('input', event => { document.querySelector('output').textContent = 'Attendee: ' + event.target.value })</script>`))
 		default:
 			http.NotFound(writer, request)
 		}
@@ -138,6 +140,23 @@ func TestSidecarManagedBrowserIntegration(t *testing.T) {
 	capture, err := client.Screenshot(context.Background(), session.ID, tabs[0].ID)
 	if err != nil || len(capture.PNG) == 0 || capture.Artifact.Kind != "screenshot" {
 		t.Fatalf("Screenshot = %#v, %v", capture, err)
+	}
+	form, err := client.Navigate(context.Background(), session.ID, tabs[0].ID, server.URL+"/form")
+	if err != nil || form.Title != "RSVP" {
+		t.Fatalf("Navigate to RSVP form = %#v, %v", form, err)
+	}
+	var attendee string
+	for _, element := range form.Elements {
+		if element.Name == "Attendee name" {
+			attendee = element.Ref
+		}
+	}
+	if attendee == "" {
+		t.Fatalf("RSVP field missing from snapshot: %#v", form.Elements)
+	}
+	filled, err := client.Fill(context.Background(), session.ID, tabs[0].ID, attendee, "HCB Test")
+	if err != nil || !strings.Contains(filled.Text, "Attendee: HCB Test") || !strings.Contains(filled.Text, "Submit RSVP") {
+		t.Fatalf("reviewable form after filling = %#v, %v", filled, err)
 	}
 	listener, listenErr := net.Listen("tcp6", "[::1]:0")
 	if listenErr == nil {

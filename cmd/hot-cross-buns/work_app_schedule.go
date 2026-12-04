@@ -16,32 +16,41 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
 	"github.com/gongahkia/hot-cross-buns/internal/jobs"
 	"github.com/gongahkia/hot-cross-buns/internal/scheduleaccess"
+	"github.com/gongahkia/hot-cross-buns/internal/tools"
 	"github.com/gongahkia/hot-cross-buns/internal/workhome"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 )
 
 type scheduleChange struct {
-	ClearRoutine   bool                      `json:"clear_routine,omitempty"`
-	Trigger        *jobs.EventTrigger        `json:"trigger,omitempty"`
-	ConnectorIDs   *[]string                 `json:"connector_ids,omitempty"`
-	ReadOperations *map[string][]string      `json:"read_operations,omitempty"`
-	Mode           *action.Mode              `json:"mode,omitempty"`
-	Limits         *agent.Limits             `json:"limits,omitempty"`
-	Routine        *workrun.RoutineReference `json:"routine,omitempty"`
-	AlertWhen      *string                   `json:"alert_when,omitempty"`
-	Action         string                    `json:"action"`
-	ID             string                    `json:"id,omitempty"`
-	ExpectedDigest string                    `json:"expected_digest,omitempty"`
-	Title          *string                   `json:"title,omitempty"`
-	Prompt         *string                   `json:"prompt,omitempty"`
-	Cron           *string                   `json:"cron,omitempty"`
-	RunAt          *string                   `json:"run_at,omitempty"`
-	Timezone       *string                   `json:"timezone,omitempty"`
-	StartsAt       *string                   `json:"starts_at,omitempty"`
-	EndsAt         *string                   `json:"ends_at,omitempty"`
-	Missed         *string                   `json:"missed,omitempty"`
+	AttentionDigest     *bool                     `json:"attention_digest,omitempty"`
+	AccountTrigger      *jobs.AccountTrigger      `json:"account_trigger,omitempty"`
+	ClearAccountTrigger bool                      `json:"clear_account_trigger,omitempty"`
+	ClearRoutine        bool                      `json:"clear_routine,omitempty"`
+	Trigger             *jobs.EventTrigger        `json:"trigger,omitempty"`
+	ConnectorIDs        *[]string                 `json:"connector_ids,omitempty"`
+	ReadOperations      *map[string][]string      `json:"read_operations,omitempty"`
+	Mode                *action.Mode              `json:"mode,omitempty"`
+	Limits              *agent.Limits             `json:"limits,omitempty"`
+	Routine             *workrun.RoutineReference `json:"routine,omitempty"`
+	AlertWhen           *string                   `json:"alert_when,omitempty"`
+	WatchURL            *string                   `json:"watch_url,omitempty"`
+	Artifact            *string                   `json:"artifact,omitempty"`
+	Action              string                    `json:"action"`
+	ID                  string                    `json:"id,omitempty"`
+	ExpectedDigest      string                    `json:"expected_digest,omitempty"`
+	Title               *string                   `json:"title,omitempty"`
+	Prompt              *string                   `json:"prompt,omitempty"`
+	Cron                *string                   `json:"cron,omitempty"`
+	RunAt               *string                   `json:"run_at,omitempty"`
+	Timezone            *string                   `json:"timezone,omitempty"`
+	StartsAt            *string                   `json:"starts_at,omitempty"`
+	EndsAt              *string                   `json:"ends_at,omitempty"`
+	Missed              *string                   `json:"missed,omitempty"`
 }
 type scheduleView struct {
+	AttentionDigest bool                      `json:"attention_digest,omitempty"`
+	AccountTrigger  *jobs.AccountTrigger      `json:"account_trigger,omitempty"`
+	AccountResult   string                    `json:"account_result,omitempty"`
 	Trigger         *jobs.EventTrigger        `json:"trigger,omitempty"`
 	ConnectorIDs    []string                  `json:"connector_ids,omitempty"`
 	ReadOperations  map[string][]string       `json:"read_operations,omitempty"`
@@ -49,6 +58,8 @@ type scheduleView struct {
 	Mode            action.Mode               `json:"mode"`
 	Limits          agent.Limits              `json:"limits"`
 	AlertWhen       string                    `json:"alert_when,omitempty"`
+	WatchURL        string                    `json:"watch_url,omitempty"`
+	Artifacts       []artifact.Requirement    `json:"artifacts,omitempty"`
 	Provider        string                    `json:"provider,omitempty"`
 	Model           string                    `json:"model,omitempty"`
 	ID              string                    `json:"id"`
@@ -77,7 +88,10 @@ func projectSchedule(check workhome.Check, full bool) scheduleView {
 		prompt = boundedIntroduction(prompt, 240)
 	}
 	upcoming, _ := d.Upcoming(time.Now(), 3)
-	return scheduleView{Trigger: d.Trigger, ConnectorIDs: d.ConnectorIDs, ReadOperations: d.ReadOperations, Routine: d.Routine, Mode: d.Mode, Limits: d.Limits, AlertWhen: d.AlertWhen, Upcoming: upcoming, Provider: d.Provider, Model: d.Model, ID: d.ID, Digest: digest, Title: d.Name, Prompt: prompt, PromptTruncated: truncated, Kind: d.ScheduleKind(), Timing: d.Timing(), Timezone: d.Timezone, State: check.State, Enabled: d.Enabled, NextDue: check.NextDue, Issue: check.Issue, Origin: d.OriginConversationID, Source: d.SourcePath}
+	if check.AccountResult != "" {
+		upcoming = nil
+	}
+	return scheduleView{AttentionDigest: d.AttentionDigest, AccountTrigger: d.AccountTrigger, AccountResult: boundedIntroduction(check.AccountResult, 512), Trigger: d.Trigger, ConnectorIDs: d.ConnectorIDs, ReadOperations: d.ReadOperations, Routine: d.Routine, Mode: d.Mode, Limits: d.Limits, AlertWhen: d.AlertWhen, WatchURL: d.WatchURL, Artifacts: d.Contract.Artifacts, Upcoming: upcoming, Provider: d.Provider, Model: d.Model, ID: d.ID, Digest: digest, Title: d.Name, Prompt: prompt, PromptTruncated: truncated, Kind: d.ScheduleKind(), Timing: d.Timing(), Timezone: d.Timezone, State: check.State, Enabled: d.Enabled, NextDue: check.NextDue, Issue: check.Issue, Origin: d.OriginConversationID, Source: d.SourcePath}
 }
 func (c hotCrossBunsAppController) inspectSchedules(query workrun.AppQuery) (any, error) {
 	if err := c.followupConversation(query.ConversationID); err != nil {
@@ -193,7 +207,7 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 			next.Provider, next.Model = "", ""
 			next.RefreshSnapshot = false
 		}
-		if v.Cron == nil && v.RunAt == nil && v.Trigger == nil {
+		if v.Cron == nil && v.RunAt == nil && v.Trigger == nil && v.AccountTrigger == nil {
 			return workrun.AppMutation{}, errors.New("choose a future run_at, recurring cron, or explicit event trigger")
 		}
 	} else {
@@ -209,7 +223,7 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 			return workrun.AppMutation{}, errors.New("this schedule changed; inspect its current agreement")
 		}
 	}
-	accessChanged := v.ConnectorIDs != nil || v.ReadOperations != nil || v.Mode != nil || v.Limits != nil || v.Routine != nil || v.ClearRoutine
+	accessChanged := v.AttentionDigest != nil || v.AccountTrigger != nil || v.ClearAccountTrigger || v.ConnectorIDs != nil || v.ReadOperations != nil || v.Mode != nil || v.Limits != nil || v.Routine != nil || v.ClearRoutine || v.WatchURL != nil || v.Artifact != nil
 	changes := v.Trigger != nil || accessChanged || v.AlertWhen != nil || v.Title != nil || v.Prompt != nil || v.Cron != nil || v.RunAt != nil || v.Timezone != nil || v.StartsAt != nil || v.EndsAt != nil || v.Missed != nil
 	if v.Action == "edit" && !changes {
 		return workrun.AppMutation{}, errors.New("specify the fields to edit")
@@ -217,8 +231,37 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 	if v.Action != "create" && v.Action != "edit" && changes {
 		return workrun.AppMutation{}, errors.New("pause, resume and cancel accept only id and expected_digest")
 	}
+	if v.AttentionDigest != nil {
+		next.AttentionDigest = *v.AttentionDigest
+	}
+	if v.ClearAccountTrigger {
+		if v.AccountTrigger != nil {
+			return workrun.AppMutation{}, errors.New("choose an account trigger or clear it")
+		}
+		if v.Cron == nil && v.RunAt == nil && v.Trigger == nil {
+			return workrun.AppMutation{}, errors.New("choose new timing when converting this account trigger, or cancel the schedule to stop it")
+		}
+		next.AccountTrigger = nil
+	}
+	if v.AccountTrigger != nil {
+		if v.RunAt != nil || v.Trigger != nil {
+			return workrun.AppMutation{}, errors.New("account triggers use a recurring poll")
+		}
+		if err := c.bindAccountTrigger(&next, &v, now); err != nil {
+			return workrun.AppMutation{}, err
+		}
+	}
 	if v.AlertWhen != nil {
 		next.AlertWhen = strings.TrimSpace(*v.AlertWhen)
+	}
+	if v.WatchURL != nil {
+		next.WatchURL = strings.TrimSpace(*v.WatchURL)
+		if next.WatchURL != "" {
+			next.WatchURL, err = tools.PublicHTTPURL(next.WatchURL)
+			if err != nil {
+				return workrun.AppMutation{}, errors.New("choose an exact public HTTPS page to watch")
+			}
+		}
 	}
 	if v.Title != nil {
 		next.Name = strings.TrimSpace(*v.Title)
@@ -306,6 +349,8 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 		} else {
 			lines = append(lines, "If HCB is offline: Skip the missed reminder.")
 		}
+	} else if next.AttentionDigest {
+		lines = append(lines, "Delivery: This chat’s Hot Cross Buns updates.", "Sources: Local reviews, unread updates, due work and blockers. Empty digests stay quiet. No model calls or account reads.")
 	} else {
 		lines = append(lines, "Prompt: "+next.Objective, "Workspace: "+next.SourcePath, "Missed runs: "+missedCheckLabel(next.Missed), fmt.Sprintf("Limits: Up to %d work steps per run. Existing task budgets, accounts and permissions stay in force.", next.MaxSteps))
 		upcoming, _ := next.Upcoming(now, 3)
@@ -314,6 +359,13 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 			lines = append(lines, fmt.Sprintf("Upcoming %d: %s", i+1, at.In(location).Format("Mon Jan 2, 2006 at 3:04 PM MST")))
 		}
 		lines = append(lines, accessLines...)
+		if next.AccountTrigger != nil {
+			target, _ := json.Marshal(next.AccountTrigger)
+			lines = append(lines, "Account trigger: "+string(target), "The scheduler checks this exact source. Unchanged observations stay quiet. Any resulting external action needs foreground review.")
+		}
+		if next.WatchURL != "" {
+			lines = append(lines, "Web page: "+next.WatchURL, "Hot Cross Buns checks this page on the saved schedule. Identical captures stay quiet without a model call.")
+		}
 		modelLabel := strings.Trim(next.Provider+"/"+next.Model, "/")
 		if modelLabel == "" {
 			modelLabel = "Profile default"
