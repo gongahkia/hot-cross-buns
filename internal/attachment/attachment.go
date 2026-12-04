@@ -358,6 +358,11 @@ func supportedImageMediaType(mediaType string) bool {
 	}
 }
 
+// ExtractDOCXText returns bounded text from an already authorized document.
+func ExtractDOCXText(contents []byte, maxBytes int) (string, error) {
+	return extractDOCX(contents, maxBytes)
+}
+
 func extractDOCX(contents []byte, maxBytes int) (string, error) {
 	entry, err := zipEntry(contents, "word/document.xml", maxBytes)
 	if err != nil {

@@ -101,6 +101,26 @@ func (s *Store) lock() (func(), error) {
 	}
 	return func() { _ = filelock.Unlock(f); _ = f.Close(); _ = root.Close(); s.mu.Unlock() }, nil
 }
+
+// mutationLock serializes HCB's version check and replacement across tasks
+// and Work processes. The earlier human approval does not hold this lock.
+func (s *Store) mutationLock() (func(), error) {
+	root, err := os.OpenRoot(s.directory)
+	if err != nil {
+		return nil, err
+	}
+	file, err := filelock.OpenRootFile(root, ".mutation.lock", os.O_CREATE|os.O_RDWR, 0600)
+	root.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := filelock.Lock(file, filelock.Exclusive); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return func() { _ = filelock.Unlock(file); _ = file.Close() }, nil
+}
+
 func (s *Store) load() (Policy, error) {
 	root, err := os.OpenRoot(s.directory)
 	if err != nil {

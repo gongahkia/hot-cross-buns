@@ -114,7 +114,7 @@ func configuredWorkService(provider, modelName, stateDir string, request *workru
 		return workrun.Service{}, err
 	}
 	executor.WorkerModels = configuredWorkWorkers(settingsStore, stateDir, request.Provider, backend,
-		request.ScheduledJobID != "" || request.DesktopSession != "" || len(request.Images) > 0)
+		request.ScheduledJobID != "" || request.DesktopSession != "")
 	request.FilesystemProtected = []string{filepath.Dir(settingsStore.Path())}
 	if request.ForegroundApp {
 		executor.App = hotCrossBunsAppController{stateDir: stateDir, settings: settingsStore, request: request}
@@ -183,7 +183,18 @@ func configuredWorkWorkers(store config.Store, stateDir, selected string, fallba
 	if err != nil {
 		return workers
 	}
+	var processing string
 	for _, choice := range choices {
+		if choice.Provider+"/"+choice.Model == selected {
+			processing = choice.Processing
+			break
+		}
+	}
+	localOnly := processing == "local" || processing == "local_endpoint"
+	for _, choice := range choices {
+		if localOnly && choice.Processing != "local" && choice.Processing != "local_endpoint" {
+			continue
+		}
 		id := choice.Provider + "/" + choice.Model
 		if id == selected || choice.Unavailable != "" {
 			continue

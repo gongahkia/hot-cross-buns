@@ -33,11 +33,13 @@ const (
 var office = map[string]bool{".xlsx": true, ".docx": true}
 
 type Revision struct {
-	SHA256 string `json:"sha256"`
-	Data   []byte `json:"data"`
+	FileSHA256 string `json:"file_sha256,omitempty"`
+	SHA256     string `json:"sha256"`
+	Data       []byte `json:"data"`
 }
 
 type Change struct {
+	Line   int       `json:"start_line,omitempty"`
 	Path   string    `json:"path"`
 	Before *Revision `json:"before"`
 	After  *Revision `json:"after"`
@@ -52,17 +54,18 @@ type Command struct {
 }
 
 type record struct {
-	ID      string   `json:"id"`
-	Run     string   `json:"run"`
-	Agent   string   `json:"agent"`
-	Scope   string   `json:"scope"`
-	Kind    string   `json:"kind"`
-	Path    string   `json:"path,omitempty"`
-	State   string   `json:"state"`
-	Changes []Change `json:"changes,omitempty"`
-	Omitted bool     `json:"omitted,omitempty"`
-	Command *Command `json:"command,omitempty"`
-	Error   string   `json:"error,omitempty"`
+	Intent  *FileIntent `json:"file_intent,omitempty"`
+	ID      string      `json:"id"`
+	Run     string      `json:"run"`
+	Agent   string      `json:"agent"`
+	Scope   string      `json:"scope"`
+	Kind    string      `json:"kind"`
+	Path    string      `json:"path,omitempty"`
+	State   string      `json:"state"`
+	Changes []Change    `json:"changes,omitempty"`
+	Omitted bool        `json:"omitted,omitempty"`
+	Command *Command    `json:"command,omitempty"`
+	Error   string      `json:"error,omitempty"`
 }
 
 type resource struct {
@@ -175,10 +178,10 @@ func (op *Operation) Finish(ctx context.Context, changes []Change, command *Comm
 	op.save()
 }
 
-func (op *Operation) save() {
+func (op *Operation) save() error {
 	data, err := json.Marshal(op.record)
 	if err != nil {
-		return
+		return err
 	}
 	if len(data) > maxRecord && len(op.record.Changes) > 0 {
 		op.record.Changes, op.record.Omitted = nil, true
@@ -186,8 +189,8 @@ func (op *Operation) save() {
 	}
 	if err == nil {
 		// Presentation is best effort. An unavailable journal must never retry a mutation.
-		if op.owner.root.WriteRegularFileAtomic(op.record.ID+".json", data, maxRecord) != nil {
-			return
+		if err := op.owner.root.WriteRegularFileAtomic(op.record.ID+".json", data, maxRecord); err != nil {
+			return err
 		}
 		metadata := op.record
 		metadata.Changes = nil
@@ -200,10 +203,10 @@ func (op *Operation) save() {
 		for _, change := range op.record.Changes {
 			item := resource{Path: change.Path}
 			if change.Before != nil {
-				item.Before = change.Before.SHA256
+				item.Before = change.Before.fileHash()
 			}
 			if change.After != nil {
-				item.After = change.After.SHA256
+				item.After = change.After.fileHash()
 			}
 			resources = append(resources, item)
 		}
@@ -215,6 +218,7 @@ func (op *Operation) save() {
 			_ = op.owner.root.WriteRegularFileAtomic(op.record.ID+".index.json", index, maxRecord)
 		}
 	}
+	return err
 }
 
 var recordName = regexp.MustCompile(`^[0-9]{20}-[a-f0-9]{16}\.json$`)

@@ -22,6 +22,7 @@ import (
 )
 
 type Span struct {
+	ContextTrim        *agent.ContextTrim        `json:"context_trim,omitempty"`
 	Timing             *agent.ModelTiming        `json:"timing,omitempty"`
 	Retry              *agent.RetryDiagnostic    `json:"retry,omitempty"`
 	Failure            *agent.FailureDiagnostic  `json:"failure,omitempty"`
@@ -153,6 +154,7 @@ func (t *Trace) Record(event agent.Event) {
 		t.open[key] = len(t.Spans)
 	}
 	t.Spans = append(t.Spans, Span{ID: ID(fmt.Sprintf("%s/%d", t.ID, len(t.Spans)), 16), Parent: parent, Name: name,
+		ContextTrim:        event.ContextTrim,
 		ProviderDiagnostic: event.ProviderDiagnostic, Failure: event.Failure, Timing: event.Timing, Retry: event.Retry, Usage: event.Usage,
 		Start: event.At, End: event.At, Task: event.TaskID, Step: event.Step, Attempt: event.Attempt, Outcome: event.Outcome})
 }

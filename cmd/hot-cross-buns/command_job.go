@@ -428,12 +428,12 @@ func manageJob(command, id string, arguments []string, out io.Writer) error {
 			return err
 		}
 		attempt = executeJob(definition, attempt, stateDir, false)
-		if err := store.Record(attempt); err != nil {
-			return err
+		entry, inboxErr := recordAndProjectJobUpdate(stateDir, store, definition, attempt)
+		if inboxErr != nil {
+			return inboxErr
 		}
-		entry, inboxErr := recordJobInbox(stateDir, definition, attempt)
 		settings, settingsErr := loadSettings()
-		if inboxErr == nil && settingsErr == nil && settings.Notifications.Desktop && entry.ID != "" && goalAllowsDesktopNotification(stateDir, definition.GoalID, time.Now(), entry.Urgent) {
+		if settingsErr == nil && settings.Notifications.Desktop && entry.ID != "" && goalAllowsDesktopNotification(stateDir, definition.GoalID, time.Now(), entry.Urgent) {
 			_ = sendJobNotification(context.Background(), stateDir, entry.ID, time.Now(), desktopNotification)
 		}
 		encoder := json.NewEncoder(out)
@@ -979,6 +979,7 @@ func runJobSupervisor(arguments []string, out io.Writer) error {
 			_, _ = recordJobInbox(stateDir, definition, attempt)
 		}
 	}
+	_ = projectPendingJobUpdates(stateDir, store)
 	tokenBytes := make([]byte, 32)
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return err
@@ -1128,9 +1129,11 @@ func runDueJobsContextWith(ctx context.Context, store jobs.Store, stateDir strin
 		return
 	}
 	defer release()
+	_ = projectPendingJobUpdates(stateDir, store)
 	if notify {
 		retryJobNotifications(ctx, stateDir, now, desktopNotification)
 	}
+	_ = projectPendingJobUpdates(stateDir, store)
 	definitions, err := store.List()
 	if err != nil {
 		return
@@ -1161,10 +1164,7 @@ func runDueJobsContextWith(ctx context.Context, store jobs.Store, stateDir strin
 			continue
 		}
 		attempt = executeJobContextWith(ctx, claimed, attempt, stateDir, false, execute)
-		if err := store.Record(attempt); err != nil {
-			continue
-		}
-		entry, err := recordJobInbox(stateDir, claimed, attempt)
+		entry, err := recordAndProjectJobUpdate(stateDir, store, claimed, attempt)
 		if err == nil && notify && entry.ID != "" && goalAllowsDesktopNotification(stateDir, claimed.GoalID, now, entry.Urgent) {
 			_ = sendJobNotification(ctx, stateDir, entry.ID, time.Now(), desktopNotification)
 		}
@@ -1199,7 +1199,8 @@ func recordJobInbox(stateDir string, definition jobs.Definition, attempt jobs.At
 			return inbox.Entry{}, err
 		}
 		for _, previous := range history {
-			if previous.ID == attempt.ID || previous.Status == "running" || previous.Status == "unchanged" {
+			if previous.ID == attempt.ID || previous.Status == "running" || previous.Status == "unchanged" ||
+				!attempt.StartedAt.IsZero() && previous.StartedAt.After(attempt.StartedAt) {
 				continue
 			}
 			if previous.Status == "completed" && previous.NotificationPolicySHA256 != "" && previous.NotificationPolicySHA256 == attempt.NotificationPolicySHA256 && previous.ResultSHA256 == attempt.ResultSHA256 {

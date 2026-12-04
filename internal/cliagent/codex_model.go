@@ -116,7 +116,7 @@ func (m CodexModel) Complete(ctx context.Context, request agent.TurnRequest) (ag
 		}
 		system += `
 HCB executes the tools listed below under its own permissions. Codex's read-only sandbox and code-mode settings apply only to Codex's built-in actions. An HCB tool request is a JSON response for HCB to execute, so Codex's local tool restrictions do not prevent making that request.
-For a requested live file edit, use the HCB filesystem tool. If it is missing and discover_tools is listed, request discover_tools for filesystem and wait for HCB to expose it. Use the same discovery process for other missing HCB tools.
+For a requested live file edit, use the HCB filesystem tool. If it is missing and discover_tools is listed, request discover_tools for filesystem and wait for HCB to expose it. Use the same discovery process for other missing HCB tools. For small changes, prefer filesystem find or read_lines and edit; use the format-specific cell and DOCX edits for those formats. The replacement argument is ordinary JSON and file_content is null for those targeted operations.
 Return tool requests in calls with the exact tool name and a string containing its JSON arguments object. For a filesystem write, put the exact UTF-8 text in the outer file_content field and omit content from arguments_json. HCB inserts file_content as the content argument. Set file_content to null for every other call.
 When you need approval, return the HCB tool call so the host can open its review. An answer in text cannot open an approval. Do not say an approval is pending or an action ran unless the history contains the corresponding HCB result. For a requested action, emit the next available tool call instead of narrating what you plan to do. Return the plain answer in text and an empty calls array when finished.
 Available HCB tools:
@@ -250,6 +250,9 @@ func decodeCodexToolResponse(turn agent.Turn, tools []agent.ToolDefinition) (age
 			}
 		}
 		calls = append(calls, agent.ToolCall{ID: nativeUUID() + "-" + strconv.Itoa(index), Name: requested.Name, Arguments: arguments})
+	}
+	if strings.TrimSpace(parsed.Text) == "" && len(calls) == 0 {
+		return turn, agent.EmptyModelOutput{Reason: "stop"}
 	}
 	turn.Text, turn.ToolCalls = parsed.Text, calls
 	return turn, nil

@@ -21,6 +21,12 @@ type Result struct {
 	SHA256    string  `json:"sha256,omitempty"`
 	Entries   []Entry `json:"entries,omitempty"`
 	Truncated bool    `json:"truncated,omitempty"`
+	StartLine int     `json:"start_line,omitempty"`
+	Lines     []Match `json:"matches,omitempty"`
+	Previous  string  `json:"previous_sha256,omitempty"`
+	Verified  bool    `json:"verified,omitempty"`
+	Recovery  string  `json:"recovery,omitempty"`
+	Change    *Change `json:"change,omitempty"`
 }
 type Entry struct {
 	Name      string `json:"name"`
@@ -102,13 +108,18 @@ func (t *Task) Execute(ctx context.Context, operation, path, content, expected, 
 
 type MutationObservation struct {
 	Started   func()
+	Prepared  func(path, before, intended string) error
 	Committed func(path string, before, after []byte)
 }
 
 func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, expected, access, reason string, observe MutationObservation) (Result, error) {
-	var original []byte
-	write := operation == "write" || operation == "mkdir" || operation == "delete"
-	if operation != "read" && operation != "list" && operation != "write" && operation != "mkdir" && operation != "delete" && operation != "request_access" {
+	return t.ExecuteFile(ctx, operation, path, content, expected, access, reason, FileOptions{}, observe)
+}
+
+func (t *Task) ExecuteFile(ctx context.Context, operation, path, content, expected, access, reason string, options FileOptions, observe MutationObservation) (Result, error) {
+	var original, replacement []byte
+	write := IsMutation(operation)
+	if !IsRead(operation) && !write && operation != "request_access" {
 		return Result{}, errors.New("unknown filesystem operation")
 	}
 	if operation != "request_access" {
@@ -123,6 +134,9 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 	if operation != "write" && content != "" {
 		return Result{}, errors.New("only write accepts content")
 	}
+	if err := options.validate(operation); err != nil {
+		return Result{}, err
+	}
 	target, err := t.Access(ctx, path, access, operation, reason)
 	if err != nil {
 		return Result{}, err
@@ -130,6 +144,13 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 	out := Result{Path: target, Operation: operation}
 	if operation == "request_access" {
 		return out, nil
+	}
+	if write {
+		release, err := t.store.mutationLock()
+		if err != nil {
+			return out, err
+		}
+		defer release()
 	}
 	root, rel, err := t.open(target)
 	if err != nil {
@@ -143,15 +164,17 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 		observe.Started()
 	}
 	switch operation {
-	case "read":
+	case "read", "read_lines", "find", "read_cell", "read_document", "file_version":
 		data, _, err := read(root, rel)
+		if operation == "file_version" && errors.Is(err, os.ErrNotExist) {
+			break
+		}
 		if err != nil {
 			return out, err
 		}
-		if !utf8.Valid(data) || strings.IndexByte(string(data), 0) >= 0 {
-			return out, errors.New("file is not UTF-8 text")
+		if err := inspectFile(&out, data, options); err != nil {
+			return out, err
 		}
-		out.Text = string(data)
 		out.SHA256 = hash(data)
 	case "list":
 		if info, err := root.Lstat(rel); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -174,11 +197,11 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 		for _, e := range entries {
 			out.Entries = append(out.Entries, Entry{Name: e.Name(), Directory: e.IsDir(), Symlink: e.Type()&os.ModeSymlink != 0})
 		}
-	case "write":
+	case "write", "edit", "edit_cell", "edit_document":
 		mode := os.FileMode(0600)
 		before, statErr := root.Lstat(rel)
 		if errors.Is(statErr, os.ErrNotExist) {
-			if expected != "" {
+			if expected != "" || operation != "write" {
 				return out, errors.New("file no longer exists")
 			}
 		} else if statErr != nil {
@@ -194,6 +217,15 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 			original = data
 			mode = info.Mode().Perm()
 		}
+		if operation == "write" {
+			replacement = []byte(content)
+		} else {
+			replacement, out.Change, err = replaceFile(target, operation, original, options)
+			if err != nil {
+				return out, err
+			}
+		}
+		out.Previous = expected
 		token := make([]byte, 16)
 		if _, err := rand.Read(token); err != nil {
 			return out, err
@@ -204,7 +236,7 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 			return out, err
 		}
 		defer root.Remove(temporary)
-		_, writeErr := file.WriteString(content)
+		_, writeErr := file.Write(replacement)
 		syncErr := file.Sync()
 		closeErr := file.Close()
 		if err = errors.Join(writeErr, syncErr, closeErr); err != nil {
@@ -216,6 +248,12 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 		if err = ctx.Err(); err != nil {
 			return out, err
 		}
+		out.SHA256 = hash(replacement)
+		if observe.Prepared != nil {
+			if err := observe.Prepared(target, expected, out.SHA256); err != nil {
+				return out, err
+			}
+		}
 		current, nowErr := root.Lstat(rel)
 		if statErr == nil {
 			data, _, err := read(root, rel)
@@ -225,6 +263,12 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 		} else if !errors.Is(nowErr, os.ErrNotExist) {
 			return out, errors.New("a file appeared at the create target; inspect again")
 		}
+		if err := t.Check(); err != nil {
+			return out, err
+		}
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
 		if statErr != nil {
 			err = root.Link(temporary, rel)
 		} else {
@@ -233,7 +277,11 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 		if err != nil {
 			return out, err
 		}
-		out.SHA256 = hash([]byte(content))
+		committed, _, err := read(root, rel)
+		if err != nil || hash(committed) != out.SHA256 {
+			return out, errors.New("replacement was dispatched but its current contents could not be verified; inspect before retrying")
+		}
+		out.Verified = true
 	case "mkdir":
 		if err = t.Check(); err != nil {
 			return out, err
@@ -283,8 +331,8 @@ func (t *Task) ExecuteObserved(ctx context.Context, operation, path, content, ex
 	}
 	if observe.Committed != nil {
 		switch {
-		case operation == "write":
-			observe.Committed(target, original, []byte(content))
+		case replacement != nil:
+			observe.Committed(target, original, replacement)
 		case operation == "delete" && original != nil:
 			observe.Committed(target, original, nil)
 		}

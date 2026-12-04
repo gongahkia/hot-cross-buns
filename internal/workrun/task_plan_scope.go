@@ -144,14 +144,14 @@ func planToolEffects(tool agent.Tool, call agent.ToolCall) ([]string, error) {
 			return nil, errors.New("invalid filesystem scope")
 		}
 		switch args.Operation {
-		case "read", "list":
+		case "read", "list", "read_lines", "find", "read_cell", "read_document", "reconcile_edit":
 			return []string{"read"}, nil
 		case "request_access":
 			if args.Access != "write" {
 				return []string{"read"}, nil
 			}
 			return []string{"filesystem"}, nil
-		case "write", "mkdir", "delete":
+		case "write", "mkdir", "delete", "edit", "edit_cell", "edit_document":
 			return []string{"filesystem"}, nil
 		default:
 			return nil, errors.New("unknown filesystem operation")

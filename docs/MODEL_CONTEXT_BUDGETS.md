@@ -73,6 +73,24 @@ shortened historical excerpts are labeled. Exclusions, withdrawal screening and
 source validity checks remain authoritative. Unprofiled internal test/adaptor
 callers retain the earlier bounded compatibility policy.
 
+Before estimating a Work turn, HCB shortens duplicate live filesystem reads
+and replaces superseded file text with a small verified change when it can.
+The model still sees the path, version hashes, write receipt, and latest full
+text. Once a matching readback is present, replay also omits the duplicate
+write payload from the prompt. Private revision history keeps the original
+tool calls and results. A `context_trimmed` event in the local Work trace gives
+the number of entries shortened and the estimated input before and after this
+step. The Work manifest includes provider usage for the run, including summary
+calls and retries when reported.
+
+Live Work can use bounded `find`, `read_lines`, `read_cell`, and
+`read_document` observations. A general `read` of a large file returns an
+opening excerpt and the complete file's version hash. `edit`, `edit_cell`,
+and `edit_document` apply an exact versioned change and verify its saved
+bytes without sending the rest of the file to the worker. The retained file
+reference can resolve a later “that file” edit within the same Work
+conversation. Live access is checked again before reading or writing.
+
 Task continuations and active tool loops use the same window policy. Compaction
 chooses complete interactions instead of a fixed last-12-message tail. It keeps
 the current task and latest complete interaction, preserves tool-call/result

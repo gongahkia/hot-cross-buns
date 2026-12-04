@@ -148,7 +148,11 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		if request.Resume && retained == "" {
 			retained = e.WorkerModels[0].Provider
 		}
-		worker, err := chooseWorkWorker(ctx, e.Model, e.WorkerModels, request.Objective, retained)
+		var originalMetadata []attachment.OriginalMetadata
+		if e.DeferredTools && len(e.Policies) == 0 {
+			originalMetadata = selectedInputs.Files()
+		}
+		worker, err := chooseWorkWorker(ctx, e.Model, e.WorkerModels, request, retained, originalMetadata)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -333,6 +337,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		return Outcome{}, err
 	}
 	var parent worksession.Revision
+	var retainedFiles liveFileReferences
 	var initial []agent.Message
 	refreshProject := request.RefreshSource
 	var conversation worksession.Conversation
@@ -367,7 +372,11 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 				return Outcome{}, err
 			}
 			initial = scopedPlanReplay(initial, request.reviewedPlan)
-			if request.FollowLiveFileEdit && slices.ContainsFunc(initial, isLiveFileResult) {
+			retainedFiles = liveFilesFromRevision(parent)
+			if request.FollowLiveFileEdit && len(retainedFiles.refs) > 0 {
+				if retainedFiles.multiple || len(retainedFiles.refs) != 1 {
+					return Outcome{}, errors.New("more than one live file could be the target; tell me which file to edit")
+				}
 				request.RequireLiveFileResult = true
 			}
 		}
@@ -405,6 +414,9 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	}
 	if err != nil {
 		return Outcome{}, err
+	}
+	if request.FollowLiveFileEdit && len(retainedFiles.refs) == 0 {
+		return Outcome{}, errors.New("tell me which file to edit so I can open its current version")
 	}
 
 	if request.Resume && savedWork.Project != nil {
@@ -759,12 +771,18 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	events := make([]agent.Event, 0, 32)
 	var knowledgeEvidenceErr error
 	var recovery failureRecovery
+	var liveEdit liveFileEditProgress
+	var liveFiles liveFileReferences
 	emit := func(event agent.Event) {
 		if request.ForegroundApp && event.Kind == agent.EventToolFinished {
 			recovery.observeTool(event)
 		}
 		eventMu.Lock()
 		defer eventMu.Unlock()
+		liveFiles.observe(event)
+		if request.RequireLiveFileResult {
+			liveEdit.observe(event)
+		}
 		trace.Record(event)
 		activity.Record(event)
 		if inspection != nil {
@@ -992,6 +1010,20 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		}
 	}
 
+	var browserRecovery tools.BrowserRecovery
+	if request.BrowserSession != "" {
+		prior := check
+		check = func(messages []agent.Message) error {
+			if err := browserRecovery.Check(); err != nil {
+				return err
+			}
+			if prior != nil {
+				return prior(messages)
+			}
+			return nil
+		}
+	}
+
 	desktopNeedsVerification := false
 	if accessibilityDesktop {
 		previousCheck := check
@@ -1115,6 +1147,14 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	}
 	originalBeforeTool := beforeTool
 	beforeTool = func(ctx context.Context, call agent.ToolCall) error {
+		if err := browserRecovery.Before(call); err != nil {
+			return err
+		}
+		if request.FollowLiveFileEdit && len(retainedFiles.refs) == 1 {
+			if err := retainedFiles.checkEdit(call); err != nil {
+				return err
+			}
+		}
 		if request.ForegroundApp {
 			arguments, err := activityArguments(call.Arguments)
 			if err != nil {
@@ -1164,6 +1204,9 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	} else {
 		system, initialTools = workBootstrap(request, initial, surface, agent.ContextFor(e.Model), e.DeferredTools, knowledgeStatus.prompt())
 	}
+	if request.FollowLiveFileEdit && len(retainedFiles.refs) == 1 {
+		system += retainedFiles.prompt()
+	}
 	readOnlyAttempt := true
 	runOptions := agent.RunOptions{
 		Policies:        e.Policies,
@@ -1181,6 +1224,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		},
 		BeforeTool: beforeTool,
 		AfterTool: func(_ context.Context, call agent.ToolCall, _ agent.ToolResult, toolErr error) error {
+			browserRecovery.After(call, toolErr)
 			if canResume {
 				boundary.observe(call)
 			}
@@ -1212,6 +1256,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 			return nil
 		},
 		InitialMessages:       initial,
+		ProjectHistory:        projectFilesystemHistory,
 		WorkFeedback:          func() string { return trace.WorkDiagnostics().Feedback() },
 		Task:                  request.Objective,
 		Images:                request.Images,
@@ -1224,7 +1269,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		MalformedCallFallback: malformedCallFallback,
 	}
 	if request.RequireLiveFileResult {
-		runOptions.CompletionCheck = requireLiveFileResult(request.Objective, runOptions.CompletionCheck)
+		runOptions.CompletionCheck = liveEdit.completion(runOptions.CompletionCheck)
 	}
 	finishPreparation(nil)
 	finishPreparation = nil
@@ -1366,13 +1411,16 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	for _, document := range request.Attachments {
 		inputNames = append(inputNames, document.Name)
 	}
+	if !liveFiles.touched {
+		liveFiles = retainedFiles
+	}
 	if _, err := sessions.AddRevision(conversation.ID, worksession.Revision{
 		InputIDs:     append([]string(nil), request.InputIDs...),
 		InputNames:   inputNames,
 		Activity:     outcome.Activity,
 		AcceptedCode: integration.accepted,
 		Project:      request.Project,
-		Replay:       &worksession.ReplayState{ArchivedMessages: archived, Version: 1, Provider: request.Provider, Messages: replay, KnowledgeRefs: retainedRefs, KnowledgeOverflow: retainedOverflow || refOverflow || priorOverflow, Configuration: configuration, CompactionVersion: 1, Summary: summary},
+		Replay:       &worksession.ReplayState{LiveFilesTracked: true, LiveFiles: liveFiles.refs, LiveFilesMultiple: liveFiles.multiple, ArchivedMessages: archived, Version: 1, Provider: request.Provider, Messages: replay, KnowledgeRefs: retainedRefs, KnowledgeOverflow: retainedOverflow || refOverflow || priorOverflow, Configuration: configuration, CompactionVersion: 1, Summary: summary},
 		ID:           request.RunID, ParentRevisionID: request.ParentRevisionID, SnapshotID: sourceSnapshot.ID,
 		Objective: request.Objective, ReplyToUpdateID: request.ReplyToUpdateID, BundlePath: work.Path, Status: string(manifest.Status), FinalText: result.FinalText, CreatedAt: now(),
 	}); err != nil {

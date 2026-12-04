@@ -25,6 +25,13 @@ applies the configured missed-run policy after a restart. It does not run when
 the machine is off. Reinstall a per-user service when the executable path
 changes.
 
+A scheduled attempt retains its pending inbox publication before sealing its
+result. The supervisor can publish that same update after restart using the
+original attempt identity. Quiet results still stay quiet. An explicit reply
+to a delivered update uses its retained execution revision, even when a
+later check has already run. The update supplies context under the current
+chat's permissions.
+
 ## Account triggers and attention in chat
 
 - Ask HCB to follow a selected Gmail thread until a named sender replies, or

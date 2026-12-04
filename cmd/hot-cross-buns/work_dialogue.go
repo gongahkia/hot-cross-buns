@@ -183,6 +183,9 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 			}
 			return workrun.ConversationDecision{Kind: "clarify", Text: "Open an available chat with a model selected before using the shared browser or app."}, nil
 		}
+		if input.RunOptions.ReplyToUpdateID != "" && request.CanWork && !request.PlanFirst {
+			return workrun.ConversationDecision{Kind: "work"}, nil
+		}
 		if input.RunOptions.ReplyToUpdateID == "" && request.RoutesToCalculation() {
 			return workrun.ConversationDecision{Kind: "work"}, nil
 		}

@@ -164,20 +164,30 @@ func TestCompactWorkCanEditAndReadBackALiveFile(t *testing.T) {
 }
 
 func TestLiveFileCompletionReportsActualToolFailure(t *testing.T) {
-	const objective = "Edit the live file in place."
-	check := requireLiveFileResult(objective, nil)
-	messages := []agent.Message{
-		{Role: agent.RoleUser, Content: objective},
-		{Role: agent.RoleTool, ToolName: "filesystem", Content: `{"ok":false,"error":"write access was declined"}`},
-	}
+	var live liveFileEditProgress
+	check := live.completion(nil)
+	event := agent.Event{Kind: agent.EventToolFinished, ToolCall: &agent.ToolCall{Name: "filesystem"}, ToolResult: `{"ok":false,"error":"write access was declined"}`}
+	live.observe(event)
 	var rejected agent.CompletionRejected
-	if err := check(messages); !errors.As(err, &rejected) || rejected.Reason != "write access was declined" {
+	if err := check(nil); !errors.As(err, &rejected) || rejected.Reason != "write access was declined" {
 		t.Fatalf("expected a terminal write failure, got %v", err)
 	}
-	messages[1].Content = `{"ok":false,"error":"existing file needs the exact SHA-256 from a fresh read; file was not changed"}`
+	event.ToolResult = `{"ok":false,"error":"existing file needs the exact SHA-256 from a fresh read; file was not changed"}`
+	live.observe(event)
 	var retry agent.ToolResultRequired
-	if err := check(messages); !errors.As(err, &retry) || retry.Name != "filesystem" || !strings.Contains(retry.Reason, "last_read") {
+	if err := check(nil); !errors.As(err, &retry) || retry.Name != "filesystem" || !strings.Contains(retry.Reason, "last_read") {
 		t.Fatalf("expected a fresh version retry, got %v", err)
+	}
+	event.ToolResult = `{"ok":true,"result":{"operation":"write","sha256":"new"}}`
+	live.observe(event)
+	event.ToolResult = `{"ok":true,"result":{"operation":"read","sha256":"new"}}`
+	live.observe(event)
+	if err := check(nil); err != nil {
+		t.Fatalf("committed write should count after compaction removes it from the prompt: %v", err)
+	}
+	var next liveFileEditProgress
+	if err := next.completion(nil)(nil); !errors.As(err, &retry) {
+		t.Fatalf("a later task cannot reuse the previous write to complete: %v", err)
 	}
 }
 

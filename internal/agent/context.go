@@ -202,6 +202,52 @@ func (m *contextModel) ComputerUse() (ComputerUse, bool) {
 
 const compactedContextPrefix = "Hot Cross Buns compacted context from earlier turns:\n"
 
+// HistoryProjection can shorten tool history for model input. A non-nil
+// result must preserve message order and count and leave user messages intact.
+type HistoryProjection func([]Message) ([]Message, int)
+
+type ContextTrim struct {
+	Entries              int `json:"entries"`
+	EstimatedInputBefore int `json:"estimated_input_before"`
+	EstimatedInputAfter  int `json:"estimated_input_after"`
+}
+
+type PreparedContext struct {
+	Prompt   TurnRequest
+	Retained TurnRequest
+	Summary  string
+	Trim     *ContextTrim
+}
+
+// PrepareContext applies a prompt-only projection before checking the budget
+// or calling a summarizer. Checkpoints and replay keep the original content.
+func PrepareContext(ctx context.Context, model Model, request TurnRequest, task string, project HistoryProjection, onStart func()) (PreparedContext, error) {
+	prompt := request
+	var trim *ContextTrim
+	if project != nil {
+		if messages, entries := project(request.Messages); entries > 0 {
+			prompt.Messages = messages
+			policy := ContextFor(model)
+			trim = &ContextTrim{Entries: entries, EstimatedInputBefore: policy.RequestTokens(request), EstimatedInputAfter: policy.RequestTokens(prompt)}
+		}
+	}
+	prompt, summary, err := CompactContext(ctx, model, prompt, task, onStart)
+	prepared := PreparedContext{Prompt: prompt, Retained: request, Summary: summary, Trim: trim}
+	if err != nil || summary == "" {
+		return prepared, err
+	}
+	prepared.Retained = prompt
+	if trim != nil {
+		split := len(prompt.ArchivedMessages)
+		prepared.Retained.ArchivedMessages = cloneMessages(request.Messages[:split])
+		prepared.Retained.Messages = append([]Message(nil), prompt.Messages...)
+		tail := request.Messages[split:]
+		copy(prepared.Retained.Messages[len(prompt.Messages)-len(tail):], tail)
+	}
+	prepared.Prompt.ArchivedMessages = nil
+	return prepared, nil
+}
+
 // CompactContext chooses complete user turns. An assistant tool call and its
 // results cannot straddle the summary boundary. The current user turn is kept.
 func CompactContext(ctx context.Context, model Model, r TurnRequest, task string, onStart func()) (TurnRequest, string, error) {

@@ -88,16 +88,22 @@ export async function agentChanges(host, { id, path, format, page, children, sou
   if (!change) throw unavailable('There is no committed revision for that file.');
   const start = revision(change.before), end = revision(change.after);
   const extension = extname(path).toLowerCase();
+  const hashes = {
+    before: change.before?.file_sha256 || change.before?.sha256,
+    after: change.after?.file_sha256 || change.after?.sha256,
+  };
   if (format === 'file') {
-    return {
-      ...fileEditViews(path, start, end, page),
-      before: change.before?.sha256,
-      after: change.after?.sha256,
-    };
+    const views = fileEditViews(path, start, end, page);
+    if (change.start_line) {
+      for (const view of [views.original, views.result]) {
+        view.note = 'Recorded excerpt starting at line ' + change.start_line;
+      }
+    }
+    return { ...views, ...hashes };
   }
   if (extension === '.xlsx') {
     const sheets = bytes => bytes ? inspectOffice("xlsx", bytes, { changeMetadata: true }).sheets : [];
-    return { kind: 'workbook', ...workbookChanges(sheets(start), sheets(end)), before: change.before?.sha256, after: change.after?.sha256 };
+    return { kind: 'workbook', ...workbookChanges(sheets(start), sheets(end)), ...hashes };
   }
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   const text = bytes => {
@@ -110,7 +116,7 @@ export async function agentChanges(host, { id, path, format, page, children, sou
     return decoder.decode(bytes);
   };
   return { kind: 'text', oldText: text(start), newText: text(end), extracted: extension === '.docx',
-    before: change.before?.sha256, after: change.after?.sha256 };
+    ...hashes };
 }
 
 function fileEditViews(path, start, end, page = 1) {
@@ -142,6 +148,6 @@ function revision(value) {
   if (!value) return null;
   if (typeof value.data !== 'string' || !/^[a-f0-9]{64}$/.test(value.sha256)) throw unavailable('This revision could not be verified.');
   const data = Buffer.from(value.data, 'base64');
-  if (fingerprint(data) !== value.sha256) throw unavailable('This revision could not be verified.');
+  if (fingerprint(data) !== value.sha256 || value.file_sha256 && !/^[a-f0-9]{64}$/.test(value.file_sha256)) throw unavailable('This revision could not be verified.');
   return data;
 }

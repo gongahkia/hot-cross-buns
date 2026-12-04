@@ -7,6 +7,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/inbox"
 	"github.com/gongahkia/hot-cross-buns/internal/workhistory"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
+	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 )
 
 // Reload authoritative records at execution, including queued/recovered replies.
@@ -47,6 +48,8 @@ func applyUpdateContext(stateDir string, request *workrun.Request) error {
 		JobID                   string   `json:"job_id,omitempty"`
 		GoalID                  string   `json:"goal_id,omitempty"`
 		ExecutionConversationID string   `json:"execution_conversation_id,omitempty"`
+		ExecutionRevisionID     string   `json:"execution_revision_id,omitempty"`
+		ExecutionResult         string   `json:"execution_result,omitempty"`
 		Title                   string   `json:"title"`
 		Summary                 string   `json:"summary"`
 		Status                  string   `json:"status"`
@@ -56,7 +59,20 @@ func applyUpdateContext(stateDir string, request *workrun.Request) error {
 		if request.ReplyToUpdateID == "" && !entry.ResolvedAt.IsZero() {
 			continue
 		}
-		refs = append(refs, reference{entry.NextStep, entry.Evidence, entry.ID, entry.JobID, entry.GoalID, entry.ConversationID, entry.Title, entry.Summary, entry.Status})
+		ref := reference{NextStep: entry.NextStep, Evidence: entry.Evidence, ID: entry.ID, JobID: entry.JobID, GoalID: entry.GoalID,
+			ExecutionConversationID: entry.ConversationID, ExecutionRevisionID: entry.RevisionID, Title: entry.Title, Summary: entry.Summary, Status: entry.Status}
+		if entry.ID == request.ReplyToUpdateID && entry.ConversationID != "" && entry.RevisionID != "" {
+			sessions, err := worksession.Open(stateDir)
+			if err != nil {
+				return err
+			}
+			if revision, err := sessions.LoadRevision(entry.ConversationID, entry.RevisionID); err == nil {
+				ref.ExecutionResult = boundedUpdateReference(revision.FinalText, 2048)
+			} else {
+				ref.ExecutionResult = "The original execution revision is unavailable. Use the retained update and disclose missing evidence if it matters."
+			}
+		}
+		refs = append(refs, ref)
 		request.ContextRefs = append(request.ContextRefs, entry.ID)
 		request.ContextItems = append(request.ContextItems, workhistory.ContextItem{ID: entry.ID, Kind: "update", Title: entry.Title, Excerpt: boundedContextExcerpt(entry.Summary), Scope: "conversation", Source: entry.JobID, UpdatedAt: entry.CreatedAt})
 		if len(refs) == 4 {

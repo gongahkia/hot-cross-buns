@@ -194,6 +194,7 @@ const (
 	EventSteeringApplied          EventKind = "steering_applied"
 	EventContextCompactionStarted EventKind = "context_compaction_started"
 	EventContextCompacted         EventKind = "context_compacted"
+	EventContextTrimmed           EventKind = "context_trimmed"
 	EventContextRejected          EventKind = "context_rejected"
 	EventGuidedFallback           EventKind = "guided_fallback"
 	EventToolSurfaceReduced       EventKind = "tool_surface_reduced"
@@ -212,6 +213,7 @@ const (
 // Event is intentionally structured so the UI, journal, and tests observe the
 // same behavior. Details is never used for unbounded raw model transcripts.
 type Event struct {
+	ContextTrim        *ContextTrim        `json:"context_trim,omitempty"`
 	Timing             *ModelTiming        `json:"timing,omitempty"`
 	Retry              *RetryDiagnostic    `json:"retry,omitempty"`
 	Failure            *FailureDiagnostic  `json:"failure,omitempty"`
@@ -253,6 +255,7 @@ type RunOptions struct {
 	Attachments      []Attachment
 	System           string
 	InitialMessages  []Message
+	ProjectHistory   HistoryProjection
 	MaxSteps         int
 	OnEvent          EventSink
 	// WorkFeedback supplies bounded host observations without retaining them as

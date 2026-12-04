@@ -845,7 +845,7 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 	}
 	var appChangesMu sync.Mutex
 	_, editsLiveFile := inPlaceFileEditTail(prompt, options.PreviousArtifacts)
-	explicitLiveEdit := inPlaceEditMarker.MatchString(prompt)
+	followLiveEdit := editsLiveFile && liveEditRefersToPriorFile(prompt)
 	request := workrun.Request{
 		BrowserSession:  options.BrowserSession,
 		BrowserPolicy:   options.BrowserPolicy,
@@ -866,8 +866,8 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 			appChanges = append(appChanges, change)
 		},
 		ForegroundApp:         true,
-		RequireLiveFileResult: editsLiveFile && explicitLiveEdit && mode != action.Inspect,
-		FollowLiveFileEdit:    editsLiveFile && !explicitLiveEdit && mode != action.Inspect,
+		RequireLiveFileResult: editsLiveFile && !followLiveEdit && mode != action.Inspect,
+		FollowLiveFileEdit:    followLiveEdit && mode != action.Inspect,
 		RunID:                 resumeID, Resume: options.ResumeCheckpoint,
 		UserRequestID:      options.RuntimeRequestID,
 		EnableCode:         mode != action.Inspect,
@@ -1054,6 +1054,9 @@ func resolveInteractiveWork(ctx context.Context, prompt string, options workapp.
 	if mode == action.Inspect && toolHint != "" && workrun.ValidWorkToolHint(toolHint) {
 		return mode, paths, "model", "The conversation routed a read-only tool for this request.", nil
 	}
+	if mode == action.Inspect && options.ReplyToUpdateID != "" && strings.HasSuffix(strings.TrimSpace(prompt), "?") {
+		return mode, paths, "auto", "The user asked a question about a selected update.", nil
+	}
 	if !ambiguousInteractivePrompt(prompt, options) {
 		origin := "auto"
 		if options.Mode != "" && options.Mode != "auto" || len(options.Artifacts) > 0 {
@@ -1190,7 +1193,8 @@ func inferInteractiveWork(prompt string, options workapp.RunOptions) (action.Mod
 
 var inPlaceEditMarker = regexp.MustCompile(`(?i)\s+in[ -]place\b`)
 var liveEditLeadIn = regexp.MustCompile(`(?i)^(?:(?:great|okay|ok|thanks|thank you)[,.!]?\s+)?(?:now\s+)?(?:please\s+)?`)
-var liveFileReference = regexp.MustCompile(`(?i)^(?:the contents of )?(?:that file|the same file)\b`)
+var openThenEdit = regexp.MustCompile("(?i)^open (?:the file )?(`[^`]+`|[^\\r\\n]+?) and (?:edit|update|modify) it in[ -]place\\b")
+var liveFileReference = regexp.MustCompile(`(?i)(?:^(?:the contents of )?|\b(?:in|of)\s+)(?:that|the same) (?:file|spreadsheet|document|workbook|cell)\b`)
 
 func inPlaceFileEditTail(prompt string, previousArtifacts []string) (string, bool) {
 	prompt = strings.TrimSpace(prompt)
@@ -1212,20 +1216,47 @@ func inPlaceFileEditTail(prompt string, previousArtifacts []string) (string, boo
 		prompt = strings.Join(lines, "\n")
 	}
 	prompt = liveEditLeadIn.ReplaceAllString(strings.TrimSpace(prompt), "")
+	if marker := openThenEdit.FindStringSubmatchIndex(prompt); marker != nil && explicitLivePath(prompt[marker[2]:marker[3]]) {
+		return prompt[marker[1]:], true
+	}
 	verb, target, _ := strings.Cut(prompt, " ")
 	if !slices.Contains([]string{"edit", "update", "modify", "change", "replace", "rewrite"}, strings.ToLower(verb)) {
 		return "", false
 	}
-	if reference := liveFileReference.FindStringIndex(target); reference != nil && len(previousArtifacts) == 0 {
+	if reference := liveEditReferenceIndex(target); reference != nil && len(previousArtifacts) == 0 {
 		return target[reference[1]:], true
 	}
-	if !containsAny(strings.ToLower(target), "file ", "filesystem tool") {
+	if !containsAny(strings.ToLower(target), "file ", "filesystem tool") && !explicitLivePath(target) {
 		return "", false
 	}
 	if marker := inPlaceEditMarker.FindStringIndex(prompt); marker != nil {
 		return prompt[marker[1]:], true
 	}
 	return "", false
+}
+
+func liveEditRefersToPriorFile(prompt string) bool {
+	prompt = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(prompt), ">"))
+	prompt = liveEditLeadIn.ReplaceAllString(prompt, "")
+	verb, target, _ := strings.Cut(prompt, " ")
+	if !slices.Contains([]string{"edit", "update", "modify", "change", "replace", "rewrite"}, strings.ToLower(verb)) {
+		return false
+	}
+	return liveEditReferenceIndex(target) != nil
+}
+
+func liveEditReferenceIndex(target string) []int {
+	reference := liveFileReference.FindStringIndex(target)
+	if marker := inPlaceEditMarker.FindStringIndex(target); reference != nil && marker != nil && marker[0] < reference[0] {
+		return nil
+	}
+	return reference
+}
+
+func explicitLivePath(text string) bool {
+	text = strings.TrimLeft(strings.TrimSpace(text), "`\"'")
+	return strings.HasPrefix(text, "/") || strings.HasPrefix(text, "~/") ||
+		len(text) >= 3 && text[1] == ':' && (text[2] == '\\' || text[2] == '/')
 }
 
 func requestsWorkArtifact(lower string) bool {

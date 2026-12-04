@@ -162,7 +162,7 @@ func (tool browserNavigateTool) Execute(ctx context.Context, raw json.RawMessage
 	}
 	snapshot, err := tool.controller.Navigate(ctx, tool.sessionID, arguments.TabID, arguments.URL)
 	if err != nil {
-		return agent.ToolResult{}, err
+		return agent.ToolResult{}, BrowserDispatchError{Tab: arguments.TabID, Err: err}
 	}
 	return browserSuccess(snapshot)
 }
@@ -181,7 +181,7 @@ func (tool browserClickTool) Execute(ctx context.Context, raw json.RawMessage) (
 	}
 	snapshot, err := tool.controller.Click(ctx, tool.sessionID, arguments.TabID, arguments.Ref)
 	if err != nil {
-		return agent.ToolResult{}, err
+		return agent.ToolResult{}, BrowserDispatchError{Tab: arguments.TabID, Err: err}
 	}
 	return browserSuccess(snapshot)
 }
@@ -210,7 +210,7 @@ func (tool browserFillTool) Execute(ctx context.Context, raw json.RawMessage) (a
 	}
 	snapshot, err := tool.controller.Fill(ctx, tool.sessionID, arguments.TabID, arguments.Ref, arguments.Value)
 	if err != nil {
-		return agent.ToolResult{}, err
+		return agent.ToolResult{}, BrowserDispatchError{Tab: arguments.TabID, Err: err}
 	}
 	return browserSuccess(snapshot)
 }
@@ -239,7 +239,7 @@ func (tool browserSelectTool) Execute(ctx context.Context, raw json.RawMessage) 
 	}
 	snapshot, err := tool.controller.Select(ctx, tool.sessionID, arguments.TabID, arguments.Ref, arguments.Value)
 	if err != nil {
-		return agent.ToolResult{}, err
+		return agent.ToolResult{}, BrowserDispatchError{Tab: arguments.TabID, Err: err}
 	}
 	return browserSuccess(snapshot)
 }
@@ -267,7 +267,7 @@ func (tool browserPressTool) Execute(ctx context.Context, raw json.RawMessage) (
 	}
 	snapshot, err := tool.controller.Press(ctx, tool.sessionID, arguments.TabID, arguments.Key)
 	if err != nil {
-		return agent.ToolResult{}, err
+		return agent.ToolResult{}, BrowserDispatchError{Tab: arguments.TabID, Err: err}
 	}
 	return browserSuccess(snapshot)
 }
@@ -286,7 +286,7 @@ func (tool browserDownloadTool) Execute(ctx context.Context, raw json.RawMessage
 	}
 	artifact, err := tool.controller.Download(ctx, tool.sessionID, arguments.TabID, arguments.Ref)
 	if err != nil {
-		return agent.ToolResult{}, err
+		return agent.ToolResult{}, BrowserDispatchError{Tab: arguments.TabID, Err: err}
 	}
 	return browserSuccess(struct {
 		Artifact hotcrossbunsbrowser.Artifact `json:"artifact"`
@@ -317,7 +317,7 @@ func (tool browserUploadTool) Execute(ctx context.Context, raw json.RawMessage) 
 	}
 	snapshot, err := tool.controller.Upload(ctx, tool.sessionID, arguments.TabID, arguments.Ref, arguments.UploadID)
 	if err != nil {
-		return agent.ToolResult{}, err
+		return agent.ToolResult{}, BrowserDispatchError{Tab: arguments.TabID, Err: err}
 	}
 	return browserSuccess(snapshot)
 }

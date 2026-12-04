@@ -95,6 +95,19 @@ func TestInferInteractiveWorkHonorsExplicitInspection(t *testing.T) {
 }
 
 func TestExplicitLiveFileEditRoutesToWorkWithoutModelInitialization(t *testing.T) {
+	for _, prompt := range []string{
+		"Open `~/workspace/notes.md` and edit it in place. Change the heading.",
+		"Edit `~/workspace/notes.md` in place. Change the phrase in that file.",
+	} {
+		if _, ok := inPlaceFileEditTail(prompt, nil); !ok || liveEditRefersToPriorFile(prompt) {
+			t.Fatalf("expected an explicit live target: %q", prompt)
+		}
+	}
+	for _, prompt := range []string{"Change Draw to Tie in that file.", "Edit that file in place.", "Update cell B2 in that spreadsheet."} {
+		if _, ok := inPlaceFileEditTail(prompt, nil); !ok || !liveEditRefersToPriorFile(prompt) {
+			t.Fatalf("expected a retained live target: %q", prompt)
+		}
+	}
 	if _, editsLiveFile := inPlaceFileEditTail("> Edit the file notes.md in place.\n\nWhat does this instruction mean?", nil); editsLiveFile {
 		t.Fatal("routed a quoted example followed by a question as a direct edit")
 	}
@@ -137,6 +150,15 @@ func TestScheduleManagementUsesSemanticRoutingBeforeGenericCreateHeuristics(t *t
 	contract, err := interactiveWorkContract(action.Inspect, nil)
 	if err != nil || len(contract.Artifacts) != 0 {
 		t.Fatal("app operation requires an output file", contract, err)
+	}
+}
+
+func TestSelectedUpdateQuestionStaysInInspectMode(t *testing.T) {
+	mode, paths, _, _, err := resolveInteractiveWork(t.Context(), "What was this reminder for?", workapp.RunOptions{
+		ReplyToUpdateID: "update-one", ModelProvider: "fixture-unavailable", ModelName: "fixture-unavailable",
+	}, "")
+	if err != nil || mode != action.Inspect || len(paths) != 0 {
+		t.Fatalf("selected update question = %v %v %v", mode, paths, err)
 	}
 }
 

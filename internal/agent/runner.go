@@ -176,19 +176,21 @@ turnLoop:
 				return Result{Messages: messages, Steps: step}, err
 			}
 		}
-		prepared, summary, contextErr := CompactContext(ctx, r.Model, request, options.Task, func() {
+		prepared, contextErr := PrepareContext(ctx, r.Model, request, options.Task, options.ProjectHistory, func() {
 			r.emit(options.OnEvent, Event{Kind: EventContextCompactionStarted, At: now(), Step: step})
 		})
+		if prepared.Trim != nil {
+			r.emit(options.OnEvent, Event{Kind: EventContextTrimmed, At: now(), Step: step, ContextTrim: prepared.Trim})
+		}
 		if contextErr != nil {
 			r.emit(options.OnEvent, Event{Kind: EventContextRejected, At: now(), Step: step, Outcome: outcomeName(contextErr), Failure: DescribeFailure(contextErr)})
 			return Result{Messages: messages, Steps: step}, contextErr
 		}
-		if summary != "" {
-			archived = append(archived, prepared.ArchivedMessages...)
-			contextSummary = summary
-			prepared.ArchivedMessages = nil
-			messages = cloneMessages(prepared.Messages)
-			request = prepared
+		request = prepared.Prompt
+		if prepared.Summary != "" {
+			archived = append(archived, prepared.Retained.ArchivedMessages...)
+			contextSummary = prepared.Summary
+			messages = cloneMessages(prepared.Retained.Messages)
 			r.emit(options.OnEvent, Event{Kind: EventContextCompacted, At: now(), Step: step, Text: fmt.Sprintf("Compacted context for a %d-token model window.", ContextFor(r.Model).Window)})
 		}
 		addFeedback := func(base TurnRequest, feedback string) TurnRequest {

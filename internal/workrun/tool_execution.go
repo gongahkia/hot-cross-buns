@@ -10,26 +10,66 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/action"
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/attachment"
+	"github.com/gongahkia/hot-cross-buns/internal/fileaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/tools"
 )
 
 const compactWorkInputLimit = 32768
 const availabilityTool = "check_availability"
 
-func requireLiveFileResult(objective string, check func([]agent.Message) error) func([]agent.Message) error {
-	return func(messages []agent.Message) error {
-		start := -1
-		for i, message := range slices.Backward(messages) {
-			if message.Role == agent.RoleUser && !message.IsObservation && message.Content == objective {
-				start = i
-				break
-			}
+// liveFileEditProgress is fed only current-run tool events. Completion evidence
+// therefore survives prompt compaction without crediting an earlier task's write.
+type liveFileEditProgress struct {
+	seenFilesystem bool
+	decided        bool
+	result         error
+}
+
+func (p *liveFileEditProgress) observe(event agent.Event) {
+	if event.Kind != agent.EventToolFinished || event.TaskID != "" || event.ToolCall == nil {
+		return
+	}
+	switch event.ToolCall.Name {
+	case "await_agent":
+		if event.ToolError == "" {
+			p.decided, p.result = true, nil
 		}
-		if start < 0 || !slices.ContainsFunc(messages[start+1:], isLiveFileResult) {
+	case "filesystem":
+		p.seenFilesystem = true
+		var response struct {
+			OK     *bool
+			Error  string
+			Result struct{ Operation string }
+		}
+		if json.Unmarshal([]byte(event.ToolResult), &response) != nil || response.OK == nil {
+			return
+		}
+		if *response.OK {
+			if fileaccess.IsReplacement(response.Result.Operation) {
+				p.decided, p.result = true, nil
+			}
+			return
+		}
+		p.decided = true
+		if strings.Contains(response.Error, "needs the exact SHA-256 from a fresh read") ||
+			strings.Contains(response.Error, "read this file in the current worker") {
+			p.result = agent.ToolResultRequired{Name: "filesystem", Reason: "the file version did not match. Read the target again and apply the requested edit to that version using expected_sha256 set to last_read"}
+		} else {
+			p.result = agent.CompletionRejected{Reason: response.Error}
+		}
+	}
+}
+
+func (p *liveFileEditProgress) completion(check func([]agent.Message) error) func([]agent.Message) error {
+	return func(messages []agent.Message) error {
+		if !p.seenFilesystem {
 			return agent.ToolResultRequired{Name: "filesystem", Reason: "no live filesystem result was recorded for this request. Call the HCB filesystem tool to read the target file. If filesystem is not listed, use discover_tools to expose it. A text response cannot request access"}
 		}
-		if err := liveFileEditOutcome(messages[start+1:]); err != nil {
-			return err
+		if !p.decided {
+			return agent.ToolResultRequired{Name: "filesystem", Reason: "the live file edit is still pending after reading or requesting access. Read the target file if needed, then apply it with the targeted filesystem edit and expected_sha256 set to last_read. HCB handles any required write approval"}
+		}
+		if p.result != nil {
+			return p.result
 		}
 		if check != nil {
 			return check(messages)
@@ -40,36 +80,6 @@ func requireLiveFileResult(objective string, check func([]agent.Message) error) 
 
 func isLiveFileResult(message agent.Message) bool {
 	return message.Role == agent.RoleTool && message.ToolName == "filesystem"
-}
-
-func liveFileEditOutcome(messages []agent.Message) error {
-	for _, message := range slices.Backward(messages) {
-		if message.Role == agent.RoleTool && message.ToolName == "await_agent" {
-			return nil
-		}
-		if !isLiveFileResult(message) {
-			continue
-		}
-		var response struct {
-			OK     *bool
-			Error  string
-			Result struct{ Operation string }
-		}
-		if json.Unmarshal([]byte(message.Content), &response) != nil || response.OK == nil {
-			continue
-		}
-		if *response.OK {
-			if response.Result.Operation == "write" {
-				return nil
-			}
-			continue
-		}
-		if strings.Contains(response.Error, "needs the exact SHA-256 from a fresh read") {
-			return agent.ToolResultRequired{Name: "filesystem", Reason: "the file version did not match. Read the target again and apply the requested edit to that version using expected_sha256 set to last_read"}
-		}
-		return agent.CompletionRejected{Reason: response.Error}
-	}
-	return agent.ToolResultRequired{Name: "filesystem", Reason: "the live file edit is still pending after reading or requesting access. Read the target file if needed, then apply the edit with filesystem write and expected_sha256 set to last_read. HCB handles any required write approval"}
 }
 
 // ValidWorkToolHint permits only advisory ordering of existing read tools.
@@ -83,6 +93,9 @@ func ValidWorkToolHint(name string) bool {
 }
 
 func workBootstrap(request Request, initial []agent.Message, surface []agent.Tool, policy agent.ContextPolicy, deferred bool, knowledge string) (string, []string) {
+	if projected, entries := projectFilesystemHistory(initial); entries > 0 {
+		initial = projected
+	}
 	limit := policy.InputLimit()
 	definitions := make(map[string]agent.ToolDefinition, len(surface))
 	for _, tool := range surface {

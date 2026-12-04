@@ -37,16 +37,26 @@ type Conversation struct {
 	UpdatedAt             time.Time `json:"updated_at"`
 }
 
+type LiveFileReference struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+	Sheet  string `json:"sheet,omitempty"`
+	Cell   string `json:"cell,omitempty"`
+}
+
 type ReplayState struct {
-	ArchivedMessages  []agent.Message `json:"archived_messages,omitempty"`
-	KnowledgeRefs     []string        `json:"knowledge_refs,omitempty"`
-	KnowledgeOverflow bool            `json:"knowledge_overflow,omitempty"`
-	Version           int             `json:"version"`
-	Provider          string          `json:"provider,omitempty"`
-	Messages          []agent.Message `json:"messages,omitempty"`
-	Configuration     json.RawMessage `json:"configuration,omitempty"`
-	CompactionVersion int             `json:"compaction_version,omitempty"`
-	Summary           string          `json:"summary,omitempty"`
+	LiveFilesTracked  bool                `json:"live_files_tracked,omitempty"`
+	LiveFiles         []LiveFileReference `json:"live_files,omitempty"`
+	LiveFilesMultiple bool                `json:"live_files_multiple,omitempty"`
+	ArchivedMessages  []agent.Message     `json:"archived_messages,omitempty"`
+	KnowledgeRefs     []string            `json:"knowledge_refs,omitempty"`
+	KnowledgeOverflow bool                `json:"knowledge_overflow,omitempty"`
+	Version           int                 `json:"version"`
+	Provider          string              `json:"provider,omitempty"`
+	Messages          []agent.Message     `json:"messages,omitempty"`
+	Configuration     json.RawMessage     `json:"configuration,omitempty"`
+	CompactionVersion int                 `json:"compaction_version,omitempty"`
+	Summary           string              `json:"summary,omitempty"`
 }
 
 type Revision struct {
@@ -338,6 +348,16 @@ func (s Store) revisionsPath(id string) string { return filepath.Join(s.root, id
 
 func validateRevision(revision Revision) error {
 	if revision.Replay != nil {
+		if len(revision.Replay.LiveFiles) > 8 {
+			return errors.New("too many retained live file references")
+		}
+		for _, ref := range revision.Replay.LiveFiles {
+			hash, err := hex.DecodeString(ref.SHA256)
+			if err != nil || len(hash) != 32 || !filepath.IsAbs(ref.Path) || len(ref.Path) > 4096 ||
+				strings.ContainsAny(ref.Path, "\x00\r\n") || len(ref.Sheet) > 128 || len(ref.Cell) > 12 {
+				return errors.New("invalid retained live file reference")
+			}
+		}
 		if len(revision.Replay.KnowledgeRefs) > 128 {
 			return errors.New("too many retained knowledge references")
 		}

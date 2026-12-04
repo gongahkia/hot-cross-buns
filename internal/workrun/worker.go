@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/attachment"
 	"github.com/gongahkia/hot-cross-buns/internal/orchestrator"
 )
 
@@ -18,7 +20,10 @@ type WorkerModel struct {
 	Model    agent.Model
 }
 
-func chooseWorkWorker(ctx context.Context, router agent.Model, candidates []WorkerModel, objective, retained string) (WorkerModel, error) {
+func chooseWorkWorker(ctx context.Context, router agent.Model, candidates []WorkerModel, request Request, retained string, originals []attachment.OriginalMetadata) (WorkerModel, error) {
+	candidates = slices.DeleteFunc(slices.Clone(candidates), func(worker WorkerModel) bool {
+		return !workerCanRun(worker, request, originals)
+	})
 	if retained != "" {
 		at := slices.IndexFunc(candidates, func(worker WorkerModel) bool { return worker.Provider == retained })
 		if at < 0 {
@@ -26,13 +31,23 @@ func chooseWorkWorker(ctx context.Context, router agent.Model, candidates []Work
 		}
 		return candidates[at], nil
 	}
+	if len(candidates) == 0 {
+		return WorkerModel{}, errors.New("no configured Work worker can handle the required inputs within its context budget")
+	}
 	if len(candidates) == 1 {
 		return candidates[0], nil
 	}
+	type capacity struct {
+		ID         string `json:"id"`
+		InputLimit int    `json:"input_limit"`
+	}
 	names := make([]string, 0, len(candidates))
+	capacities := make([]capacity, 0, len(candidates))
 	for _, candidate := range candidates {
 		names = append(names, candidate.Provider)
+		capacities = append(capacities, capacity{candidate.Provider, agent.ContextFor(candidate.Model).InputLimit()})
 	}
+	inventory, _ := json.Marshal(capacities)
 	models, _ := json.Marshal(names)
 	schema := json.RawMessage(`{"type":"object","properties":{"complexity":{"type":"string","enum":["simple","standard","complex"]},"model":{"type":"string","enum":` + string(models) + `}},"required":["complexity","model"],"additionalProperties":false}`)
 	type route struct {
@@ -42,8 +57,8 @@ func chooseWorkWorker(ctx context.Context, router agent.Model, candidates []Work
 	routeCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	decision, err := agent.CompleteStructured(routeCtx, router, agent.TurnRequest{
-		System:   "Classify the complexity of the request and select a configured worker model for it. Prefer a lightweight suitable model for routine tasks and stronger reasoning for complex assignments. Return only the routing decision. HCB handles all tools, permissions, and execution.",
-		Messages: []agent.Message{{Role: agent.RoleUser, Content: objective}},
+		System:   fmt.Sprintf("Classify complexity and select a configured worker. HCB has checked the candidates for the required inputs. Prefer a lightweight model for routine work and stronger reasoning or more context for complex work. The host handles permissions and execution. Eligible models and input limits: %s", inventory),
+		Messages: []agent.Message{{Role: agent.RoleUser, Content: request.Objective}},
 	}, agent.OutputContract{Name: "work_worker_route", Schema: schema, MaxAttempts: 1, MaxBytes: 2048}, func(value route) error {
 		if !slices.Contains(names, value.Model) || !slices.Contains([]string{"simple", "standard", "complex"}, value.Complexity) {
 			return errors.New("invalid worker selection")
@@ -57,6 +72,24 @@ func chooseWorkWorker(ctx context.Context, router agent.Model, candidates []Work
 		return candidates[0], nil
 	}
 	return candidates[slices.Index(names, decision.Model)], nil
+}
+
+func workerCanRun(worker WorkerModel, request Request, originals []attachment.OriginalMetadata) bool {
+	if worker.Model == nil {
+		return false
+	}
+	if visual, known := worker.Model.(agent.VisualInputModel); len(request.Images) > 0 && known && !visual.SupportsVisualInput() {
+		return false
+	}
+	policy := agent.ContextFor(worker.Model)
+	input := agent.Message{Role: agent.RoleUser, Content: request.Objective, Images: request.Images, Attachments: request.Attachments}
+	// Selected originals can be loaded on demand on compact profiles.
+	if len(originals) > 0 {
+		onDemandInputs(&input, originals, policy, worker.Model)
+	}
+	// The final budget check includes the actual system and discovered schemas.
+	// This admission check rejects models that cannot fit the irreducible input.
+	return policy.RequestTokens(agent.TurnRequest{System: request.System, Messages: []agent.Message{input}}) <= policy.InputLimit()
 }
 
 func runWorkWorker(ctx context.Context, request Request, policy string, now func() time.Time, onEvent agent.EventSink,

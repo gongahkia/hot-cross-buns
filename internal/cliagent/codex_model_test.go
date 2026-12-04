@@ -50,6 +50,14 @@ func TestCodexTurnOnlyReturnsScopedToolRequests(t *testing.T) {
 	}
 }
 
+func TestCodexEmptyToolTurnReportsRecoverableEmptyOutput(t *testing.T) {
+	_, err := decodeCodexToolResponse(agent.Turn{Text: `{"text":"","calls":[]}`}, []agent.ToolDefinition{{Name: "filesystem"}})
+	var empty agent.EmptyModelOutput
+	if !errors.As(err, &empty) {
+		t.Fatalf("expected bounded retry for empty model output, got %v", err)
+	}
+}
+
 func TestCodexFilesystemContentPassesThroughExactly(t *testing.T) {
 	tools := []agent.ToolDefinition{{Name: "filesystem"}}
 	content := "Notes\n\n" + "```python\nprint(\"Hello\")\n```\n"
