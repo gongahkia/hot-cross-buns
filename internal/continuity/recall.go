@@ -69,7 +69,7 @@ func recall(ctx context.Context, stateDir string, sessions worksession.Store, me
 		if m.Chat != options.ConversationID && !options.ReferToChats || denied[m.Chat] {
 			return false, nil
 		}
-		allowed, err := historyScope(sessions, m.Chat, denied)
+		allowed, err := sessions.HistoryWithinScope(m.Chat, denied)
 		if err != nil || !allowed {
 			return false, nil
 		}
@@ -143,34 +143,6 @@ func recall(ctx context.Context, stateDir string, sessions worksession.Store, me
 		}
 	}
 	return result, nil
-}
-
-func historyScope(sessions worksession.Store, id string, denied map[string]bool) (bool, error) {
-	seen := map[string]bool{}
-	for depth := 0; id != "" && depth < 16; depth++ {
-		if denied[id] || seen[id] {
-			return false, nil
-		}
-		seen[id] = true
-		origin, err := sessions.DialogueTask(id)
-		if err != nil {
-			return false, err
-		}
-		if origin != nil {
-			id = origin.ParentConversationID
-			continue
-		}
-		branch, err := sessions.Branch(id)
-		if err != nil {
-			return false, err
-		}
-		if branch != nil {
-			id = branch.ParentConversationID
-			continue
-		}
-		return true, nil
-	}
-	return false, nil
 }
 
 func commitments(stateDir string, options Options) ([]Commitment, error) {

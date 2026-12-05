@@ -142,6 +142,9 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 		return tool.Definition().Name == "list_agents"
 	}) {
 		delegation = "\n" + workDelegationGuidance + "\n"
+		if _, available := definitions["chat_search"]; available {
+			delegation += "For missing retained chat details, delegate a focused lookup to source_researcher. Ask for the exact conversation and source IDs.\n"
+		}
 	}
 	if limit > compactWorkInputLimit {
 		var names []string

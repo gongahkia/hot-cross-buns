@@ -118,12 +118,23 @@ func TestChatHistoryRetrievesSelectedAncestryAndRejectsCurrentAndOtherGoalChats(
 	if _, err = goals.AttachConversation(g.ID, c.ID); err != nil {
 		t.Fatal(err)
 	}
+	branch, err := sessions.ForkChatOnce(c.ID, "rev-root", "root", "private-branch-history-01", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.SyncHistory(context.Background(), branch.ID, 32); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = (chatRead{h}).Execute(context.Background(), raw); err == nil {
 		t.Fatal("other-goal chat leaked into personal history")
 	}
 	result, err = (chatSearch{h}).Execute(context.Background(), json.RawMessage(`{"query":"Birch Hall"}`))
 	if err != nil || strings.Contains(result.Content, "Birch Hall") {
 		t.Fatal("other-goal search leaked", result.Content, err)
+	}
+	branchArgs, _ := json.Marshal(map[string]string{"conversation_id": branch.ID, "source_id": "work:" + branch.HeadRevision})
+	if result, err = (chatRead{h}).Execute(context.Background(), branchArgs); err == nil || result.Content != "" {
+		t.Fatal("a branch of another goal leaked into personal history", result.Content, err)
 	}
 	h.GoalID = g.ID
 	if _, err = (chatRead{h}).Execute(context.Background(), raw); err != nil {

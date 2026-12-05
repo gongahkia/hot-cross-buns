@@ -45,7 +45,7 @@ func TestHistoryPrivacyChangesToolAuthorityAndPolicyDigest(t *testing.T) {
 			for _, definition := range req.Tools {
 				names[definition.Name] = true
 			}
-			if names["chat_search"] == disabled || names["chat_read"] == disabled || !names["memory_remember"] {
+			if !names["chat_search"] || !names["chat_read"] || !names["memory_remember"] {
 				t.Fatalf("incorrect tool authority: %#v", names)
 			}
 			if disabled && (!strings.Contains(req.System, "Earlier-chat retrieval is off") || strings.Contains(req.System, "Use chat_search/chat_read")) {

@@ -58,6 +58,15 @@ recent canonical dialogue remains usable. Backfill neither starts inference nor
 changes canonical history. Large archives catch up over time; partial indexing
 is not complete recall.
 
+The foreground source researcher can search the same index with `chat_search`.
+Search results carry source IDs and bounded excerpts. `chat_read` rereads the
+original and can include up to two neighboring turns on either side on request.
+An exact Work read can include previously observed live file paths and versions.
+These historical versions require a fresh filesystem read before an edit.
+The tools enforce the request's admission time, selected Work history, goal
+scope and memory withdrawals. Turning off earlier-chat retrieval restricts
+these tools to the current chat and its Work execution.
+
 ## Source-linked summary layers
 
 Each level-zero node summarizes at most 32 older turns from originals, keeping

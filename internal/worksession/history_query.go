@@ -26,6 +26,35 @@ type HistoryPage struct {
 	Incomplete bool
 }
 
+// HistoryWithinScope checks a conversation and its retained task/branch origins
+// against the calling goal's exclusions.
+func (s Store) HistoryWithinScope(id string, denied map[string]bool) (bool, error) {
+	seen := map[string]bool{}
+	for depth := 0; id != "" && depth < 16; depth++ {
+		if denied[id] || seen[id] {
+			return false, nil
+		}
+		seen[id] = true
+		origin, err := s.DialogueTask(id)
+		if err != nil {
+			return false, err
+		}
+		if origin != nil {
+			id = origin.ParentConversationID
+			continue
+		}
+		branch, err := s.Branch(id)
+		if err != nil {
+			return false, err
+		}
+		if branch == nil {
+			return true, nil
+		}
+		id = branch.ParentConversationID
+	}
+	return false, nil
+}
+
 func historyBounds(q HistoryQuery) (int64, uint64) {
 	at := int64(math.MaxInt64)
 	if !q.At.IsZero() {
@@ -130,6 +159,11 @@ func (s Store) HistoryIsPast(ctx context.Context, q HistoryQuery) (bool, error) 
 }
 
 func (s Store) ReadHistoryTurn(ctx context.Context, chat, key string) (ContextTurn, string, error) {
+	return s.ReadHistorySource(ctx, chat, key, time.Time{})
+}
+
+// ReadHistorySource reads canonical public text inside an optional admission boundary.
+func (s Store) ReadHistorySource(ctx context.Context, chat, key string, before time.Time) (ContextTurn, string, error) {
 	if _, err := s.Load(chat); err != nil {
 		return ContextTurn{}, "", err
 	}
@@ -163,6 +197,9 @@ func (s Store) ReadHistoryTurn(ctx context.Context, chat, key string) (ContextTu
 		updated = r.CreatedAt
 	default:
 		return t, "", errors.New("unknown public history kind")
+	}
+	if !before.IsZero() && (!t.At.Before(before) || !updated.Before(before)) {
+		return ContextTurn{}, "", errors.New("history source is outside the admitted time range")
 	}
 	if err := s.indexContextTurn(ctx, t, parent, path, updated); err != nil {
 		return t, "", err
@@ -202,7 +239,21 @@ type HistoryMatch struct {
 // SearchHistory searches all indexed chats, using bound FTS expressions. Owning
 // scope/privacy checks and canonical rereads remain mandatory before disclosure.
 func (s Store) SearchHistory(ctx context.Context, words []string, limit int) ([]HistoryMatch, error) {
-	if len(words) == 0 || len(words) > 24 || limit < 1 || limit > 128 {
+	return s.SearchScopedHistory(ctx, words, limit, HistorySearchScope{})
+}
+
+// HistorySearchScope narrows the index lookup. Callers still authorize and
+// reread each matching source before using its content.
+type HistorySearchScope struct {
+	Chat       string
+	Denied     []string
+	Before     time.Time
+	Kind       string
+	Substrings []string
+}
+
+func (s Store) SearchScopedHistory(ctx context.Context, words []string, limit int, scope HistorySearchScope) ([]HistoryMatch, error) {
+	if len(words) == 0 || len(words) > 24 || limit < 1 || limit > 128 || len(scope.Substrings) > 24 {
 		return nil, errors.New("invalid history search")
 	}
 	var quoted []string
@@ -210,31 +261,122 @@ func (s Store) SearchHistory(ctx context.Context, words []string, limit int) ([]
 		quoted = append(quoted, `"`+strings.ReplaceAll(word, `"`, `""`)+`"`)
 	}
 	var result []HistoryMatch
-	err := s.HistoryCache(ctx, func(db *sql.DB) error {
-		rows, err := db.QueryContext(ctx, `SELECT c.id,c.chat,c.key,c.part,c.text,c.digest,bm25(history_fts) FROM history_fts JOIN history_chunks c ON c.id=history_fts.id WHERE history_fts MATCH ? ORDER BY bm25(history_fts),c.id LIMIT ?`, strings.Join(quoted, " OR "), limit)
+	var conditions string
+	var filters []any
+	if scope.Chat != "" {
+		conditions += ` AND c.chat=?`
+		filters = append(filters, scope.Chat)
+	}
+	if len(scope.Denied) > 0 {
+		denied, err := json.Marshal(scope.Denied)
 		if err != nil {
+			return nil, err
+		}
+		conditions += ` AND c.chat NOT IN (SELECT value FROM json_each(?))`
+		filters = append(filters, string(denied))
+	}
+	if !scope.Before.IsZero() {
+		conditions += ` AND EXISTS (SELECT 1 FROM history_sources s WHERE s.chat=c.chat AND s.key=c.key AND s.at<? AND s.updated<?)`
+		filters = append(filters, scope.Before.UnixNano(), scope.Before.UnixNano())
+	}
+	if scope.Kind != "" {
+		conditions += ` AND substr(c.key,1,?)=?`
+		filters = append(filters, len(scope.Kind)+1, scope.Kind+":")
+	}
+	err := s.HistoryCache(ctx, func(db *sql.DB) error {
+		const fields = `SELECT c.id,c.chat,c.key,c.part,c.text,c.digest,`
+		fts := fields + `bm25(history_fts) FROM history_fts JOIN history_chunks c ON c.id=history_fts.id WHERE history_fts MATCH ?`
+		args := append(append([]any{strings.Join(quoted, " OR ")}, filters...), limit)
+		if err := collectHistoryMatches(ctx, db, &result, fts+conditions+` ORDER BY bm25(history_fts),c.id LIMIT ?`, args); err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var m HistoryMatch
-			if err := rows.Scan(&m.ID, &m.Chat, &m.Key, &m.Part, &m.Text, &m.Digest, &m.Score); err != nil {
-				return err
-			}
-			result = append(result, m)
+		if len(scope.Substrings) == 0 || len(result) == limit {
+			return nil
 		}
-		return rows.Err()
+		// unicode61 does not segment unspaced East Asian words. Check the
+		// already indexed chunks for those literal terms within the same scope.
+		substrings := make([]string, 0, len(scope.Substrings))
+		args = make([]any, 0, len(scope.Substrings)+len(filters)+1)
+		for _, word := range scope.Substrings {
+			substrings = append(substrings, `instr(c.text,?)>0`)
+			args = append(args, word)
+		}
+		bounded, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		query := fields + `0.0 FROM history_chunks c WHERE (` + strings.Join(substrings, " OR ") + `)`
+		return collectHistoryMatches(bounded, db, &result, query+conditions+` LIMIT ?`, append(append(args, filters...), limit-len(result)))
 	})
 	return result, err
 }
 
+func collectHistoryMatches(ctx context.Context, db *sql.DB, result *[]HistoryMatch, query string, args []any) error {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var m HistoryMatch
+		if err := rows.Scan(&m.ID, &m.Chat, &m.Key, &m.Part, &m.Text, &m.Digest, &m.Score); err != nil {
+			return err
+		}
+		*result = append(*result, m)
+	}
+	return rows.Err()
+}
+
+// HistoryNeighbors returns only source keys. The caller applies the same
+// authorization, timestamp and canonical read checks as for the anchor.
+func (s Store) HistoryNeighbors(ctx context.Context, chat string, anchor ContextTurn, count int) ([]string, error) {
+	if count < 1 || count > 2 {
+		return nil, errors.New("invalid history neighbor count")
+	}
+	var keys []string
+	err := s.HistoryCache(ctx, func(db *sql.DB) error {
+		for _, order := range []struct{ comparison, order string }{{"<", "DESC"}, {">", "ASC"}} {
+			query := `SELECT key FROM history_sources WHERE chat=? AND (at,seq,key) ` + order.comparison +
+				` (?,?,?) ORDER BY at ` + order.order + `,seq ` + order.order + `,key ` + order.order + ` LIMIT ?`
+			rows, err := db.QueryContext(ctx, query, chat, anchor.At.UnixNano(), anchor.Sequence, anchor.ID, count)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var key string
+				if err := rows.Scan(&key); err != nil {
+					rows.Close()
+					return err
+				}
+				keys = append(keys, key)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return keys, err
+}
+
+// HistoryOnHead checks a Work source against the selected revision chain.
+func (s Store) HistoryOnHead(ctx context.Context, c Conversation, key string) (bool, error) {
+	if !strings.HasPrefix(key, "work:") {
+		return true, nil
+	}
+	var active bool
+	err := s.HistoryCache(ctx, func(db *sql.DB) error {
+		return db.QueryRowContext(ctx, `WITH RECURSIVE ancestry(key) AS (
+			SELECT 'work:'||? WHERE ?<>'' UNION
+			SELECT 'work:'||s.parent FROM history_sources s JOIN ancestry a ON a.key=s.key WHERE s.chat=? AND s.parent<>''
+		) SELECT EXISTS(SELECT 1 FROM ancestry WHERE key=?)`, c.HeadRevision, c.HeadRevision, c.ID, key).Scan(&active)
+	})
+	return active, err
+}
+
 func (s Store) ReadHistoryMatch(ctx context.Context, m HistoryMatch) (ContextTurn, error) {
-	t, digest, err := s.ReadHistoryTurn(ctx, m.Chat, m.Key)
+	t, err := s.ReadHistoryMatchSource(ctx, m, time.Time{})
 	if err != nil {
 		return t, err
-	}
-	if digest != m.Digest {
-		return t, errors.New("indexed history changed; candidate was not returned")
 	}
 	text := []rune(t.User + "\n" + t.Assistant)
 	start := m.Part * 1200
@@ -244,5 +386,16 @@ func (s Store) ReadHistoryMatch(ctx context.Context, m HistoryMatch) (ContextTur
 	m.Text = string(text[start:min(start+1500, len(text))])
 	t.User = m.Text
 	t.Assistant = ""
+	return t, nil
+}
+
+func (s Store) ReadHistoryMatchSource(ctx context.Context, match HistoryMatch, before time.Time) (ContextTurn, error) {
+	t, digest, err := s.ReadHistorySource(ctx, match.Chat, match.Key, before)
+	if err != nil {
+		return t, err
+	}
+	if digest != match.Digest {
+		return ContextTurn{}, errors.New("indexed history changed; candidate was not returned")
+	}
 	return t, nil
 }

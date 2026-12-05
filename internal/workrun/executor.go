@@ -556,10 +556,17 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	if err != nil {
 		return outcome, fmt.Errorf("list saved skills: %w", err)
 	}
+	var historyTools []agent.Tool
 	if request.ForegroundApp {
-		if !request.DisableChatHistory {
-			surface = append(surface, (tools.ChatHistory{StateDir: request.StateDir, CurrentConversation: conversation.ID, GoalID: request.GoalID, Semantics: e.Model}).Tools()...)
+		historyBefore := request.RequestedAt
+		if historyBefore.IsZero() {
+			historyBefore = startedAt
 		}
+		history := tools.ChatHistory{StateDir: request.StateDir, CurrentConversation: conversation.ID,
+			OriginConversation: request.OriginConversationID, GoalID: request.GoalID, Before: historyBefore,
+			CurrentOnly: request.DisableChatHistory, Semantics: e.Model}
+		historyTools = history.Tools()
+		surface = append(surface, historyTools...)
 		if !request.DisableNoteProposals {
 			surface = append(surface, tools.ConsolidateKnowledge{Store: knowledgeStore, GoalID: request.GoalID, ExcludedIDs: request.ExcludedKnowledgeIDs, Review: request.ApproveAppChange})
 		}
@@ -907,7 +914,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 			}
 		}
 	}
-	delegationSurface, closeSpecialists, err := e.subagentTools(ctx, request, work, previousRoot, team, emit, func(record orchestrator.Record) {
+	delegationSurface, closeSpecialists, err := e.subagentTools(ctx, request, work, previousRoot, team, historyTools, emit, func(record orchestrator.Record) {
 		if request.ForegroundApp && record.Status == "failed" {
 			recovery.recordSpecialistFailure()
 		}

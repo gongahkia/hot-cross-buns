@@ -129,3 +129,106 @@ func TestChatHistoryRechecksNewTurnsWithoutCachingEarlierClearance(t *testing.T)
 		t.Fatal("old clearance reused for new source", result.Content, m.calls, err)
 	}
 }
+
+func TestChatHistoryIndexedDialogueScopeAndExactRead(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := worksession.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	current, err := store.CreateChat(t.TempDir(), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.CreateChat(t.TempDir(), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admit := func(chat, id, message string, at time.Time) worksession.DialogueTurn {
+		t.Helper()
+		turn, err := store.AdmitDialogue(chat, id, message, json.RawMessage(`{}`), at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return turn
+	}
+	admit(current.ID, "history-nearby-note", "Open the rehearsal checklist.", old)
+	match := admit(current.ID, "history-matching-note", "The saffron code is ASTER.", old.Add(time.Minute))
+	future := admit(current.ID, "history-newer-note", "The later saffron code is ZINNIA.", now.Add(time.Minute))
+	foreign := admit(other.ID, "history-foreign-note", "Another chat's saffron code is TULIP.", old)
+	history := ChatHistory{StateDir: root, CurrentConversation: "work-execution", OriginConversation: current.ID, CurrentOnly: true, Before: now}
+	run := func(tool agent.Tool, args map[string]any) (string, error) {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		result, err := tool.Execute(ctx, raw)
+		return result.Content, err
+	}
+	search := history.Tools()[0]
+	read := history.Tools()[1]
+	result, err := run(search, map[string]any{"query": "saffron", "scope": "current", "kind": "dialogue"})
+	if err != nil || !strings.Contains(result, "dialogue:"+match.ID) || !strings.Contains(result, "ASTER") ||
+		strings.Contains(result, "ZINNIA") || strings.Contains(result, "TULIP") || strings.Contains(result, "checklist") {
+		t.Fatalf("bounded current-chat search: %s, %v", result, err)
+	}
+	result, err = run(read, map[string]any{"conversation_id": current.ID, "source_id": "dialogue:" + match.ID, "neighbors": 1})
+	if err != nil || !strings.Contains(result, "ASTER") || !strings.Contains(result, "checklist") || strings.Contains(result, "ZINNIA") {
+		t.Fatalf("exact read with neighbors: %s, %v", result, err)
+	}
+	for _, denied := range []worksession.DialogueTurn{future, foreign} {
+		if result, err := run(read, map[string]any{"conversation_id": denied.ConversationID, "source_id": "dialogue:" + denied.ID}); err == nil || result != "" {
+			t.Fatalf("source outside admitted scope: %s, %v", result, err)
+		}
+	}
+	history.CurrentOnly = false
+	result, err = run(history.Tools()[0], map[string]any{"query": "saffron"})
+	if err != nil || !strings.Contains(result, "TULIP") || !strings.Contains(result, "ASTER") {
+		t.Fatalf("permitted cross-chat search: %s, %v", result, err)
+	}
+}
+
+func TestChatHistoryExactWorkSourceReturnsOnlyRequestedFileReferences(t *testing.T) {
+	root := t.TempDir()
+	store, err := worksession.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := store.CreateChat(t.TempDir(), time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := chat.SourcePath + "/rehearsal.md"
+	hash := strings.Repeat("a", 64)
+	for _, revision := range []worksession.Revision{
+		{ID: "rev-inactive", Objective: "An abandoned branch"},
+		{ID: "rev-kept", Objective: "Rehearsal notes", FinalText: "The notes were updated.", Replay: &worksession.ReplayState{
+			Version: 1, LiveFilesTracked: true, LiveFiles: []worksession.LiveFileReference{{Path: path, SHA256: hash}},
+			Messages: []agent.Message{{Role: agent.RoleTool, Content: "Private tool payload."}},
+		}},
+	} {
+		revision.SnapshotID, revision.BundlePath, revision.Status = "snap-test", "/bundle", "completed"
+		if _, err := store.AddRevision(chat.ID, revision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tool := ChatHistory{StateDir: root, CurrentConversation: chat.ID, CurrentOnly: true, Before: time.Now()}.Tools()[1]
+	for _, check := range []struct {
+		key   string
+		files bool
+	}{{"rev-kept", false}, {"rev-kept", true}, {"rev-inactive", true}} {
+		raw, _ := json.Marshal(map[string]any{"conversation_id": chat.ID, "source_id": "work:" + check.key, "include_file_refs": check.files})
+		result, err := tool.Execute(context.Background(), raw)
+		if check.key == "rev-inactive" {
+			if err == nil || result.Content != "" {
+				t.Fatalf("unselected Work branch was readable: %s", result.Content)
+			}
+			continue
+		}
+		if err != nil || strings.Contains(result.Content, path) != check.files ||
+			strings.Contains(result.Content, hash) != check.files || strings.Contains(result.Content, "Private tool payload") {
+			t.Fatalf("incorrect file reference projection: %s, %v", result.Content, err)
+		}
+	}
+}
