@@ -109,7 +109,7 @@ func (s Store) QuietWatchAudit(jobID string, limit int) (QuietAudit, error) {
 		return QuietAudit{}, err
 	}
 	hasWatch := false
-	if current, err := s.Load(jobID); err == nil && current.GoalWatch {
+	if current, err := s.Load(jobID); err == nil && (current.GoalWatch || current.AlertWhen != "") {
 		hasWatch = true
 	}
 	var audit QuietAudit
@@ -149,7 +149,7 @@ func (s Store) QuietWatchAudit(jobID string, limit int) (QuietAudit, error) {
 		}
 	}
 	if !hasWatch {
-		return QuietAudit{}, errors.New("job has no goal watch history")
+		return QuietAudit{}, errors.New("job has no watch history")
 	}
 	return audit, nil
 }
@@ -170,7 +170,7 @@ func (s Store) quietWatchAttempt(jobID, attemptID string) (Attempt, error) {
 		return Attempt{}, err
 	}
 	if !watch {
-		return Attempt{}, errors.New("attempt is not a goal watch")
+		return Attempt{}, errors.New("attempt has no watch agreement")
 	}
 	return attempt, nil
 }
@@ -186,7 +186,16 @@ func (s Store) isWatchAttempt(jobID, attemptID string) (bool, error) {
 	if original.ExecutionID != attemptID || original.Definition.ID != jobID {
 		return false, errors.New("job attempt intent identity does not match")
 	}
-	return original.Definition.GoalWatch, nil
+	return original.Definition.GoalWatch || original.Definition.AlertWhen != "", nil
+}
+
+// QuietFeedback returns the current review of a retained quiet check. A cleared
+// review has no verdict and must not be reused by later runs.
+func (s Store) QuietFeedback(jobID, attemptID string) (QuietReview, error) {
+	if _, err := s.quietWatchAttempt(jobID, attemptID); err != nil {
+		return QuietReview{}, err
+	}
+	return s.loadQuietReview(jobID, attemptID)
 }
 
 func (s Store) loadQuietReview(jobID, attemptID string) (QuietReview, error) {

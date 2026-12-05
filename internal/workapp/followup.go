@@ -493,9 +493,9 @@ func (m Model) followupPanel() uisnapshot.Panel {
 		p.Hints = []uisnapshot.Hint{{Shortcut: "P", Action: pause}, {Shortcut: "X", Action: "check now", Group: "more"}, {Shortcut: "H", Action: "recovery and offline history", Group: "more"}, {Shortcut: "R", Action: "refresh"}, {Shortcut: "Esc", Action: "back"}}
 		if c.Definition.GoalWatch {
 			p.Hints = append(p.Hints, uisnapshot.Hint{Shortcut: "E", Action: "edit agreement"})
-			if m.config.ReadQuietChecks != nil {
-				p.Hints = append(p.Hints, uisnapshot.Hint{Shortcut: "Q", Action: "review quiet checks", Group: "more"})
-			}
+		}
+		if (c.Definition.GoalWatch || c.Definition.AlertWhen != "") && m.config.ReadQuietChecks != nil {
+			p.Hints = append(p.Hints, uisnapshot.Hint{Shortcut: "Q", Action: "review quiet checks", Group: "more"})
 		}
 		if !m.config.SupervisorRunning {
 			p.Hints = append(p.Hints, uisnapshot.Hint{Shortcut: "S", Action: "start supervisor", Group: "more"})

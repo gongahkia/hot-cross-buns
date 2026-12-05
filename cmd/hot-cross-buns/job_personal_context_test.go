@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/inbox"
 	"github.com/gongahkia/hot-cross-buns/internal/jobs"
 	"github.com/gongahkia/hot-cross-buns/internal/memory"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
@@ -76,5 +77,96 @@ func TestScheduledWorkUsesReviewedPersonalContext(t *testing.T) {
 	ordinary := jobWorkRequest(definition)
 	if ordinary.ScheduledPersonalContext || ordinary.ScheduledRecallTerms != "" {
 		t.Fatal("opt-out retained personal context")
+	}
+}
+
+func TestRecurringWorkCarriesOnlyCurrentReviewedFeedback(t *testing.T) {
+	c := followupControllerForTest(t)
+	definition := requireSchedule(t, c, map[string]any{"action": "create", "title": "Rehearsal checks", "prompt": "Check for rehearsal changes", "cron": "*/5 * * * *"}, "once")
+	definition.AlertWhen = "Only notify for venue or date changes"
+	store, err := jobs.Open(c.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := inbox.Open(c.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	record := func(def jobs.Definition, summary string, at time.Time, quiet bool) jobs.Attempt {
+		t.Helper()
+		attempt, err := store.Begin(def, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attempt.Status, attempt.Conversation, attempt.FinishedAt = "completed", c.request.ConversationID, at
+		attempt.StartedAt = at.Add(-time.Second)
+		attempt.Summary, attempt.WatchAttention = summary, !quiet
+		attempt.NotificationPolicySHA256 = jobNotificationPolicyHash(def)
+		if quiet {
+			attempt.WatchDecision = &jobs.WatchDecision{Status: "quiet", Summary: summary}
+		}
+		if err := store.Record(attempt); err != nil {
+			t.Fatal(err)
+		}
+		return attempt
+	}
+	rate := func(def jobs.Definition, attempt jobs.Attempt, rating string, at time.Time) string {
+		t.Helper()
+		id := inbox.JobUpdateID(def.ID, attempt.ID)
+		_, err := mailbox.Add(inbox.Entry{ID: id, Kind: "job", Status: "completed", Title: def.Name, Summary: attempt.Summary, JobID: def.ID, AttemptID: attempt.ID, ConversationID: attempt.Conversation, CreatedAt: attempt.FinishedAt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mailbox.Rate(id, rating, at); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	alert := record(definition, "A formatting-only edit.", now.Add(-time.Hour), false)
+	alertID := rate(definition, alert, "noise", now.Add(-time.Minute))
+	quiet := record(definition, "No change detected.", now.Add(-2*time.Hour), true)
+	if _, err := store.ReviewQuietWatch(definition.ID, quiet.ID, "missed", "The annex room moved to Birch Hall.", now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	stale := definition
+	stale.Objective = "Check an unrelated project"
+	rate(stale, record(stale, "Stale policy concern.", now.Add(-3*time.Hour), false), "wrong", now.Add(-time.Minute))
+	unrelated := definition
+	unrelated.ID = "job-unrelated"
+	rate(unrelated, record(unrelated, "Another job's concern.", now.Add(-3*time.Hour), false), "wrong", now.Add(-time.Minute))
+	rate(definition, record(definition, "Expired concern.", now.AddDate(0, 0, -95), false), "useful", now.AddDate(0, 0, -94))
+	record(definition, "Unrated concern.", now.Add(-4*time.Hour), false)
+	request, err := preparedJobWorkRequest(definition, c.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{alert.ID, quiet.ID, "formatting-only", "Birch Hall", `"verdict":"missed"`} {
+		if !strings.Contains(request.System, expected) {
+			t.Errorf("feedback missing %q", expected)
+		}
+	}
+	for _, forbidden := range []string{"Stale policy", "Expired concern", "Unrated concern", "Another job's concern"} {
+		if strings.Contains(request.System, forbidden) {
+			t.Errorf("unexpected feedback %q", forbidden)
+		}
+	}
+	model := &workScriptedModel{turns: []agent.Turn{{Text: `{"attention":false,"urgent":false,"summary":"Quiet check","next_step":"","rationale":"No change in fixture","evidence":[],"change_ids":[]}`}}}
+	service := workrun.Service{Executor: workrun.Executor{Model: model, StateDir: c.stateDir}}
+	_, err = runJobProcessWith(context.Background(), definition, c.stateDir, func(ctx context.Context, _, _, _ string, request workrun.Request) (workrun.Outcome, error) {
+		return service.Execute(ctx, request)
+	})
+	if err != nil || len(model.requests) == 0 || !strings.Contains(model.requests[0].System, "The annex room moved to Birch Hall.") {
+		t.Fatalf("reviewed correction did not reach the scheduled model request: %v", err)
+	}
+	if _, err := mailbox.Rate(alertID, "clear", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReviewQuietWatch(definition.ID, quiet.ID, "clear", "", now); err != nil {
+		t.Fatal(err)
+	}
+	request, err = preparedJobWorkRequest(definition, c.stateDir)
+	if err != nil || strings.Contains(request.System, "Reviewed feedback for this recurring task") {
+		t.Fatalf("withdrawn feedback appeared: %v", err)
 	}
 }

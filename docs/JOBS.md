@@ -293,7 +293,7 @@ and after an inbox action, including actions through `/jobs inbox ...`.
 Urgent job alerts show an explicit marker in the private command output and application inbox; a
 user rating is independent of that model-assigned label.
 
-`hot-cross-buns job quiet-audit JOB_ID` lists the newest 50 completed goal-watch checks
+`hot-cross-buns job quiet-audit JOB_ID` lists the newest 50 completed checks under a watch or notification agreement
 where the model explicitly chose quiet, along with their attempt IDs, retained
 connected-item change counts, summaries, and Work IDs. It counts every retained
 quiet decision, even when only 50 rows are displayed. After inspecting the
@@ -305,6 +305,13 @@ excludes unchanged-input skips, because no new model decision was made, and
 excludes alerted and failed attempts. Unreviewed checks are not assumed correct
 or missed. These user labels can support a supervised recall study only when
 the relevant quiet checks are actually reviewed; counts alone are not recall.
+
+On a recurring job's next model-evaluated run, HCB can include up to four
+explicit ratings or quiet-check reviews from the last 64 completed attempts
+under the same reviewed agreement. Reviews expire after 90 days. Clearing a rating or
+quiet-check review removes it from future runs. The feedback helps the job
+recognize repeat noise and check for previously missed changes against live
+evidence. The reviewed scope and notification agreement still apply.
 
 - Cron is evaluated in an explicit IANA timezone and claimed in UTC.
 - `missed` is either `skip` or `run_once`; replaying every missed interval

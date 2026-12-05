@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
-	"github.com/gongahkia/hot-cross-buns/internal/inbox"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 	"strings"
 	"testing"
@@ -169,41 +168,5 @@ func TestGoalWatchDoesNotPresentConcurrentEditsAsCurrent(t *testing.T) {
 		if !pause && (result.WatchDecision.Status != "review" || !result.WatchAttention) {
 			t.Fatalf("stale conclusion accepted: %#v", result)
 		}
-	}
-}
-
-func TestGoalWatchFeedbackIsScopedAndCorrectionsAreFresh(t *testing.T) {
-	state := t.TempDir()
-	mailbox, err := inbox.Open(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	goalID := "goal-aaaaaaaaaaaaaaaaaaaaaaaa"
-	for _, id := range []string{"job-watch", "job-other"} {
-		_, err := mailbox.Add(inbox.Entry{ID: id, Kind: "job", Title: "Update", Summary: id + " concern", JobID: id, GoalID: goalID, Status: "completed"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := mailbox.Rate(id, "noise", time.Now()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	definition := jobs.Definition{ID: "job-watch", GoalID: goalID}
-	text, err := goalWatchContinuity(state, definition, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(text, "job-watch concern") || strings.Contains(text, "job-other concern") {
-		t.Fatalf("incorrect feedback scope: %s", text)
-	}
-	if _, err := mailbox.Rate("job-watch", "clear", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	text, err = goalWatchContinuity(state, definition, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(text, "job-watch concern") {
-		t.Fatalf("withdrawn feedback retained: %s", text)
 	}
 }

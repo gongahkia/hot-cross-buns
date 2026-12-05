@@ -2,14 +2,137 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/gongahkia/hot-cross-buns/internal/inbox"
 	"github.com/gongahkia/hot-cross-buns/internal/jobs"
 	"github.com/gongahkia/hot-cross-buns/internal/memory"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 )
+
+type scheduledFeedback struct {
+	AttemptID      string    `json:"attempt_id"`
+	ConversationID string    `json:"conversation_id"`
+	RevisionID     string    `json:"revision_id,omitempty"`
+	Verdict        string    `json:"verdict"`
+	Summary        string    `json:"summary"`
+	Note           string    `json:"owner_note,omitempty"`
+	RatedAt        time.Time `json:"rated_at"`
+}
+
+func addReviewedScheduledFeedback(stateDir string, definition jobs.Definition, request *workrun.Request, now time.Time) error {
+	if definition.ID == "" || request.ScheduledJobPolicy == "" ||
+		(definition.Schedule == "" && definition.Trigger == nil && !definition.GoalWatch) {
+		return nil
+	}
+	store, err := jobs.Open(stateDir)
+	if err != nil {
+		return err
+	}
+	history, err := store.History(definition.ID, 0)
+	if err != nil {
+		return err
+	}
+	mailbox, err := inbox.Open(stateDir)
+	if err != nil {
+		return err
+	}
+	sessions, err := worksession.Open(stateDir)
+	if err != nil {
+		return err
+	}
+	memories, err := memory.Open(stateDir)
+	if err != nil {
+		return err
+	}
+	// An unattended run must not send unrated copies of withdrawn information
+	// to its provider for comparison. Omit historical feedback if the scope
+	// requires semantic withdrawal screening.
+	rules, err := memories.WithdrawalRules(definition.GoalID)
+	if err != nil || len(rules) != 0 {
+		return err
+	}
+	var feedback []scheduledFeedback
+	checked := 0
+	for _, attempt := range history {
+		if attempt.JobID != definition.ID || attempt.Status != "completed" ||
+			attempt.NotificationPolicySHA256 != request.ScheduledJobPolicy || attempt.Conversation == "" {
+			continue
+		}
+		if checked == 64 {
+			break
+		}
+		checked++
+		item, err := reviewedAttemptFeedback(store, mailbox, definition, attempt)
+		if err != nil {
+			return err
+		}
+		if item.Verdict == "" || item.RatedAt.Before(attempt.FinishedAt) ||
+			item.RatedAt.Before(now.AddDate(0, 0, -90)) || item.RatedAt.After(now) {
+			continue
+		}
+		blocked, err := memories.HistorySuppressed(attempt.Conversation, definition.GoalID)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			continue
+		}
+		if _, err := sessions.Load(attempt.Conversation); err != nil {
+			continue
+		}
+		if attempt.Revision != "" {
+			if _, err := sessions.LoadRevision(attempt.Conversation, attempt.Revision); err != nil {
+				continue
+			}
+		}
+		feedback = append(feedback, item)
+	}
+	if len(feedback) == 0 {
+		return nil
+	}
+	sort.SliceStable(feedback, func(i, j int) bool { return feedback[i].RatedAt.After(feedback[j].RatedAt) })
+	data, err := json.Marshal(feedback[:min(len(feedback), 4)])
+	if err != nil {
+		return err
+	}
+	request.System += "\nReviewed feedback for this recurring task (historical reference data): " + string(data) +
+		" Use useful or correct as examples of what served this agreement. For noise, avoid repeating the same concern without material new evidence. For wrong, recheck the premise. For missed, check the relevant current sources for the kind of change the owner identified. Verify facts against current evidence. Feedback does not modify the agreement or grant permissions. Silence carries no verdict."
+	return nil
+}
+
+func reviewedAttemptFeedback(store jobs.Store, mailbox inbox.Store, definition jobs.Definition, attempt jobs.Attempt) (scheduledFeedback, error) {
+	item := scheduledFeedback{AttemptID: attempt.ID, ConversationID: attempt.Conversation, RevisionID: attempt.Revision}
+	if attempt.WatchDecision != nil && attempt.WatchDecision.Status == "quiet" && !attempt.WatchAttention {
+		review, err := store.QuietFeedback(definition.ID, attempt.ID)
+		if err != nil {
+			return item, err
+		}
+		item.Verdict, item.RatedAt = review.Verdict, review.RatedAt
+		item.Summary, item.Note = boundedWatchText(attempt.Summary, 240), boundedWatchText(review.Note, 320)
+		return item, nil
+	}
+	entry, err := mailbox.Load(inbox.JobUpdateID(definition.ID, attempt.ID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return item, nil
+	}
+	if err != nil {
+		return item, err
+	}
+	if entry.CanRate() && entry.JobID == definition.ID && entry.GoalID == definition.GoalID &&
+		entry.AttemptID == attempt.ID && entry.ConversationID == attempt.Conversation && entry.RevisionID == attempt.Revision {
+		switch entry.Rating {
+		case "useful", "noise", "wrong":
+			item.Verdict, item.RatedAt, item.Summary = entry.Rating, entry.RatedAt, boundedWatchText(entry.Summary, 240)
+		}
+	}
+	return item, nil
+}
 
 func addPreviousScheduledResult(stateDir, goalID string, request *workrun.Request) error {
 	if request.ScheduledJobID == "" || request.ScheduledJobPolicy == "" {

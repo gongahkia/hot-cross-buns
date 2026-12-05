@@ -784,6 +784,9 @@ func jobWorkRequest(definition jobs.Definition) workrun.Request {
 
 func preparedJobWorkRequest(definition jobs.Definition, stateDir string) (workrun.Request, error) {
 	request := jobWorkRequest(definition)
+	if err := addReviewedScheduledFeedback(stateDir, definition, &request, time.Now()); err != nil {
+		return request, err
+	}
 	if definition.PersonalContext {
 		if err := addPreviousScheduledResult(stateDir, definition.GoalID, &request); err != nil {
 			return request, err
