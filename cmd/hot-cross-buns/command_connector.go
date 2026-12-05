@@ -141,7 +141,18 @@ func addConnector(id string, arguments []string, out io.Writer) error {
 	case "mcp", connector.KindRemoteMCP:
 		kind = connector.KindRemoteMCP
 	default:
-		return fmt.Errorf("unknown connector kind %q", *kindName)
+		for _, preset := range connectionPresets {
+			if strings.EqualFold(strings.TrimSpace(*kindName), preset.kind) {
+				kind = preset.kind
+				if *resource == "" {
+					*resource = preset.resource
+				}
+				break
+			}
+		}
+		if kind == "" {
+			return fmt.Errorf("unknown connector kind %q", *kindName)
+		}
 	}
 	if strings.TrimSpace(*resource) == "" {
 		switch kind {
@@ -341,6 +352,9 @@ func loginConnector(id string, arguments []string, in io.Reader, out io.Writer) 
 		}
 		token = string(contents)
 	}
+	if err := connector.ValidateWorkspaceToken(descriptor, strings.TrimSpace(token)); err != nil {
+		return err
+	}
 	credential, err := auth.NewBearerToken(token, time.Time{})
 	if err != nil {
 		return err
@@ -462,6 +476,11 @@ func testConnector(id string, out io.Writer) error {
 }
 
 func connectorTestInvocation(descriptor connector.Descriptor) (string, []byte) {
+	for _, operation := range descriptor.Operations() {
+		if operation.ID == "whoami" && operation.Capability == action.ConnectedRead {
+			return "whoami", []byte(`{}`)
+		}
+	}
 	switch descriptor.Kind {
 	case connector.KindMicrosoft365, connector.KindLinear, connector.KindTodoist, connector.KindDropbox:
 		return "whoami", []byte(`{}`)

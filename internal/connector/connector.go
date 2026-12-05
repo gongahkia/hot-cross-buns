@@ -214,9 +214,10 @@ func GoogleAccountPin(descriptor Descriptor, subject string) string {
 
 // Operations returns independent, Hot Cross Buns-owned operation metadata.
 func (d Descriptor) Operations() []Operation {
-	switch d.Kind {
-	case KindMicrosoft365, KindLinear, KindTodoist, KindDropbox:
+	if productivityKind(d.Kind) {
 		return productivityOperations(d)
+	}
+	switch d.Kind {
 	case KindHTTPJSON:
 		return []Operation{{
 			ID:          "fetch",

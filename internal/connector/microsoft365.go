@@ -457,6 +457,13 @@ func microsoftAction(d Descriptor, op string, raw []byte) (string, []byte, error
 	return "", nil, errors.New("unsupported Microsoft action")
 }
 func productivityActionMethod(kind, op string) string {
+	if service := workspaceAPI(kind); service != nil {
+		for _, spec := range service.writes {
+			if spec.id == op {
+				return spec.method
+			}
+		}
+	}
 	if kind == KindMicrosoft365 {
 		if strings.HasSuffix(op, "_delete") {
 			return http.MethodDelete

@@ -53,15 +53,6 @@ func (c *connectionControls) call(ctx context.Context, operation string, args []
 	}
 	switch operation {
 	case "status", "select":
-	case "add-microsoft365", "add-linear", "add-todoist", "add-dropbox", "add-mcp", "add-slack", "add-notion", "add-atlassian", "add-json", "add-github", "add-gitlab":
-		d, err := serviceConnectionDescriptor(operation, args)
-		if err != nil {
-			return workapp.ControlScreen{}, err
-		}
-		if err := addNativeConnection(d); err != nil {
-			return workapp.ControlScreen{}, err
-		}
-		id, notice = d.ID, "Connection added. Complete authentication, check access and select it for your chat."
 	case "add-google", "add-google-bundled":
 		if operation == "add-google-bundled" {
 			if !bundledGoogleAvailable() || len(args) != 2 {
@@ -206,6 +197,9 @@ func (c *connectionControls) call(ctx context.Context, operation string, args []
 			if d.Authentication != connector.AuthBearer {
 				return workapp.ControlScreen{}, errors.New("this connection needs browser sign-in")
 			}
+			if err := connector.ValidateWorkspaceToken(d, strings.TrimSpace(args[3])); err != nil {
+				return workapp.ControlScreen{}, err
+			}
 			token, err := auth.NewBearerToken(args[3], time.Time{})
 			if err != nil {
 				return workapp.ControlScreen{}, err
@@ -303,7 +297,14 @@ func (c *connectionControls) call(ctx context.Context, operation string, args []
 		}
 
 	default:
-		return workapp.ControlScreen{}, errors.New("unknown connection action")
+		d, err := serviceConnectionDescriptor(operation, args)
+		if err != nil {
+			return workapp.ControlScreen{}, err
+		}
+		if err := addNativeConnection(d); err != nil {
+			return workapp.ControlScreen{}, err
+		}
+		id, notice = d.ID, "Connection added. Complete authentication, check access and select it for your chat."
 	}
 	screen, err := c.screen(id)
 	if notice != "" {
@@ -507,6 +508,11 @@ func connectionReadProbes(d connector.Descriptor, now time.Time) []connectionRea
 }
 
 func connectionServiceLabel(kind string) string {
+	for _, preset := range connectionPresets {
+		if kind == preset.kind {
+			return preset.name
+		}
+	}
 	if label := map[string]string{connector.KindMicrosoft365: "Microsoft 365", connector.KindLinear: "Linear", connector.KindTodoist: "Todoist", connector.KindDropbox: "Dropbox", connector.KindGitHub: "GitHub", connector.KindGitLab: "GitLab", connector.KindGoogle: "Google", connector.KindSlack: "Slack", connector.KindNotion: "Notion", connector.KindAtlassian: "Atlassian", connector.KindHTTPJSON: "JSON API", connector.KindHTTPWebhook: "Webhook", connector.KindRemoteMCP: "MCP service"}[kind]; label != "" {
 		return label
 	}

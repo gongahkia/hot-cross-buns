@@ -557,6 +557,9 @@ func (r Runtime) invokeService(ctx context.Context, descriptor Descriptor, opera
 	if err != nil {
 		return Result{}, err
 	}
+	if descriptor.Kind == "zoom" && operation.ID == "meeting_transcript" {
+		return r.zoomTranscript(ctx, descriptor, result)
+	}
 	return result, nil
 }
 
@@ -1064,6 +1067,9 @@ func (r Runtime) requestJSONWithPrecondition(ctx context.Context, descriptor Des
 		request.Header.Set("Authorization", "Bearer "+token)
 		if descriptor.Kind == KindLinear && descriptor.Authentication == AuthBearer {
 			request.Header.Set("Authorization", token)
+		}
+		if err := workspaceAuthorization(request.Header, descriptor, token); err != nil {
+			return Result{}, err
 		}
 	}
 	if descriptor.Kind == KindDropbox && operation == "file_download" {

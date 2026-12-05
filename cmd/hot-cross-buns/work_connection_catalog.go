@@ -13,7 +13,7 @@ type connectionPreset struct {
 	action, kind, key, name, detail, description, resource, help, docs string
 }
 
-var connectionPresets = []connectionPreset{
+var connectionPresets = append([]connectionPreset{
 	{action: "add-github", kind: connector.KindGitHub, key: "G", name: "GitHub", detail: "Read issues, PRs, branches and CI results; review changes before publishing.", description: "Connect one repository with a fine-grained personal access token. Grant Pull requests read (write for changes), Contents read, Checks read, Issues read (write for changes), and Actions read. Enter the token privately after saving. Code pushes remain a separately authorized CLI workflow.", help: "Repository API URL: https://api.github.com/repos/owner/repo", docs: "https://docs.github.com/en/rest/pulls/pulls"},
 	{action: "add-gitlab", kind: connector.KindGitLab, key: "L", name: "GitLab", detail: "Read issues, merge requests and pipelines; review changes before publishing.", description: "Connect one project with a personal or project access token. Use read_api for reads or api for reviewed changes. Find the numeric project ID in GitLab project settings. Self-managed HTTPS instances are supported. Enter the token privately after saving. Code pushes remain a separate CLI workflow.", help: "Project API URL: https://gitlab.com/api/v4/projects/123 (replace 123 with your project ID)", docs: "https://docs.gitlab.com/api/rest/authentication/"},
 	{action: "add-slack", kind: connector.KindSlack, key: "S", name: "Slack", resource: "https://slack.com/api",
@@ -38,6 +38,18 @@ var connectionPresets = []connectionPreset{
 		detail:      "Read a JSON endpoint from another service using its access token.",
 		description: "Connect one exact JSON resource. After saving, enter its bearer access token privately. This connection reads the configured endpoint; it does not publish changes.",
 		help:        "The exact HTTPS URL that returns JSON. Do not include tokens or passwords in the URL."},
+}, workspaceConnectionPresets()...)
+
+func workspaceConnectionPresets() []connectionPreset {
+	services := connector.WorkspaceServices()
+	presets := make([]connectionPreset, 0, len(services))
+	keys := strings.Fields("B C E F H K Q U V W Y")
+	for i, service := range services {
+		presets = append(presets, connectionPreset{action: "add-" + service.Kind, kind: service.Kind, key: keys[i],
+			name: service.Name, resource: service.Resource, detail: service.Detail, description: service.Setup,
+			help: service.ResourceHelp, docs: service.Docs})
+	}
+	return presets
 }
 
 func serviceConnectionActions() []workapp.ControlAction {

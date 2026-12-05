@@ -22,7 +22,7 @@ const (
 )
 
 func productivityKind(kind string) bool {
-	return kind == KindMicrosoft365 || kind == KindLinear || kind == KindTodoist || kind == KindDropbox
+	return kind == KindMicrosoft365 || kind == KindLinear || kind == KindTodoist || kind == KindDropbox || workspaceAPI(kind) != nil
 }
 func validateProductivityResource(d Descriptor, u *url.URL) error {
 	if d.Kind == KindMicrosoft365 && d.Authentication == AuthOAuth && u.Scheme != "http" && (d.OAuthAuthorizeURL != MicrosoftAuthorizeURL || d.OAuthTokenURL != MicrosoftTokenURL) {
@@ -32,12 +32,25 @@ func validateProductivityResource(d Descriptor, u *url.URL) error {
 	if u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || strings.HasSuffix(d.Resource, "/") {
 		return errors.New("use the service API base without a query, fragment or trailing slash")
 	}
+	if service := workspaceAPI(d.Kind); service != nil {
+		expected = service.Resource
+		if d.Kind == "zendesk" {
+			subdomain := strings.TrimSuffix(u.Host, ".zendesk.com")
+			if u.Scheme == "https" && subdomain != u.Host && idPattern.MatchString(subdomain) && u.Path == "/api/v2" {
+				return nil
+			}
+			expected = "https://YOUR_SUBDOMAIN.zendesk.com/api/v2"
+		}
+	}
 	if d.Resource != expected && !(u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
 		return fmt.Errorf("%s requires the exact API base %s", d.Kind, expected)
 	}
 	return nil
 }
 func productivityOperations(d Descriptor) []Operation {
+	if service := workspaceAPI(d.Kind); service != nil {
+		return service.operations()
+	}
 	var specs []serviceOperation
 	switch d.Kind {
 	case KindMicrosoft365:
@@ -72,6 +85,9 @@ func productivityRead(d Descriptor, op string, in serviceInput) (string, string,
 	case KindDropbox:
 		return dropboxRead(d, op, in)
 	}
+	if service := workspaceAPI(d.Kind); service != nil {
+		return service.read(d, op, in)
+	}
 	return "", "", nil, errors.New("unsupported productivity connector")
 }
 func productivityAction(d Descriptor, op string, payload []byte) (string, []byte, error) {
@@ -84,6 +100,9 @@ func productivityAction(d Descriptor, op string, payload []byte) (string, []byte
 		return todoistAction(d, op, payload)
 	case KindDropbox:
 		return dropboxAction(d, op, payload)
+	}
+	if service := workspaceAPI(d.Kind); service != nil {
+		return service.write(d, op, payload)
 	}
 	return "", nil, errors.New("unsupported productivity action")
 }
