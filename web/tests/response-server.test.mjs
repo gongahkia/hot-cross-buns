@@ -15,9 +15,15 @@ test('quoted response drafts validate retained excerpts, reach the backend and r
  try{
   live=await events(app.url);const state=await live.until(value=>value.responses?.length>0&&value.state?.conversation_id),context=state.context,ref=state.responses[0];
   let result=await action(app,{op:'response',action:'quote',context,id:ref.id,digest:ref.digest,text:'Invented response text'});assert.equal(result.status,400);
-  result=await action(app,{op:'response',action:'quote',context,id:ref.id,digest:ref.digest,text:'A quiet note 1.'});assert.equal(result.status,200);const quote=result.value.response_quote;assert.equal(quote.text,'A quiet note 1.');
-  result=await action(app,{op:'save',context,text:'Explain this passage.'});assert.equal(result.status,200);assert.deepEqual(result.value.response_quote,quote);
-  const restored=await action(app,{op:'draft',context});assert.deepEqual(restored.value.response_quote,quote);
+  result=await action(app,{op:'response',action:'quote',context,id:ref.id,digest:ref.digest,text:'A quiet note 1.',draftText:'Explain this passage.',quotePosition:8});
+  assert.equal(result.status,200);
+  const quote=result.value.response_quote;
+  assert.equal(quote.text,'A quiet note 1.');
+  assert.equal(quote.position,8);
+  result=await action(app,{op:'save',context,text:'Explain this passage.',quotePosition:12});
+  assert.equal(result.status,200);
+  const restored=await action(app,{op:'draft',context});
+  assert.deepEqual(restored.value.response_quote,{...quote,position:12});
   const invalid=await action(app,{op:'send',context,id:randomUUID(),text:'Explain this passage.',files:[],response_quote:{...quote,text:'Invented'}});assert.equal(invalid.status,409);
   const request={op:'send',context,id:randomUUID(),text:'Explain this passage.',files:[],response_quote:quote};
   assert.equal((await action(app,request)).status,200);assert.equal((await action(app,request)).status,200);

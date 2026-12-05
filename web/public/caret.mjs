@@ -7,7 +7,7 @@ const mirrorProperties = [
   'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'wordBreak', 'overflowWrap',
 ];
 
-export function installSmoothCaret() {
+export function installSmoothCaret({ composerCaret } = {}) {
   const media = window.matchMedia('(prefers-reduced-motion: reduce)');
   const caret = document.createElement('span');
   caret.className = 'smooth-caret';
@@ -69,7 +69,13 @@ export function installSmoothCaret() {
     if (media.matches || window.matchMedia('(forced-colors: active)').matches || composing || document.hidden) { hide(); return; }
     const active = document.activeElement;
     let target;
-    try { target = active?.matches(textInputs) ? inputRect(active) : selectionRect(); }
+    try {
+      if (active?.matches(textInputs)) target = inputRect(active);
+      else {
+        const editor = !active?.closest('dialog[open], [popover]') && composerCaret?.();
+        target = editor ? { ...editor, root: document.body, composingDraft: !editor.input } : selectionRect();
+      }
+    }
     catch { hide(); return; }
     if (!target) { hide(); return; }
     const { root } = target;
@@ -99,11 +105,11 @@ export function installSmoothCaret() {
     }
     caret.style.height = target.height + 'px';
     caret.style.transform = `translate3d(${x}px,${y}px,0)`;
-    caret.dataset.reading = String(!field);
+    caret.dataset.reading = String(!field && !target.composingDraft);
     lastRect = { left: target.left, top: target.top, height: target.height };
     lastScrollY = window.scrollY;
     clearTimeout(hideTimer);
-    if (!field) hideTimer = setTimeout(hide, Math.max(0, readUntil - Date.now()));
+    if (!field && !target.composingDraft) hideTimer = setTimeout(hide, Math.max(0, readUntil - Date.now()));
     requestAnimationFrame(() => caret.classList.remove('caret-snap'));
   }
   function schedule() {
@@ -116,7 +122,7 @@ export function installSmoothCaret() {
     if (pointerText) readUntil = Date.now() + 1400;
     schedule();
   }, true);
-  for (const event of ['selectionchange', 'input', 'keyup', 'focusin', 'focusout', 'scroll']) document.addEventListener(event, schedule, true);
+  for (const event of ['selectionchange', 'input', 'keyup', 'focusin', 'focusout', 'scroll', 'composer-caret']) document.addEventListener(event, schedule, true);
   document.addEventListener('compositionstart', () => { composing = true; hide(); });
   document.addEventListener('compositionend', () => { composing = false; schedule(); });
   document.addEventListener('visibilitychange', schedule);

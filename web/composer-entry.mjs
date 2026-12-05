@@ -1,4 +1,4 @@
-import { EditorState, Compartment, Prec } from '@codemirror/state';
+import { EditorState, Compartment, Prec, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, keymap, Decoration, ViewPlugin, WidgetType, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentMore, indentLess } from '@codemirror/commands';
 import { markdown, insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown';
@@ -82,16 +82,69 @@ const richText = ViewPlugin.fromClass(class {
   update(update) { if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged) this.decorations = decorations(update.view); }
 }, { decorations: plugin => plugin.decorations });
 
+class DictationWidget extends WidgetType {
+  constructor(text) { super(); this.text = text; }
+  eq(other) { return this.text === other.text; }
+  toDOM(view) {
+    const document = view.dom.ownerDocument, span = document.createElement('span');
+    const tail = document.createElement('span'); tail.className = 'dictation-caret-anchor'; tail.setAttribute('aria-hidden', 'true');
+    span.className = 'dictation-draft';
+    span.append(document.createTextNode(this.text), tail);
+    return span;
+  }
+  updateDOM(span) {
+    const node = span.firstChild;
+    if (this.text.startsWith(node.data)) node.appendData(this.text.slice(node.length));
+    else node.data = this.text;
+    return true;
+  }
+}
+const setDictation = StateEffect.define();
+const dictation = StateField.define({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    if (transaction.docChanged) value = Decoration.none;
+    for (const effect of transaction.effects) if (effect.is(setDictation)) {
+      value = effect.value === null ? Decoration.none : Decoration.set([
+        Decoration.widget({ widget: new DictationWidget(effect.value), side: 1 }).range(transaction.newDoc.length),
+      ]);
+    }
+    return value;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
+
+const setCitation = StateEffect.define();
+class CitationWidget extends WidgetType {
+  constructor(node) { super(); this.node = node; }
+  eq(other) { return this.node === other.node; }
+  toDOM() { return this.node; }
+}
+const citation = StateField.define({
+  create: () => null,
+  update(value, transaction) {
+    if (value && transaction.docChanged) {
+      value = { ...value, position: transaction.changes.mapPos(value.position, -1) };
+    }
+    for (const effect of transaction.effects) if (effect.is(setCitation)) value = effect.value;
+    return value;
+  },
+  provide: field => EditorView.decorations.from(field, value => value
+    ? Decoration.set(Decoration.widget({ widget: new CitationWidget(value.node), side: -1 }).range(value.position))
+    : Decoration.none),
+});
+
 export function richComposer(input) {
   const parent = document.createElement('div'); parent.className = 'rich-composer'; input.after(parent); input.hidden = true;
   const access = new Compartment(), hint = new Compartment();
   const nativeValue = Object.getOwnPropertyDescriptor(input.ownerDocument.defaultView.HTMLTextAreaElement.prototype, 'value');
   const nativeSelect = input.setSelectionRange.bind(input), nativeRange = input.setRangeText.bind(input);
-  let syncing = false;
+  let syncing = false, dictationText = null, accessKey;
+  const notifyCaret = () => parent.dispatchEvent(new Event('composer-caret', { bubbles: true }));
   const format = marker => view => { view.dispatch(formatSelection(view.state, marker)); return true; };
   const list = ordered => view => { view.dispatch(listSelection(view.state, ordered)); return true; };
   const extensions = [
-    markdown({ addKeymap: false }), indentUnit.of('    '), history(), richText, EditorView.lineWrapping,
+    markdown({ addKeymap: false }), indentUnit.of('    '), history(), richText, dictation, citation, EditorView.lineWrapping,
     access.of([]), hint.of(placeholder(input.placeholder)),
     Prec.highest(keymap.of([{ key: 'Mod-b', run: format('**') }, { key: 'Mod-i', run: format('*') }, { key: 'Mod-e', run: format('`') }, { key: 'Mod-Shift-x', run: format('~~') }, { key: 'Mod-Shift-8', run: list(false) }, { key: 'Mod-Shift-7', run: list(true) }])),
     keymap.of([...defaultKeymap, ...historyKeymap]),
@@ -108,6 +161,7 @@ export function richComposer(input) {
       pointerdown() { input.dispatchEvent(new Event('pointerdown')); return false; },
     })),
     EditorView.updateListener.of(update => {
+      if (update.docChanged || update.selectionSet || update.focusChanged || update.geometryChanged) notifyCaret();
       if (syncing) return;
       syncing = true;
       try {
@@ -129,6 +183,50 @@ export function richComposer(input) {
   input.setRangeText = (...args) => { nativeRange(...args); sync(); view.dispatch({ selection: { anchor: input.selectionStart, head: input.selectionEnd } }); };
   input.focus = () => view.focus();
   input.addEventListener('input', sync);
-  let accessKey;
-  return { view, reset() { view.setState(EditorState.create({ doc: input.value, extensions })); accessKey = undefined; }, update() { const key = [input.disabled, input.readOnly, input.placeholder].join(':'); if (key === accessKey) return; accessKey = key; view.dispatch({ effects: [access.reconfigure([EditorState.readOnly.of(input.disabled || input.readOnly), EditorView.editable.of(!input.disabled && !input.readOnly)]), hint.reconfigure(placeholder(input.placeholder))] }); }, destroy() { view.destroy(); parent.remove(); input.hidden = false; } };
+  function update() {
+    const readOnly = input.disabled || input.readOnly || dictationText !== null;
+    const key = [readOnly, input.placeholder].join(':');
+    if (key === accessKey) return;
+    accessKey = key;
+    view.dispatch({ effects: [access.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]), hint.reconfigure(placeholder(input.placeholder))] });
+  }
+  return {
+    view,
+    setCitation(node, position = 0) {
+      view.dispatch({ effects: setCitation.of(node ? { node, position: Math.min(position, view.state.doc.length) } : null) });
+    },
+    citationPosition() { return view.state.field(citation)?.position; },
+    reset() { dictationText = null; parent.classList.remove('dictating'); view.setState(EditorState.create({ doc: input.value, extensions })); accessKey = undefined; },
+    update,
+    preview(text) {
+      if (dictationText === text) return;
+      const active = text !== null;
+      if (active && dictationText === null) {
+        parent.style.setProperty('--dictation-box-height', Math.max(parent.getBoundingClientRect().height, 84) + 'px');
+      }
+      dictationText = text;
+      parent.classList.toggle('dictating', active);
+      view.dispatch({ effects: setDictation.of(text) });
+      update();
+      view.requestMeasure({
+        read() {
+          const tail = parent.querySelector('.dictation-caret-anchor')?.getBoundingClientRect(), box = view.scrollDOM.getBoundingClientRect();
+          return tail ? Math.max(0, tail.bottom - box.bottom) : 0;
+        },
+        write(overflow) { if (overflow) view.scrollDOM.scrollTop += overflow; notifyCaret(); },
+      });
+    },
+    caret() {
+      const rect = parent.querySelector('.dictation-caret-anchor')?.getBoundingClientRect();
+      if (rect?.height) return { left: rect.left, top: rect.top, height: rect.height };
+      const { main } = view.state.selection;
+      if (!view.hasFocus || view.state.readOnly || !main.empty) return;
+      const position = view.coordsAtPos(main.head, main.assoc || 1);
+      if (!position) return;
+      const box = view.scrollDOM.getBoundingClientRect();
+      if (position.bottom < box.top || position.top > box.bottom) return;
+      return { left: position.left, top: position.top, height: position.bottom - position.top, input: view.contentDOM };
+    },
+    destroy() { view.destroy(); parent.remove(); input.hidden = false; },
+  };
 }

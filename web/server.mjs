@@ -539,6 +539,8 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
           return host.branch({conversation_id:state.conversation_id,...response.boundary,request_id:body.requestId});
         }
         try{saved.response_quote=quoteResponse(response,body.action==='quote'?body.text:undefined);}catch(error){throw new RequestError(400,error.message);}
+        if (body.quotePosition !== undefined && (!Number.isInteger(body.quotePosition) || body.quotePosition < 0 || body.quotePosition > saved.text.length)) throw new RequestError(400,'Invalid citation position.');
+        saved.response_quote.position = body.quotePosition ?? 0;
         return saveDraft(saved);
       }
       case "draft":
@@ -594,6 +596,10 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
           corrections.edit(body.correction, body.text); return draft();
         }
         saved.text = body.text;
+        if (op === "save" && saved.response_quote && body.quotePosition !== undefined) {
+          if (!Number.isInteger(body.quotePosition) || body.quotePosition < 0 || body.quotePosition > saved.text.length) throw new RequestError(400,'Invalid citation position.');
+          saved.response_quote.position = body.quotePosition;
+        }
         if (op === "remove-file") saved.uploads = saved.uploads.filter(file => file.id !== body.id);
         return saveDraft(saved);
       }

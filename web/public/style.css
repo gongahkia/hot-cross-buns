@@ -194,6 +194,7 @@ kbd { font: .7rem system-ui; color: #9b9a97; margin-left: .3rem; }
 
 .caret-mirror { position: fixed; top: 0; left: -100000px; visibility: hidden; pointer-events: none; margin: 0; overflow: visible; }
 .smooth-caret-field { caret-color: transparent; }
+.rich-composer .cm-content.smooth-caret-field { caret-color: transparent; }
 .smooth-caret { display: block; top: 0; left: 0; width: 1.5px; border-radius: 1px; z-index: 2147483647; pointer-events: none; transform-origin: top left; transition: transform 115ms cubic-bezier(.2,.7,.25,1), height 115ms ease-out; }
 .smooth-caret::before { content: ''; display: block; height: 100%; width: 100%; background: #5f6b58; animation: caret-breathe 1.2s ease-in-out infinite; }
 .smooth-caret.caret-snap { transition: none; }
@@ -663,7 +664,12 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .composer-quote > svg { width: .95rem; height: .95rem; margin-top: .3rem; flex-shrink: 0; color: var(--muted); }
 .composer-quote > div { flex: 1; min-width: 0; }
 .composer-quote small, .message-quote small { display: block; font-size: .7rem; color: var(--muted); }
-.composer-quote blockquote { margin: .15rem 0 0; padding-left: .65rem; border-left: 2px solid #cfcec8; color: #66645e; font-size: .8rem; white-space: pre-wrap; max-height: 5rem; overflow: auto; overflow-wrap: anywhere; }
+.composer-citation { display: inline-flex; align-items: center; gap: .1rem; margin-inline: .14em; padding-inline: .16rem; vertical-align: middle; max-inline-size: min(100%, 26rem); border-radius: .35rem; background: var(--wash); }
+.composer-citation .citation-source { display: flex; align-items: center; min-inline-size: 0; gap: .35rem; padding: .05rem .3rem; color: var(--accent); }
+.citation-source span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-citation svg { width: .9rem; height: .9rem; flex: none; }
+.composer-citation .icon-button { width: 1.7rem; height: 1.7rem; flex: none; }
+.composer-citation button:hover:not(:disabled) { background: var(--line); }
 .turn .message-quote { border-left: 2px solid #cfcec8; padding-left: .8rem; margin: .1rem 0 .8rem; font-size: .85rem; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .user-reaction { display: block; width: fit-content; border: 1px solid var(--line); border-radius: 1rem; background: var(--wash); padding: .1rem .45rem; font-size: .9rem; margin-top: .35rem; }
 .selection-quote, .response-menu { position: fixed; inset: auto; margin: 0; border: 1px solid var(--line); border-radius: .5rem; background: var(--paper); box-shadow: 0 .2rem 1rem #37352f12; color: #37352f; padding: .4rem; }
@@ -679,7 +685,6 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .response-menu-quote svg { width: .85rem; height: .85rem; }
 .response-menu:popover-open, .selection-quote:popover-open { animation: response-appear 140ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .response-menu:popover-open, .selection-quote:popover-open { animation: none; } }
-.quote-origin { padding: 0; font-size: .7rem; color: var(--muted); text-align: left; }
 .quoted-source { outline: 1px solid #cfcec8; outline-offset: .5rem; border-radius: .2rem; }
 
 .file-reference { display: inline; padding: 0; border: 0; border-radius: 0; color: inherit; background: transparent; font: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: .2em; cursor: pointer; }

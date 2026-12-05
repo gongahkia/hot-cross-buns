@@ -46,6 +46,7 @@ import { attachmentEditor } from './attachment-editor.mjs';
 const $ = id => document.getElementById(id);
 const input = $("message"), dialog = $("detail"), detail = $("detail-body");
 const composer = richComposer(input);
+export const composerCaret = () => composer.caret();
 animateSurfaceHeight($('history'));
 animateSurfaceHeight(dialog);
 const detailMotion = viewTransition(detail);
@@ -81,18 +82,23 @@ const correctionBar = element('div', undefined, 'correction-context'); correctio
 document.querySelector('#composer').prepend(correctionBar);
 const draftTextKey = value => ':text:' + value?.context + (value?.correction ? ':correction:' + value.correction.id : '');
 const taskReplyBar=element('div',undefined,'composer-quote');taskReplyBar.hidden=true;document.querySelector('#composer').prepend(taskReplyBar);
-const quoteCard=element('div',undefined,'composer-quote');quoteCard.hidden=true;document.querySelector('#composer').prepend(quoteCard);
 const interaction= responseInteractions({transcript:$('transcript'),
  reply:ref=>respondTo(ref,'reply'), quote:(ref,text)=>respondTo(ref,'quote',text),
  react:async(ref,emoji)=>{if(pending)throw new Error('Resolve the pending message before reacting.');await flush();await call({op:'reaction',context:ref.context,id:ref.id,digest:ref.digest,emoji,requestId:crypto.randomUUID()});},
 });
 async function respondTo(ref,action,text){
   let focusContext;
+  const quotePosition = action === 'quote' ? input.selectionEnd : 0;
   await execute(async()=>{
     if(pending)throw new Error('Resolve the pending message before adding a quote.');
     await flush();
-    const next=await call({op:'response',action,context:ref.context,id:ref.id,digest:ref.digest,draftText:input.value,...(text!==undefined?{text}:{})});
-    if(next.context===snapshot.context){showDraft(next);window.getSelection()?.removeAllRanges();focusContext=next.context;}
+    const next=await call({op:'response',action,context:ref.context,id:ref.id,digest:ref.digest,draftText:input.value,quotePosition,...(text!==undefined?{text}:{})});
+    if(next.context===snapshot.context){
+      showDraft(next);
+      window.getSelection()?.removeAllRanges();
+      input.setSelectionRange(quotePosition, quotePosition);
+      focusContext=next.context;
+    }
   });
   if(focusContext===snapshot.context&&!input.disabled)input.focus();
 }
@@ -330,15 +336,10 @@ function showDraft(value) {
     close.append(icon('x')); close.setAttribute('aria-label', 'Clear update reply');
     taskReplyBar.append(icon('reply'), element('span', 'Replying about this update'), close);
   } else if(value?.reply_to_task_id){const close=button('',()=>void execute(async()=>{if(pending)throw Error('Wait for this message to be confirmed.');await flush();const next=await call({op:'clear-task-reply',context:value.context});if(next.context===snapshot.context)showDraft(next)}),'quiet icon-button');close.append(icon('x'));close.setAttribute('aria-label','Clear task reply');taskReplyBar.append(icon('reply'),button('Replying about this task',()=>void execute(()=>showTaskDetails(value.reply_to_task_id))),close)}
-  quoteCard.replaceChildren();quoteCard.hidden=!value?.response_quote;
-  if(value?.response_quote){
-    const text=element('div');
-    const origin=button(value.response_quote.role === 'user' ? 'Replying to you' : 'Replying to Hot Cross Buns',()=>void execute(()=>{const source=[...$('transcript').querySelectorAll('[data-response-id]')].find(node=>node.dataset.responseId===value.response_quote.id);if(!source)throw new Error('Load the earlier response to view the source.');reading.moved();source.scrollIntoView({block:'center',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});source.classList.add('quoted-source');setTimeout(()=>source.classList.remove('quoted-source'),1600);}), 'quiet quote-origin');origin.title='Show quoted response';text.append(origin,element('blockquote',value.response_quote.text));
-    const close=button('',()=>void execute(async()=>{if(pending)throw new Error('Resolve the pending message before changing the quote.');await flush();const next=await call({op:'response',action:'clear',context:value.context,draftText:input.value});if(next.context===snapshot.context)showDraft(next);}), 'quiet icon-button');close.append(icon('x'));close.setAttribute('aria-label','Remove quote');close.title='Remove quote';quoteCard.append(icon('quote'),text,close);
-  }
   if (value?.correction) remember(':correction:' + value.context, { ...value.correction, text: value.text });
   input.value = value?.text || "";
   if (contextChanged) composer.reset();
+  showCitation(value);
   const files = value?.uploads || [];
   $("attachments").hidden = !files.length;
   if (previewContext !== value?.context) { previewCache.clear(); previewContext = value?.context; }
@@ -355,10 +356,47 @@ function showDraft(value) {
   })));
   controls();
 }
+
+function showCitation(value) {
+  const quote = value?.response_quote;
+  if (!quote) {
+    composer.setCitation(null);
+    return;
+  }
+  const citation = element('span', undefined, 'composer-citation');
+  const source = button('', () => void execute(() => {
+    const article = [...$('transcript').querySelectorAll('[data-response-id]')].find(node => node.dataset.responseId === quote.id);
+    if (!article) throw new Error('Load the earlier response to view the source.');
+    reading.moved();
+    article.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    article.classList.add('quoted-source');
+    setTimeout(() => article.classList.remove('quoted-source'), 1600);
+  }), 'quiet citation-source');
+  source.append(icon('quote'), element('span', quote.text));
+  source.title = quote.text;
+  source.setAttribute('aria-label', 'Show cited message. ' + quote.text.slice(0, 180));
+  const close = button('', () => void execute(async () => {
+    if (pending) throw new Error('Resolve the pending message before changing the quote.');
+    await flush();
+    const position = composer.citationPosition() ?? 0;
+    const next = await call({ op: 'response', action: 'clear', context: value.context, draftText: input.value });
+    if (next.context !== snapshot.context) return;
+    showDraft(next);
+    input.setSelectionRange(position, position);
+    input.focus();
+  }), 'quiet icon-button');
+  close.append(icon('x'));
+  close.setAttribute('aria-label', 'Remove quote');
+  close.title = 'Remove quote';
+  citation.append(source, close);
+  composer.setCitation(citation, quote.position ?? 0);
+}
+
 function save(value = draft) {
   if (!value) return Promise.resolve();
   if (value.correction?.recovered) return Promise.resolve();
-  const record = { context: value.context, text: value.text, ...(value.correction ? { correction: value.correction.id } : {}) };
+  const record = { context: value.context, text: value.text, ...(value.correction ? { correction: value.correction.id } : {}),
+    ...(value.response_quote?.position !== undefined ? { quotePosition: value.response_quote.position } : {}) };
   const operation = saveTail.then(() => call({ op: "save", ...record }));
   saveTail = operation.catch(() => {});
   return operation.then(() => {
@@ -374,6 +412,7 @@ input.addEventListener("input", () => {
   if (!draft) return;
   revision++;
   draft.text = input.value;
+  if (draft.response_quote) draft.response_quote.position = composer.citationPosition() ?? 0;
   remember(draftTextKey(draft), draft.text);
   if (draft.correction) remember(':correction:' + draft.context, { ...draft.correction, text: draft.text });
   clearTimeout(saveTimer);
