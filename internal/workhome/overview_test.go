@@ -82,8 +82,8 @@ func TestOverviewUnifiesChangesReviewsPlansAndBlockersWithoutMutatingThem(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(view.Sections) != 4 {
-		t.Fatal("the four everyday questions are not visible")
+	if len(view.Sections) != 5 {
+		t.Fatal("the overview sections are not visible")
 	}
 	if !hasOverviewItem(findSection(t, view, "changed"), "inbox", entry.ID) {
 		t.Fatal("new result missing")
@@ -96,8 +96,11 @@ func TestOverviewUnifiesChangesReviewsPlansAndBlockersWithoutMutatingThem(t *tes
 		t.Fatal("next step missing")
 	}
 	blocked := findSection(t, view, "blocked")
-	if !hasOverviewItem(blocked, "plan", g.ID) || !hasOverviewItem(blocked, "recovery", "") || !hasOverviewItem(blocked, "usage", "") {
+	if !hasOverviewItem(blocked, "plan", g.ID) || !hasOverviewItem(blocked, "usage", "") {
 		t.Fatal("blockers were hidden")
+	}
+	if !hasOverviewItem(findSection(t, view, "delayed"), "recovery", "") {
+		t.Fatal("the supervisor outage was not shown separately")
 	}
 	// A schedule's calendar time becomes visible only with a live supervisor.
 	online, err := ReadOverview(context.Background(), root, true, now)
@@ -127,6 +130,48 @@ func TestOverviewUnifiesChangesReviewsPlansAndBlockersWithoutMutatingThem(t *tes
 	current, _ := store.Load(definition.ID)
 	if !current.Enabled {
 		t.Fatal("reading overview changed a check")
+	}
+}
+
+func TestOverviewDistinguishesMissedCatchUpAndFailedChecks(t *testing.T) {
+	root, source := t.TempDir(), t.TempDir()
+	store, err := jobs.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := time.Now().UTC().Truncate(time.Minute).Add(time.Hour)
+	save := func(name, missed string, at time.Time) jobs.Definition {
+		t.Helper()
+		d, err := store.Save(jobs.Definition{Name: name, Enabled: true, RunAt: at, Timezone: "UTC", Missed: missed,
+			SourcePath: source, RefreshSnapshot: true, Objective: "Inspect the source", Mode: action.Inspect, Contract: artifact.InspectionContract()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	skipped, catchup := save("Skips missed runs", "skip", slot), save("Catches up", "run_once", slot)
+	failed := save("Failed read", "run_once", slot.Add(time.Hour))
+	attempt, err := store.Begin(failed, slot.Add(-time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt.Status, attempt.Error, attempt.FinishedAt = "failed", "Account needs reconnection", attempt.StartedAt
+	attempt.NotificationPolicySHA256, _ = failed.CheckPolicyDigest()
+	if err := store.Record(attempt); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Observe(slot.Add(-time.Minute), true); err != nil {
+		t.Fatal(err)
+	}
+	view, err := ReadOverview(context.Background(), root, false, slot.Add(2*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	delayed, blocked := findSection(t, view, "delayed"), findSection(t, view, "blocked")
+	if !hasOverviewItem(delayed, "check_delay", skipped.ID) || !hasOverviewItem(delayed, "check_delay", catchup.ID) ||
+		!hasOverviewItem(blocked, "check", failed.ID) || hasOverviewItem(blocked, "check", skipped.ID) ||
+		hasOverviewItem(blocked, "check", catchup.ID) {
+		t.Fatalf("wrong separation: delayed=%+v blocked=%+v", delayed, blocked)
 	}
 }
 func TestOverviewShowsStoppedWorkAndCorruptStoresAsBlockers(t *testing.T) {

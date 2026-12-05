@@ -20,10 +20,10 @@ func attentionSections(ctx context.Context, stateDir string, online bool, now ti
 	if err != nil {
 		return nil, err
 	}
-	sections := make([]workhome.OverviewSection, 0, 3)
+	sections := make([]workhome.OverviewSection, 0, 4)
 	for _, section := range overview.Sections {
 		switch section.ID {
-		case "needs", "blocked":
+		case "needs", "blocked", "delayed":
 		case "next":
 			section.ID, section.Title, section.Summary = "due", "Due now", ""
 			var due []workhome.OverviewItem
@@ -239,7 +239,11 @@ func executeAttentionDigest(ctx context.Context, stateDir string, attempt jobs.A
 		}
 		fmt.Fprintf(&summary, "%s (%d)\n", section.Title, section.Total)
 		for _, item := range section.Items {
-			fmt.Fprintf(&summary, "• %s\n", item.Title)
+			if section.ID == "delayed" {
+				fmt.Fprintf(&summary, "• %s: %s\n", item.Title, item.Detail)
+			} else {
+				fmt.Fprintf(&summary, "• %s\n", item.Title)
+			}
 		}
 	}
 	if summary.Len() == 0 {

@@ -52,6 +52,10 @@ chat's permissions.
   snooze a specific retained update until a stated time or set up a recurring
   attention digest in the conversation. The digest reads local state and stays
   quiet when there is nothing to surface.
+- Open the Overview from “What needs me” in the command palette or by saying
+  “Open what needs me.” Delayed checks show overdue, catch-up or skipped
+  slots separately from actual execution failures. An observed supervisor
+  outage cannot establish what changed in an external source.
 - Ask to preview a routine with sample values or edit its saved procedure.
   Previews expand the parameters without running tools. Reviewed edits produce
   a new revision. Rebind any existing schedules when ready to use that revision.

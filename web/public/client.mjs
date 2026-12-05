@@ -1197,6 +1197,7 @@ export function paletteCommands() {
     ...(!inspector.trigger.hidden ? [{ label: 'Terminals and servers', action: inspector.open }] : []),
     { label: 'Agent edits and commands', action: () => openAgentChanges() },
     { label: 'Scheduled tasks', action: scheduled.open },
+    { label: 'What needs me', action: () => void execute(() => backendRoute('/overview')) },
     { label: 'Skills and routines', action: () => void execute(() => backendRoute('/routines')) },
   ];
   for (const node of document.querySelectorAll("[data-route]")) {

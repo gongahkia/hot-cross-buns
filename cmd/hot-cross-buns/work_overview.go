@@ -164,6 +164,9 @@ func overviewControl(ctx context.Context, root, action string, args []string) (w
 				case "check":
 					open.Label = "Recover or retry this check"
 					open.Command = "/recovery " + item.Target
+				case "check_delay":
+					open.Label = "See scheduled checks"
+					open.Command = "/followup"
 				case "recovery":
 					open.Label = "Open recovery and supervisor controls"
 					open.Command = "/recovery"
@@ -183,7 +186,7 @@ func overviewControl(ctx context.Context, root, action string, args []string) (w
 				screen.Actions = append([]workapp.ControlAction{open}, screen.Actions...)
 			}
 		}
-		screen.Actions = append(screen.Actions, workapp.ControlAction{Key: "B", Label: "All four sections", Action: "status"})
+		screen.Actions = append(screen.Actions, workapp.ControlAction{Key: "B", Label: "All sections", Action: "status"})
 	}
 	refreshed := "Refreshed " + view.At.Local().Format("15:04:05")
 	if screen.Panel.Footer != "" {

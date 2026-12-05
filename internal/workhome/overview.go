@@ -68,6 +68,7 @@ func ReadOverview(ctx context.Context, stateDir string, supervisor bool, now tim
 		{ID: "needs", Title: "What needs me", Items: []OverviewItem{}},
 		{ID: "next", Title: "What happens next", Items: []OverviewItem{}},
 		{ID: "blocked", Title: "What is blocked", Items: []OverviewItem{}},
+		{ID: "delayed", Title: "Delayed checks", Items: []OverviewItem{}},
 	}}
 	var seen struct{ At time.Time }
 	data, err := os.ReadFile(filepath.Join(stateDir, "hot-cross-buns", "overview", "seen.json"))
@@ -215,20 +216,44 @@ func ReadOverview(ctx context.Context, stateDir string, supervisor bool, now tim
 	}
 	enabled := 0
 	for _, check := range checks {
-		if check.Enabled && check.State != "goal paused" {
+		if !check.Enabled || check.State == "goal paused" || check.State == "ended" ||
+			check.State == "completed" && check.NextDue.IsZero() && check.OfflineSlot.IsZero() {
+			continue
+		}
+		if check.State == "offline" {
 			enabled++
 		}
 		item := OverviewItem{ID: "check-" + check.ID, Kind: "check", Target: check.ID, GoalID: check.GoalID, Title: check.Title, Detail: check.HealthLine(), At: check.NextDue}
-		if check.Issue != "" || check.State == "couldn't check" || check.State == "daily limit" || check.State == "shared limit" {
-			item.Detail = check.Issue + " · " + check.NextAction
-			add(3, item)
+		blocked := check.Issue != "" || check.State == "couldn't check" || check.State == "daily limit" || check.State == "shared limit"
+		if blocked {
+			blocker := item
+			if check.Issue != "" {
+				blocker.Detail = check.Issue + " · " + check.NextAction
+			}
+			add(3, blocker)
 		}
-		if !check.NextDue.IsZero() {
+		switch {
+		case !check.MissedSlot.IsZero():
+			item.At, item.Kind = check.MissedSlot, "check_delay"
+			item.Detail = "A scheduled slot fell in a supervisor outage. This check is configured to skip missed slots."
+			add(4, item)
+		case check.State == "offline" && !check.OfflineSlot.IsZero() && !check.OfflineSlot.After(now):
+			item.At, item.Kind = check.OfflineSlot, "check_delay"
+			item.Detail = "The local supervisor is offline. No attempt has started for this slot."
+			if check.CatchUp {
+				item.Detail += " One catch-up is due when it resumes."
+			}
+			add(4, item)
+		case !blocked && check.DueNow && check.NextDue.Before(now.Truncate(time.Minute)):
+			item.Kind = "check_delay"
+			item.Detail = "The check is overdue and this slot is awaiting admission."
+			add(4, item)
+		case !blocked && !check.NextDue.IsZero():
 			add(2, item)
 		}
 	}
 	if enabled > 0 && !supervisor {
-		add(3, OverviewItem{ID: "supervisor", Kind: "recovery", Title: "Background checks are offline", Detail: fmt.Sprintf("%d enabled checks need this computer and its supervisor. No continuous monitoring confirmed.", enabled)})
+		add(4, OverviewItem{ID: "supervisor", Kind: "recovery", Title: "Background checks are offline", Detail: fmt.Sprintf("%d checks are waiting for the local supervisor. Check results are unavailable for unobserved intervals.", enabled)})
 	}
 	ledger, err := usage.Open(stateDir)
 	if err == nil {
@@ -280,7 +305,7 @@ func ReadOverview(ctx context.Context, stateDir string, supervisor bool, now tim
 			return x.At.After(y.At)
 		})
 		section.Total = len(section.Items)
-		empty := []string{"No new retained results", "Nothing waiting for your review", "No scheduled next action", "No blockers found in the available records"}
+		empty := []string{"No new retained results", "Nothing waiting for your review", "No scheduled next action", "No blockers found in the available records", "No known check delays"}
 		section.Summary = empty[i]
 		if section.Total > 0 {
 			section.Summary = fmt.Sprintf("%d · %s", section.Total, section.Items[0].Title)

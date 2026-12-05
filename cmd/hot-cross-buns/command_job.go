@@ -531,7 +531,12 @@ func executeJobAttempt(ctx context.Context, definition jobs.Definition, attempt 
 		return attempt
 	}
 	if definition.AttentionDigest {
-		return executeAttentionDigest(ctx, stateDir, attempt, time.Now())
+		attempt = executeAttentionDigest(ctx, stateDir, attempt, time.Now())
+		attempt.NotificationPolicySHA256 = jobNotificationPolicyHash(definition)
+		if attempt.Status == "completed" {
+			attempt.ResultSHA256 = digestJobResult(attempt.Summary, nil)
+		}
+		return attempt
 	}
 	if definition.Reminder {
 		attempt.FinishedAt = time.Now().UTC()

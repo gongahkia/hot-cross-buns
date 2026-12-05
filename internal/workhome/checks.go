@@ -19,6 +19,7 @@ type Check struct {
 	AccountResult                                        string
 	LastSuccess, LastAttempt, NextDue                    time.Time
 	OfflineSlot                                          time.Time
+	MissedSlot                                           time.Time
 	Enabled                                              bool
 	DueNow                                               bool
 	CatchUp                                              bool
@@ -82,6 +83,7 @@ func ReadChecks(stateDir string, supervisor bool, now time.Time) ([]Check, error
 				}
 				if attempt.NotificationPolicySHA256 != "" && attempt.NotificationPolicySHA256 != policy {
 					check.State = "settings changed; waiting for check"
+					check.Issue, check.NextAction = "", "Wait for a check using the current settings"
 				}
 			}
 			if check.LastSuccess.IsZero() && attempt.NotificationPolicySHA256 == policy && (attempt.Status == "completed" || attempt.Status == "unchanged") {
@@ -180,6 +182,26 @@ func ReadChecks(stateDir string, supervisor bool, now time.Time) ([]Check, error
 			}
 			if definition.Expired(check.NextDue) {
 				check.NextDue = time.Time{}
+			}
+		}
+		if definition.Enabled && active && check.State != "ended" && !definition.AccountTriggerFinished(history) &&
+			definition.Missed == "skip" && definition.Trigger == nil {
+			gap := check.CoverageGap
+			if !supervisor && !availability.LastSeen.IsZero() {
+				gap = jobs.CoverageGap{From: availability.LastSeen, To: now}
+			}
+			if !gap.From.IsZero() {
+				// Use catch-up timing only to locate a slot. The saved skip
+				// policy still controls what the supervisor can execute.
+				probe := definition
+				probe.Missed = "run_once"
+				slot, ready, err := jobs.Due(probe, gap.To)
+				if err != nil {
+					return nil, err
+				}
+				if ready && !slot.Before(gap.From) && !slot.Before(definition.UpdatedAt) && slot.Before(now.Truncate(time.Minute)) {
+					check.MissedSlot = slot
+				}
 			}
 		}
 		checks = append(checks, check)
