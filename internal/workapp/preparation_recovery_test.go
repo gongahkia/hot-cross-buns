@@ -5,9 +5,31 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
 )
+
+func TestRecoveryIsCurrentOnlyForTheLatestRequestAndTurn(t *testing.T) {
+	now := time.Now()
+	recoverable := worksession.Request{ID: "needs-setup", State: "failed", UpdatedAt: now,
+		Options:  json.RawMessage(`{"DialogueTurn":"current-turn"}`),
+		Recovery: &worksession.RequestRecovery{RetrySafe: true}}
+	m := Model{requests: worksession.RequestJournal{Requests: []worksession.Request{recoverable}},
+		dialogueTurns: []worksession.DialogueTurn{{ID: "current-turn", CreatedAt: now}}}
+	if views := m.requestRecoveryViews(); len(views) != 1 || !views[0].Current {
+		t.Fatalf("current recovery missing: %+v", views)
+	}
+	m.dialogueTurns = append(m.dialogueTurns, worksession.DialogueTurn{ID: "later-chat", CreatedAt: now.Add(time.Minute)})
+	if views := m.requestRecoveryViews(); len(views) != 1 || views[0].Current {
+		t.Fatalf("older recovery still promoted: %+v", views)
+	}
+	m.dialogueTurns = m.dialogueTurns[:1]
+	m.requests.Requests = append(m.requests.Requests, worksession.Request{ID: "later-work", State: "completed"})
+	if views := m.requestRecoveryViews(); len(views) != 1 || views[0].Current {
+		t.Fatalf("superseded recovery still promoted: %+v", views)
+	}
+}
 
 func TestPlanSetupOutcomeIsRetainedButLateCancelledOutcomeCannotReviveTask(t *testing.T) {
 	for _, cancel := range []bool{false, true} {

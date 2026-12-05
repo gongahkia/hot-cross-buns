@@ -30,11 +30,11 @@ func StructuredSystem(system string, contract OutputContract) string {
 	return system + "\nReturn one JSON object, no Markdown or tool calls, matching this host-owned output schema:\n" + string(contract.Schema)
 }
 
-const structuredRepairInstruction = "The previous response failed the output contract. Return only one JSON object matching the requested schema and original request. Do not call tools or claim authorization. This is the final repair attempt."
+const structuredRepairInstruction = "\nThe previous response failed validation. Respond to the original user message with one JSON object matching the schema and all field rules above. Do not call tools or claim authorization. This is the final repair attempt."
 
-// StructuredRepairTokens is the additional input cost of one repair message.
+// StructuredRepairTokens reserves input space for the repair instruction.
 func StructuredRepairTokens(policy ContextPolicy) int {
-	return policy.RequestTokens(TurnRequest{Messages: []Message{{Role: RoleUser, Content: structuredRepairInstruction}}}) - policy.RequestTokens(TurnRequest{})
+	return policy.Count(structuredRepairInstruction) + 2
 }
 
 func DecodeStructured[T any](turn Turn, limit int, validate func(T) error) (T, error) {
@@ -144,7 +144,7 @@ func CompleteStructured[T any](ctx context.Context, model Model, request TurnReq
 		if !retry {
 			return zero, lastErr
 		}
-		request.Messages = append(request.Messages, Message{Role: RoleUser, Content: structuredRepairInstruction})
+		request.System += structuredRepairInstruction
 	}
 	return zero, lastErr
 }

@@ -64,7 +64,7 @@ func TestToolFreeRecoverySharesLimitWithOutputRepair(t *testing.T) {
 	if len(events) != 7 || events[2].Retry == nil || events[2].Retry.Decision != "scheduled" || events[2].Retry.HTTPStatus != 503 || events[6].Attempt != 3 {
 		t.Fatalf("missing retry and attempt evidence: %+v", events)
 	}
-	if len(model.requests[0].Messages) != len(model.requests[1].Messages) || len(model.requests[2].Messages) != len(model.requests[1].Messages)+1 {
+	if model.requests[0].System != model.requests[1].System || model.requests[2].System != model.requests[1].System+structuredRepairInstruction || len(model.requests[2].Messages) != len(model.requests[0].Messages) {
 		t.Fatal("transport retry changed the request or consumed the output repair")
 	}
 	for _, limit := range []int{1, 2} {

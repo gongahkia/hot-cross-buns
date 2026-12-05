@@ -509,6 +509,9 @@ func (m Model) finishConversationRoute(value conversationRouted) (tea.Model, tea
 		return m.startConversationRoute()
 	}
 	if value.Err != nil {
+		if errors.Is(value.Err, workrun.ErrConversationDecision) {
+			return m.failConversation(turn, "Hot Cross Buns couldn’t decide how to handle this message. Your message is saved and no task was changed.")
+		}
 		reason := value.Err.Error()
 		var provider agent.ProviderRequestError
 		if errors.As(value.Err, &provider) && provider.Summary != "" {

@@ -1192,7 +1192,8 @@ function renderTranscript(state) {
 }
 function renderWork(state) {
   const context = snapshot.context;
-  const key = JSON.stringify([context, state.running, state.cancelling, state.working, state.approval?.id, state.needsApproval, state.plans, state.recoveries, state.queue?.map(item => [item.id, item.can_resume]), state.composer?.readiness, state.external, snapshot.connection]);
+  const recovery = state.showRecovery && !state.running && !state.working && snapshot.connection === 'connected';
+  const key = JSON.stringify([context, state.running, state.cancelling, state.working, state.approval?.id, state.needsApproval, state.plans, recovery, state.queue?.map(item => [item.id, item.can_resume]), state.composer?.readiness, state.external, snapshot.connection]);
   if (key === workKey) return;
   workKey = key;
   const nodes = [];
@@ -1202,7 +1203,7 @@ function renderWork(state) {
     nodes.push(element("span", state.composer.readiness.issue || "Choose a model to start.", "hint"));
   }
   for (const plan of state.plans || []) if (plan.digest) nodes.push(button(plan.questions?.length ? 'Answer plan questions' : "Review plan", () => showPlan(plan, context, state.conversation_id)));
-  if (state.recoveries) nodes.push(button("Recovery", () => void execute(() => showTaskDetails())));
+  if (recovery) nodes.push(button("Review recovery", () => void execute(() => showTaskDetails())));
   if (state.queue?.length) nodes.push(button(state.queue.length + " queued", () => {
     openDetail("Queued messages", ...state.queue.map(item => {
       const row = element('section');

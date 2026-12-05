@@ -20,6 +20,7 @@ type RequestRecoveryView struct {
 	Provider  string                      `json:"provider"`
 	Model     string                      `json:"model"`
 	Recovery  worksession.RequestRecovery `json:"recovery"`
+	Current   bool                        `json:"current,omitempty"`
 }
 type RequestRecoveryAction struct {
 	ConversationID string   `json:"conversation_id"`
@@ -56,7 +57,21 @@ func (m Model) requestRecoveryViews() []RequestRecoveryView {
 		if r.Plan != nil {
 			phase = r.Plan.Phase
 		}
-		result = append(result, RequestRecoveryView{State: r.State, PlanPhase: phase, TaskID: r.ID, Token: recoveryToken(m.conversation, r), Text: boundedConversation(r.Text, 1024), Provider: options.ModelProvider, Model: options.ModelName, Recovery: *r.Recovery})
+		current := i == len(m.requests.Requests)-1
+		if current && len(m.dialogueTurns) > 0 {
+			turn := m.dialogueTurns[len(m.dialogueTurns)-1]
+			if options.DialogueTurn != "" {
+				current = options.DialogueTurn == turn.ID
+			} else {
+				current = !r.UpdatedAt.Before(turn.CreatedAt)
+			}
+		}
+		result = append(result, RequestRecoveryView{
+			State: r.State, PlanPhase: phase, TaskID: r.ID,
+			Token: recoveryToken(m.conversation, r), Text: boundedConversation(r.Text, 1024),
+			Provider: options.ModelProvider, Model: options.ModelName, Recovery: *r.Recovery,
+			Current: current,
+		})
 	}
 	return result
 }

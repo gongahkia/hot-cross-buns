@@ -144,6 +144,7 @@ function projection(host, corrections) {
   const state = snapshot.state;
   const control = activeRunControl(host);
   const voiceControl = activeVoiceControl(host);
+  const showRecovery = !!state?.request_recoveries?.some(item => item.current && item.recovery?.retry_safe);
   return {
     context: host.context, connection: snapshot.connection, switching: snapshot.sessionSwitching,
     correction: corrections?.overlay({})?.correction,
@@ -167,7 +168,7 @@ function projection(host, corrections) {
       running: state.running, cancelling: state.cancelling, working: state.dialogue_busy || state.pending_operation,
       status: state.status, queue: state.queue, panel: state.panel, composer: state.composer,
       activity: state.activity, approval: reviewFor(state, host.context), needsApproval: !!state.pending_approval,
-      external: state.external?.kind, plans: state.task_plans?.map(plan => ({ ...plan, canRevise: !!state.can_revise_plans?.includes(plan.id) })), recoveries: state.request_recoveries?.length,
+      external: state.external?.kind, plans: state.task_plans?.map(plan => ({ ...plan, canRevise: !!state.can_revise_plans?.includes(plan.id) })), showRecovery,
       updates: state.chat_updates, uploadResult: state.upload_result, latestBundle: state.work_details?.latest_bundle,
     },
   };

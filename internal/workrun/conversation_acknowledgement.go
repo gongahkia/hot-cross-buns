@@ -5,7 +5,7 @@ import "strings"
 // QuickAcknowledgement recognizes whole messages, never actionable fragments.
 // Missing confidence costs an ordinary route, not a suppressed useful answer.
 func QuickAcknowledgement(request ConversationRequest) (ConversationDecision, bool) {
-	if request.ReplyToTaskID != "" || len(request.Text) > 160 || request.AcknowledgementBlocked || request.HasFiles || request.PlanFirst || validateConversationRequest(request) != nil || !AcknowledgementContextSafe(request.Tasks, request.Recent) {
+	if request.ReplyToTaskID != "" || len(request.Text) > 160 || validateConversationRequest(request) != nil || !request.canReact() {
 		return ConversationDecision{}, false
 	}
 	text := strings.ToLower(strings.TrimSpace(request.Text))
@@ -32,6 +32,10 @@ func QuickAcknowledgement(request ConversationRequest) (ConversationDecision, bo
 	}
 	_, _, fallback := AcknowledgementPresentation(kind)
 	return ConversationDecision{Kind: "reply", Text: fallback, Reaction: kind}, true
+}
+
+func (request ConversationRequest) canReact() bool {
+	return !request.AcknowledgementBlocked && !request.HasFiles && !request.PlanFirst && AcknowledgementContextSafe(request.Tasks, request.Recent)
 }
 
 // Review and uncertain-task context always stays on the ordinary router. An

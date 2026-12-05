@@ -66,6 +66,22 @@ func TestConversationRoutingHonorsHostTimeoutAndParentDeadline(t *testing.T) {
 	}
 }
 
+func TestBlockedAcknowledgementRoutesWithAReactionFreeContract(t *testing.T) {
+	request := ConversationRequest{Text: "yeah aight", AcknowledgementBlocked: true, CanWork: true, CanStart: true}
+	model := &conversationModel{turns: []agent.Turn{
+		{Text: `{"kind":"reply","text":"👍","reaction":"👍"}`},
+		{Text: `{"kind":"reply","text":"Got it.","reaction":""}`},
+	}}
+	got, err := RouteConversation(context.Background(), model, request)
+	if err != nil || got != (ConversationDecision{Kind: "reply", Text: "Got it."}) || model.calls != 2 {
+		t.Fatalf("acknowledgement = %+v, calls = %d, error = %v", got, model.calls, err)
+	}
+	if model.request.Output == nil || string(model.request.Output.Schema) != string(conversationOutputWithoutReactions.Schema) ||
+		len(model.request.Messages) != 1 || !strings.Contains(model.request.Messages[0].Content, `"can_react":false`) {
+		t.Fatalf("repair lost the reaction constraint or original request: %+v", model.request)
+	}
+}
+
 func TestRoutingUsesOneModelTurnAcrossDomains(t *testing.T) {
 	for _, tc := range []struct {
 		name, input, kind, tool string
