@@ -98,3 +98,59 @@ test('task-only menu hides ordinary retained chats while past-work search preser
   const history=await action(app,{op:'chats',context:main.context});assert.equal(history.items.length,2);
  }finally{live?.close();await app.close();}
 });
+
+test('asking to connect Linear opens its reviewed setup from chat without a model call', {timeout:30000}, async()=>{
+  const app=await fixture({conversationalReplies:true});
+  let live;
+  try {
+    live=await events(app);
+    const chat=await live.until(value=>value.state?.primary);
+    await action(app,{op:'send',context:chat.context,id:randomUUID(),text:'Help me connect Linear and use it in this chat.',files:[]});
+    const setup=await live.until(value=>value.state?.panel?.kind==='settings-form');
+    assert.equal(setup.state.panel.title,'Linear');
+    assert.equal(setup.state.panel.rows.find(row=>row.label==='Connection ID')?.input?.value,'linear');
+    assert.equal(app.payloads.length,0);
+  } finally { live?.close(); await app.close(); }
+});
+
+test('local interface replies survive restart without dispatching model work', {timeout:45000}, async()=>{
+  const app = await fixture();
+  let live;
+  try {
+    live = await events(app);
+    const chat = await live.until(value => value.state?.primary);
+    const request = {op:'send', context:chat.context, id:randomUUID(), text:'Open Settings', files:[], localReply:'Opened Settings.'};
+    await action(app, request);
+    await action(app, request);
+    const arrived = await live.until(value => value.state?.dialogue?.some(turn => turn.response === request.localReply));
+    assert.equal(arrived.state.dialogue.find(turn => turn.response === request.localReply).state, 'answered');
+    const invalid = await fetch(app.url + '/api/action', {
+      method:'POST', headers:{'Content-Type':'application/json', Origin:app.url},
+      body:JSON.stringify({...request, id:randomUUID(), text:'Say hello'})
+    });
+    assert.equal(invalid.status, 409);
+    live.close();
+    await app.restart();
+    live = await events(app);
+    const retained = await live.until(value => value.state?.primary);
+    assert.equal(retained.state.dialogue.filter(turn => turn.text === request.text && turn.response === request.localReply).length, 1);
+    assert.equal(app.payloads.length, 0);
+  } finally { live?.close(); await app.close(); }
+});
+
+test('chat opens setup for a previously discussed webpage without a browser grant', {timeout:30000}, async()=>{
+  const app=await fixture({conversationalReplies:true, respond:(value, info)=>
+    info.decision ? {role:'assistant',content:JSON.stringify({kind:'reply',text:'Use https://example.org/product-docs.'})} : undefined});
+  let live;
+  try {
+    live=await events(app);
+    const chat=await live.until(value=>value.state?.primary);
+    await action(app,{op:'send',context:chat.context,id:randomUUID(),text:'Where is the product documentation?',files:[]});
+    await live.until(value=>value.state?.dialogue?.some(turn=>turn.response?.includes('https://example.org/product-docs')));
+    const requests=app.payloads.length;
+    await action(app,{op:'send',context:chat.context,id:randomUUID(),text:'Open that link in HCB’s browser.',files:[]});
+    const setup=await live.until(value=>value.state?.panel?.kind==='browser');
+    assert.ok(setup.state.panel.rows.some(row=>row.label==='Install browser and open page'));
+    assert.equal(app.payloads.length,requests);
+  } finally { live?.close(); await app.close(); }
+});

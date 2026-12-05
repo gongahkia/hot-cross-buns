@@ -466,6 +466,9 @@ func (m Model) updateRunDone(value runDone) (tea.Model, tea.Cmd) {
 		m.controlBusy = false
 		m.controlBackground = false
 		m.controlRootArgs = nil
+		if value.AppScreen.Location != "" {
+			m.controlRootArgs = []string{value.AppScreen.Location}
+		}
 		m.selected = 0
 		if value.AppScreenAction != "" {
 			for _, action := range m.controlScreen.Actions {

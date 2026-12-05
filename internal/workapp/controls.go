@@ -2,6 +2,7 @@ package workapp
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,6 +186,9 @@ func (m Model) updateControls(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.controlForm = nil
 			m.controlReview = false
+			if m.controlFamily == "connections" && f.Action == "use-in-chat" {
+				return m.useConnectionInChat(args)
+			}
 			if len(f.External) > 0 {
 				cmd := m.startControlExternal(f.External)
 				return m, cmd
@@ -284,6 +288,37 @@ func (m Model) updateControls(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.controlCommand(a.Action, a.Args)
 	}
+	return m, nil
+}
+
+func (m Model) useConnectionInChat(args []string) (tea.Model, tea.Cmd) {
+	m.sectionNotice = ""
+	if len(args) != 2 || m.conversation == "" || m.config.SelectComposerSources == nil {
+		m.sectionNotice = "Open a chat before selecting this connection."
+		return m, nil
+	}
+	m.refreshComposerSources()
+	for _, choice := range m.sourceChoices {
+		if choice.ID != args[0] || choice.Binding != args[1] || choice.Unavailable != "" {
+			continue
+		}
+		if !slices.Contains(m.options.ConnectorIDs, choice.ID) {
+			if len(m.options.ConnectorIDs) >= 16 {
+				m.sectionNotice = "This chat has reached its connected source limit."
+				return m, nil
+			}
+			next := append(slices.Clone(m.options.ConnectorIDs), choice.ID)
+			if err := m.config.SelectComposerSources(m.conversation, slices.Clone(m.options.ConnectorIDs), next); err != nil {
+				m.sectionNotice = "Could not save sources: " + singleLine(err.Error())
+				return m, nil
+			}
+			m.options.ConnectorIDs = next
+		}
+		m.controlResultNotice = choice.Label + " is available in this chat."
+		m.controlScreen.Panel.Notice = ""
+		return m, nil
+	}
+	m.sectionNotice = "This connection changed. Refresh and review it before using it in this chat."
 	return m, nil
 }
 func (m Model) controlsPanel() uisnapshot.Panel {
@@ -415,6 +450,9 @@ func controlReviewLabel(action, fallback string) string {
 		"token": "Replace credentials", "finish-restore-review": "Mark setup reviewed"}
 	if label := labels[action]; label != "" {
 		return label
+	}
+	if strings.HasPrefix(action, "add-") && !strings.HasPrefix(fallback, "Connect ") {
+		return "Connect " + fallback
 	}
 	return fallback
 }

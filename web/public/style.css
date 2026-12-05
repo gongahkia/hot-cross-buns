@@ -824,6 +824,8 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .browser-tab > .quiet:hover:not(:disabled) { background-color: transparent; }
 .browser-tab [role="tab"] { max-width: 18rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-tab [draggable="true"] { cursor: grab; }
+.browser-tab.tab-closing { min-width: 0; overflow: hidden; pointer-events: none; }
+.browser-tab.tab-closing > button { flex-shrink: 0; }
 .browser-tab.tab-dragging { opacity: .5; }
 .browser-tab.tab-drop-before { box-shadow: -2px 0 var(--accent); }
 .browser-tab.tab-drop-after { box-shadow: 2px 0 var(--accent); }

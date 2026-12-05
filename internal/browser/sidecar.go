@@ -25,6 +25,7 @@ type SidecarConfig struct {
 	Store       *Store
 	Mode        Mode
 	Headed      bool
+	InitialPage string
 	CDPEndpoint string
 }
 
@@ -69,7 +70,7 @@ func StartSidecar(ctx context.Context, config SidecarConfig) (Driver, error) {
 		return nil, err
 	}
 	var ignored map[string]any
-	if err := driver.call(ctx, "start", map[string]any{"mode": config.Mode, "headed": config.Headed, "cdp_endpoint": config.CDPEndpoint}, &ignored); err != nil {
+	if err := driver.call(ctx, "start", map[string]any{"mode": config.Mode, "headed": config.Headed, "cdp_endpoint": config.CDPEndpoint, "initial_page": config.InitialPage}, &ignored); err != nil {
 		_ = driver.Close()
 		return nil, fmt.Errorf("start browser driver: %w", err)
 	}

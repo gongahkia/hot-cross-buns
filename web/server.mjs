@@ -1,4 +1,5 @@
 import { responseReferences, selectedResponse, quoteResponse, checkQuote } from "./responses.mjs";
+import { chatControl } from './public/chat-controls.mjs';
 import { validResponseQuote, quotedRequest } from "../app-host/src/response-reference.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
@@ -96,6 +97,7 @@ const assets = new Map([
   ["/introduction.mjs", ["introduction.mjs", "text/javascript; charset=utf-8"]],
   ["/transcript.mjs", ["transcript.mjs", "text/javascript; charset=utf-8"]],
   ["/palette.mjs", ["palette.mjs", "text/javascript; charset=utf-8"]],
+  ["/chat-controls.mjs", ["chat-controls.mjs", "text/javascript; charset=utf-8"]],
 ]);
 const headers = {
   "Cache-Control": "no-store",
@@ -279,7 +281,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       if (body.preferSteering !== undefined && typeof body.preferSteering !== 'boolean') throw new RequestError(400, 'Invalid steering preference.');
       if (typeof body.id !== "string" || !/^[a-f0-9-]{36}$/.test(body.id) || typeof body.text !== "string" || Buffer.byteLength(body.text) > 128 * 1024 || !Array.isArray(body.files)) throw new RequestError(400, "Invalid message.");
       if (body.canvas !== undefined) throw new RequestError(400, 'This request uses a removed editor. Open the workspace file to make changes.');
-      const signature = digest([context, body.text, body.files, body.response_quote, !!body.queueOnly, body.correction || '', body.reply_to_task_id, !!body.preferSteering]);
+      const signature = digest([context, body.text, body.files, body.response_quote, !!body.queueOnly, body.correction || '', body.reply_to_task_id, !!body.preferSteering, body.localReply]);
       const accepted = admissions.get(body.id);
       if (accepted) {
         if (accepted !== signature) throw new RequestError(409, "This message identity has already been used.");
@@ -293,6 +295,14 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       if (JSON.stringify(files) !== JSON.stringify(body.files)) throw new RequestError(409, "The attachments changed. Review the draft before sending.");
       if (!validResponseQuote(body.response_quote) || ['id','digest','text'].some(key=>saved.response_quote?.[key]!==body.response_quote?.[key])) throw new RequestError(409, "The quoted response changed. Review the composer before sending.");
       if (saved.response_quote) {try {checkQuote(host.backend.state, saved.response_quote);} catch(error){throw new RequestError(409,error.message);}}
+      if (body.localReply !== undefined &&
+          (files.length || saved.response_quote || saved.correction || saved.reply_to_task_id || saved.reply_to_update_id || body.queueOnly || !chatControl(body.text))) {
+        throw new RequestError(409, 'Finish the selected reply or remove attachments before using this chat control.');
+      }
+      if (body.localReply !== undefined && (typeof body.localReply !== 'string' || !body.localReply.trim() ||
+          Buffer.byteLength(body.localReply) > 4096 || Buffer.byteLength(body.text) > 8192 || body.preferSteering)) {
+        throw new RequestError(400, 'Invalid browser action result.');
+      }
       let text = quotedRequest(saved.response_quote, body.text);
       if (Buffer.byteLength(text)>128*1024) throw new RequestError(400, "Shorten the message or quoted text before sending.");
       if (saved.correction) {
@@ -301,13 +311,22 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
         if (Buffer.byteLength(text) > 128 * 1024) throw new RequestError(400, 'Shorten the correction before sending.');
         corrections.edit(body.correction, body.text);
       } else await saveDraft({ ...saved, text: body.text });
-      await host.send({ type: "upload_submit", upload: {
+      const upload = {
         request_id: body.id, context, text, files,
         ...(body.queueOnly === true ? { queue_only: true } : {}),
         ...(!saved.correction && body.preferSteering === true && !body.queueOnly ? { prefer_steering: true } : {}),
         ...(!saved.correction && saved.reply_to_task_id ? {reply_to_task_id:saved.reply_to_task_id}:{}),
         ...(!saved.correction && saved.reply_to_update_id ? { reply_to_update_id: saved.reply_to_update_id } : {}),
-      } });
+      };
+      if (body.localReply !== undefined) {
+        host.mutable();
+        requireContext(context);
+        // A browser view is owned by the initiating page. Only this internal
+        // submission records its result, with no tool or model dispatch.
+        await host.backend.recordInterfaceReply({ type: 'upload_submit', upload }, body.localReply);
+      } else {
+        await host.send({ type: 'upload_submit', upload });
+      }
       admissions.set(body.id, signature);
       transientDraftRefs.delete(host.backend);
       if (saved.correction) { corrections.complete(body.correction); broadcast(); return {}; }

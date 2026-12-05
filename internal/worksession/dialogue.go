@@ -187,6 +187,19 @@ func writeDialogue(root *os.Root, turn DialogueTurn) error {
 // the same receipt even while a Work execution lease is held. It cannot mutate
 // the Work request journal, replay, head revision or permission envelope.
 func (store Store) AdmitDialogue(conversation, clientID, text string, options json.RawMessage, now time.Time) (DialogueTurn, error) {
+	return store.admitDialogue(conversation, clientID, text, "", options, now)
+}
+
+// AdmitDialogueReply records a completed local interface action in one write.
+// The receipt can be retried without reapplying the action or invoking a model.
+func (store Store) AdmitDialogueReply(conversation, clientID, text, reply string, now time.Time) (DialogueTurn, error) {
+	if strings.TrimSpace(reply) == "" {
+		return DialogueTurn{}, errors.New("local conversation reply is missing")
+	}
+	return store.admitDialogue(conversation, clientID, text, reply, json.RawMessage(`{"version":1,"local_interface":true}`), now)
+}
+
+func (store Store) admitDialogue(conversation, clientID, text, reply string, options json.RawMessage, now time.Time) (DialogueTurn, error) {
 	options, err := dialogueOptions(options)
 	if err != nil {
 		return DialogueTurn{}, err
@@ -195,6 +208,9 @@ func (store Store) AdmitDialogue(conversation, clientID, text string, options js
 		now = time.Now()
 	}
 	turn := DialogueTurn{Version: 1, Revision: 1, Sequence: 1, ID: dialogueIdentity(clientID), ClientID: clientID, ConversationID: conversation, Text: text, Options: bytes.Clone(options), State: "received", CreatedAt: now.UTC(), UpdatedAt: now.UTC()}
+	if reply != "" {
+		turn.State, turn.Response = "answered", reply
+	}
 	if err := validateDialogueTurn(turn); err != nil {
 		return DialogueTurn{}, err
 	}
@@ -224,7 +240,7 @@ func (store Store) AdmitDialogue(conversation, clientID, text string, options js
 		if err != nil {
 			return DialogueTurn{}, err
 		}
-		if prior.ClientID != clientID || prior.Text != text || !bytes.Equal(prior.Options, options) {
+		if prior.ClientID != clientID || prior.Text != text || !bytes.Equal(prior.Options, options) || reply != "" && (prior.State != "answered" || prior.Response != reply) {
 			return DialogueTurn{}, errors.New("this message identity already belongs to different text or inputs")
 		}
 		return prior, nil

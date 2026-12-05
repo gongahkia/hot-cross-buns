@@ -155,6 +155,9 @@ func (b *nativeProviderBackend) localStatus(a modelcatalog.NativeProviderAction)
 	}
 	for _, m := range installed {
 		row := modelcatalog.NativeLocalModel{ID: safe(m.Name), Name: safe(m.Name), Tag: safe(m.Name), Digest: safe(m.Digest), Size: nil, Downloaded: boolptr(true)}
+		if digest, err := localmodel.ModelDigest(m.Digest); err == nil && nf && !a.AppOwned {
+			row.MatchesSavedDigest = digest == now.ModelDigests[m.Name]
+		}
 		if m.SizeKnown {
 			row.Size = &m.Size
 		}

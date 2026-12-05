@@ -800,8 +800,16 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 		currentGoal = dialogueGoal
 	}
 	reference := requestedAt
+	var recent []workrun.ConversationMessage
 	if dialogue != nil {
 		reference = dialogue.BeforeTime
+		recent = dialogue.Recent
+	}
+	if target, matched := requestedBrowserPage(prompt, options, recent); matched {
+		return openRequestedBrowserPage(ctx, stateDir, conversationID, target)
+	}
+	if preset, matched := requestedConnectionSetup(prompt, options); matched {
+		return openRequestedConnection(stateDir, conversationID, preset)
 	}
 	if reminder, err, matched := requestedReminder(prompt, options, reference); matched {
 		if err != nil {

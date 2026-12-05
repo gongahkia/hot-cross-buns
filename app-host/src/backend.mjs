@@ -190,6 +190,15 @@ export class Backend extends EventEmitter {
   }
 
   submitUpload(frame) {
+    return this.#submitUpload(validateFrame(frame));
+  }
+
+  recordInterfaceReply(frame, reply) {
+    const checked = validateFrame(frame);
+    return this.#submitUpload({ ...checked, upload: { ...checked.upload, local_reply: reply } });
+  }
+
+  #submitUpload(frame) {
     return new Promise((resolve, reject) => {
       const finish = (error) => {
         clearTimeout(timer); this.off("state", changed); this.off("closed", closed);
@@ -199,7 +208,8 @@ export class Backend extends EventEmitter {
       const closed = () => finish("Hot Cross Buns disconnected before confirming the message. Your draft is kept.");
       const timer = setTimeout(() => finish("Hot Cross Buns has not confirmed this message. Check the conversation before sending again."), 20000);
       this.on("state", changed); this.once("closed", closed);
-      try { this.send(frame); } catch (error) { finish(error.message); }
+      if (this.closed || !this.#child.stdin.writable) { closed(); return; }
+      try { this.#write(frame); } catch (error) { finish(error.message); }
     });
   }
 

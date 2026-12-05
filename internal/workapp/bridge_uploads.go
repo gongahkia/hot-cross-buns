@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/gongahkia/hot-cross-buns/internal/attachment"
@@ -21,6 +22,7 @@ type BridgeUploadSubmission struct {
 	Context         string   `json:"context"`
 	Text            string   `json:"text"`
 	Files           []string `json:"files"`
+	LocalReply      string   `json:"local_reply,omitempty"`
 }
 type BridgeUploadResult struct {
 	RequestID string `json:"request_id"`
@@ -43,6 +45,25 @@ func (m Model) SubmitBridgeUploads(request BridgeUploadSubmission) (tea.Model, t
 	}
 	if request.RequestID == "" || len(request.RequestID) > 64 || len(request.Files) > attachment.MaxInputs || len(request.Text) > 128*1024 || len(request.Files) == 0 && strings.TrimSpace(request.Text) == "" {
 		return fail("Invalid attachment request.")
+	}
+	if request.LocalReply != "" {
+		if !m.config.ManagedSessions || m.background || !m.retainsRequests() || len(request.LocalReply) > 4096 || len(request.Text) > 8192 ||
+			len(request.Files) != 0 || request.QueueOnly || request.PlanFirst || request.PreferSteering || request.ReplyToTaskID != "" || request.ReplyToUpdateID != "" {
+			return fail("This interface action could not be recorded in the current chat.")
+		}
+		if m.config.BeforeLocalCommand != nil {
+			release, err := m.config.BeforeLocalCommand()
+			if err != nil {
+				return fail(err.Error())
+			}
+			defer release()
+		}
+		turn, err := m.config.SessionStore.AdmitDialogueReply(m.conversation, request.RequestID, request.Text, request.LocalReply, time.Now())
+		if err != nil {
+			return fail(err.Error())
+		}
+		m.rememberDialogue(turn)
+		return m, nil
 	}
 	if m.models != nil || m.launcher || m.section != "" || m.pendingBundleAction != nil || m.bridgeExternal != nil || m.firstRun || m.config.Run == nil {
 		return fail("Return to the conversation and choose a model before sending attachments.")

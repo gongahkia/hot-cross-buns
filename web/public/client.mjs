@@ -3,6 +3,7 @@ import { technicalActivity } from './technical-activity.mjs';
 import { taskHandoff } from './task-handoff.mjs';
 import { voiceInput } from './voice.mjs';
 import { responseInteractions, parseQuotedRequest } from "./response-actions.mjs";
+import { chatControl } from './chat-controls.mjs';
 import { brandIcon, setBrandIcon, providerBrand, providerLabel } from './brands.mjs';
 import { animateSurfaceHeight, viewTransition } from './surface-motion.mjs';
 import { displayCanvasRevision, element, prose, turn } from "./text.mjs";
@@ -20,7 +21,7 @@ import { localBrowser } from './local-browser.mjs';
 import { agentEditFollower } from './agent-activity.mjs';
 import {contextMeter} from './context-meter.mjs';
 import { modelPicker } from './model-picker.mjs';
-import { modelsView } from './models-view.mjs';
+import { isLocalModel, modelsView } from './models-view.mjs';
 let modelDashboard;
 import { settingsView } from './views.mjs';
 import { localModelsView } from './local-models.mjs';
@@ -100,6 +101,11 @@ const reading = readingPosition({ transcript: $('transcript'), streaming: $('str
 document.querySelector('.composer-wrap').prepend(reading.element);
 export const find = transcriptFind({ transcript: $('transcript'), revealed: reading.moved });
 let reactionMode = reactionPreference();
+function setReactionMode(mode) {
+  reactionMode = reactionPreference(mode);
+  transcriptKey = '';
+  renderTranscript(snapshot.state || {});
+}
 const browser = localBrowser({ inspect: url => call({ op: 'local-app-status', url }), onDismiss: () => edits.dismiss() }); document.body.append(browser.element);
 const filePreviews = fileReferences({ request: body => call({ op: 'file-preview', ...body }), pane: browser });
 const requestEdits = (context, body) => call({ op: 'agent-changes', context, ...body });
@@ -429,9 +435,24 @@ async function submitMessage() {
     if (!pending && draft.response_quote) await call({op:'response',action:'validate',context:draft.context});
     const next = pending || { id: crypto.randomUUID(), context: draft.context, text: input.value, files: draft.uploads.map(file => file.id), ...(!draft.correction ? { preferSteering: true } : {}), ...(draft.correction ? { correction: draft.correction.id } : {}), ...(draft.reply_to_task_id?{reply_to_task_id:draft.reply_to_task_id}:{}), ...(draft.response_quote ? {response_quote:draft.response_quote} : {}) };
     if (!next.text.trim() && !next.files.length) return;
+    const state = snapshot.state;
+    const control = !pending && state?.conversation_id && !state.running && !state.working && !state.approval &&
+      !next.files.length && !draft.correction && !draft.response_quote && !draft.reply_to_task_id && !draft.reply_to_update_id && chatControl(next.text);
+    if (control) {
+      delete next.preferSteering;
+      try { next.localReply = await applyChatControl(control, next.context); }
+      catch (error) { next.localReply = String(error.message || 'The browser control failed.').slice(0, 1000); }
+      if (snapshot.context !== next.context) throw new Error('The conversation changed before the control result could be recorded.');
+    }
     pending = next;
     remember(":pending", pending);
-    try { await call({ op: "send", ...next }); acceptMessage(next.id); }
+    try {
+      await call({ op: "send", ...next });
+      acceptMessage(next.id);
+      if (control?.action === 'focus-composer') {
+        requestAnimationFrame(() => { if (snapshot.context === next.context) input.focus(); });
+      }
+    }
     catch (error) {
       // An explicit backend rejection is shown by the matching admission result.
       // Transport failures retain the original message and ID for a manual retry.
@@ -440,6 +461,100 @@ async function submitMessage() {
       }
       throw error;
     }
+}
+
+async function applyChatControl(control, context) {
+  const activeTab = browser.editorState();
+  switch (control.action) {
+    case 'page':
+      if (control.route === '/recovery') await showTaskDetails();
+      else if (control.backend) await backendRoute(control.route);
+      else await navigate(control.route);
+      return 'Opened ' + control.title + '.';
+    case 'effort':
+    case 'model': {
+      const prefs = snapshot.state?.composer;
+      if (!prefs || prefs.disabled) throw new Error(prefs?.disabled || 'Chat model settings are unavailable.');
+      const settings = { id: prefs.id, request_id: crypto.randomUUID(), action: control.action };
+      let reply;
+      if (control.action === 'effort') {
+        settings.effort = control.value;
+        reply = 'Set work effort to ' + control.value + ' for new messages in this chat.';
+      } else {
+        const available = prefs.models.filter(row => !row.unavailable);
+        let choice;
+        if (control.local) {
+          const choices = available.filter(isLocalModel);
+          choice = choices[0];
+          if (choices.length !== 1 || choice.processing !== 'local') {
+            await showModels('orchestrator', 'local');
+            return choices.length ? 'I opened Models → On this computer so you can choose a local model.'
+              : 'No local chat model is ready to select. I opened Models → On this computer to help you set one up.';
+          }
+          const { local } = await call({ op: 'local-models', context, action: 'local_status', app_owned: false });
+          if (snapshot.context !== context) throw new Error('The conversation changed before the model could be selected.');
+          if (!local?.reachable || !local.installed_known || local.selection_block ||
+              !local.installed?.some(model => model.tag === choice.model && model.matches_saved_digest)) {
+            await showModels('orchestrator', 'local');
+            return 'I couldn’t verify the installed local model. I opened Models → On this computer to check its runtime.';
+          }
+        } else {
+          const requested = control.value.toLowerCase();
+          const choices = available.filter(row => [row.model, row.label, row.provider + '/' + row.model]
+            .some(name => name?.toLowerCase() === requested));
+          if (choices.length !== 1) throw new Error(choices.length ? 'That model name matches more than one provider. Include the provider name.' : 'Choose an available model from Models.');
+          choice = choices[0];
+        }
+        settings.provider = choice.provider;
+        settings.model = choice.model;
+        reply = 'Selected ' + (choice.label || choice.model) + ' for new requests.';
+      }
+      const result = await frame({ type: 'composer', composer: settings }, context);
+      if (result.request_id !== settings.request_id) throw new Error('The settings change could not be confirmed.');
+      return reply;
+    }
+    case 'reactions':
+      setReactionMode(control.value);
+      return 'Set quick acknowledgements to ' + control.value + ' in this browser.';
+    case 'transcription':
+      return await voice.setTranscription(control.enabled) ? 'Transcription is enabled.' : 'Transcription is off.';
+    case 'focus-composer': return 'Focused the composer.';
+    case 'open-file': {
+      const valid = await filePreviews.openFromChat(control.name, $('transcript'));
+      if (!valid) throw new Error('Couldn’t open that file in the editor. Check the selected workspace or retained file reference.');
+      return 'Opened ' + valid.name + ' in the editor.';
+    }
+    case 'close-editor':
+      if (!activeTab) return 'The editor is closed.';
+      browser.close(true);
+      return 'Closed the editor.';
+    case 'focus-editor':
+      if (!activeTab) throw new Error('Open an editor first.');
+      browser.focusEditor();
+      return 'Focused the editor.';
+    case 'editor-state':
+      if (!activeTab) return 'The editor is closed.';
+      return [activeTab.title + ' is selected.', activeTab.mode && 'View is ' + activeTab.mode + '.', activeTab.page && 'PDF page ' + activeTab.page + '.',
+        activeTab.sheet && 'Sheet ' + activeTab.sheet + '.', 'Preview width is ' + activeTab.width + '%.',
+        activeTab.tabs.length > 1 && 'Open tabs: ' + activeTab.tabs.join(', ') + '.'].filter(Boolean).join(' ').slice(0, 1400);
+    case 'editor-mode':
+      browser.setEditorMode(control.mode);
+      return 'Showing ' + (control.mode === 'source' ? 'source' : 'the preview') + '.';
+    case 'editor-width':
+      browser.setEditorWidth(control.percent);
+      return 'Set the preview width to ' + control.percent + '%.';
+    case 'select-tab': return 'Selected ' + browser.selectNamedTab(control.name) + '.';
+    case 'close-tab':
+      if (!activeTab) throw new Error('There’s no open tab.');
+      browser.closeTab();
+      return 'Closed ' + activeTab.title + '.';
+    case 'reload-tab':
+      if (!await browser.reloadTab()) throw new Error('There’s no file preview to reload, or the file is unavailable.');
+      return 'Reloaded ' + activeTab.title + '.';
+    case 'sheet': return browser.selectFilePage(undefined, control.name);
+    case 'pdf-page': return browser.selectFilePage(control.page);
+    default: throw new Error('That browser control is unavailable.');
+  }
 }
 input.addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !$("send").disabled && $('send').dataset.action !== 'stop') {
@@ -535,7 +650,7 @@ async function navigate(route) {
   if (['/settings', '/voice', '/memory', '/model', '/scheduled'].includes(route) && snapshot.state?.panel) await call({ op: 'navigate', route: '/chat' });
   if (route === '/settings') {
     openDetail('Settings', settingsView({ state: snapshot.state, scheduled: snapshot.scheduled,
-      reactionMode, setReactionMode: mode => { reactionMode = reactionPreference(mode); transcriptKey = ''; renderTranscript(snapshot.state || {}); },
+      reactionMode, setReactionMode,
       navigate: route => void execute(() => navigate(route)), backend: route => void execute(() => route === '/recovery' ? showTaskDetails() : backendRoute(route)) }));
     return;
   }
@@ -670,9 +785,9 @@ $('plan-mode').addEventListener('click', () => {
   else if (target.conversation) void execute(async () => { await flush(); await call({op:'open-work',context:snapshot.context,id:target.conversation}); });
 });
 
-async function showModels(initialTab) {
+async function showModels(initialTab, initialSource) {
   const context = snapshot.context;
-  const view = modelsView({voice,initialTab,state:()=>snapshot.state || {}, request:()=>call({op:'providers',action:'inventory',context}),
+  const view = modelsView({voice,initialTab,initialSource,state:()=>snapshot.state || {}, request:()=>call({op:'providers',action:'inventory',context}),
     choose:async model=>{const state=snapshot.state;if(snapshot.context!==context||pending)throw Error('Return to the original chat before selecting a model.');await flush();await frame({type:'composer',composer:{id:state.composer.id,request_id:crypto.randomUUID(),action:'model',provider:model.provider,model:model.model}},context);},
     composeTeam:roles=>{
       if (snapshot.context !== context || pending) throw Error('Return to the original chat before choosing a team.');

@@ -164,6 +164,15 @@ func routeInteractiveConversation(stateDir string) func(context.Context, workrun
 			return workrun.ConversationDecision{Kind: "clarify", Text: "Choose a working folder and model before starting the team."}, nil
 		}
 		if request.CanWork && !request.PlanFirst && !request.HasFiles && request.ReplyToTaskID == "" {
+			if target, matched := requestedBrowserPage(request.Text, input.RunOptions, input.Recent); matched {
+				if target == "" {
+					return workrun.ConversationDecision{Kind: "clarify", Text: "Which webpage should I open? Send me its URL."}, nil
+				}
+				return workrun.ConversationDecision{Kind: "work"}, nil
+			}
+			if _, matched := requestedConnectionSetup(request.Text, input.RunOptions); matched {
+				return workrun.ConversationDecision{Kind: "work"}, nil
+			}
 			if _, err, matched := requestedReminder(request.Text, input.RunOptions, input.BeforeTime); matched {
 				if err != nil {
 					return workrun.ConversationDecision{Kind: "clarify", Text: err.Error()}, nil

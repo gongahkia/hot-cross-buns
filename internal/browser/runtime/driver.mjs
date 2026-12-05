@@ -247,7 +247,16 @@ async function start(params) {
   if (managed) {
     browser = await chromium.launch({ headless: !params.headed });
     context = await browser.newContext({ acceptDownloads: true, serviceWorkers: 'block' });
-    await context.newPage();
+    const page = await context.newPage();
+    if (params.initial_page) {
+      const rejectDownload = download => { void download.cancel(); };
+      page.on('download', rejectDownload);
+      try {
+        await page.goto(params.initial_page, { waitUntil: 'domcontentloaded', timeout: 10000 });
+      } finally {
+        page.off('download', rejectDownload);
+      }
+    }
   } else {
     if (typeof params.cdp_endpoint !== 'string') fail('browser CDP endpoint is required');
     browser = await chromium.connectOverCDP(params.cdp_endpoint);

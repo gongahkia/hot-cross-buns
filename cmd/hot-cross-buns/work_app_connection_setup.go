@@ -5,14 +5,83 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/gongahkia/hot-cross-buns/internal/config"
 	"github.com/gongahkia/hot-cross-buns/internal/connector"
 	"github.com/gongahkia/hot-cross-buns/internal/filenav"
 	"github.com/gongahkia/hot-cross-buns/internal/mcp"
+	"github.com/gongahkia/hot-cross-buns/internal/workapp"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 )
+
+var connectionSetupRequest = regexp.MustCompile(`(?i)^(?:(?:can|could|would) you )?(?:please )?(?:help me )?(?:connect|set up|add) (?:(?:the|my) )?(.+?)(?: (?:and use (?:it|this connection)(?: in this chat)?|in this chat))?[.?!]?$`)
+
+func requestedConnectionSetup(text string, options workapp.RunOptions) (connectionPreset, bool) {
+	if options.PlanFirst || options.ResumeCheckpoint || options.RefreshSource ||
+		options.ReplyToTaskID != "" || options.ReplyToUpdateID != "" ||
+		options.BrowserSession != "" || options.DesktopSession != "" ||
+		len(options.Uploads)+len(options.Attachments)+len(options.Artifacts) != 0 ||
+		options.Mode != "" && options.Mode != "auto" && options.Mode != "inspect" {
+		return connectionPreset{}, false
+	}
+	match := connectionSetupRequest.FindStringSubmatch(strings.Join(strings.Fields(text), " "))
+	if len(match) == 0 {
+		return connectionPreset{}, false
+	}
+	name := strings.ToLower(match[1])
+	for _, suffix := range []string{" account", " connector", " connection"} {
+		name = strings.TrimSuffix(name, suffix)
+	}
+	if name == "google" || name == "google workspace" {
+		preset := connectionPreset{kind: connector.KindGoogle, name: "Google", action: "add-google"}
+		if bundledGoogleAvailable() {
+			preset.action = "add-google-bundled"
+		}
+		return preset, true
+	}
+	for _, preset := range connectionPresets {
+		if strings.EqualFold(name, preset.name) || name == strings.ReplaceAll(preset.kind, "_", " ") {
+			return preset, true
+		}
+	}
+	return connectionPreset{}, false
+}
+
+func openRequestedConnection(stateDir, conversation string, preset connectionPreset) workapp.RunResult {
+	result := workapp.RunResult{ApplicationOnly: true, ConversationID: conversation, AppScreenFamily: "connections"}
+	_, current, err := connectorSettings()
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	var accounts []string
+	for _, connection := range current.Connectors {
+		if connection.Kind == preset.kind {
+			accounts = append(accounts, connection.ID)
+		}
+	}
+	var id string
+	switch len(accounts) {
+	case 0:
+		result.AppScreenAction = preset.action
+		result.FinalText = "Yes. I’ve opened " + preset.name + " setup. Once connected, choose **Use in this chat**."
+	case 1:
+		id = accounts[0]
+		result.FinalText = "Yes. I’ve opened your " + preset.name + " connection. Finish sign-in if needed, then choose **Use in this chat**."
+	default:
+		result.FinalText = "Yes. Choose the " + preset.name + " account you want, then select **Use in this chat**."
+	}
+	screen, err := (&connectionControls{stateDir: stateDir}).screen(id)
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+	result.AppScreen = &screen
+	return result
+}
 
 func connectionSetupChoices() []map[string]any {
 	choices := []map[string]any{}

@@ -30,19 +30,20 @@ type NativeLocalStatus struct {
 	Blocked          string             `json:"blocked"`
 }
 type NativeLocalModel struct {
-	Family         string `json:"family"`
-	PackageSize    string `json:"package_size"`
-	Capabilities   string `json:"capabilities"`
-	RequiredMemory uint64 `json:"required_memory"`
-	RequiredDisk   uint64 `json:"required_disk"`
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Tag            string `json:"tag"`
-	Digest         string `json:"digest"`
-	Size           *int64 `json:"size"`
-	Downloaded     *bool  `json:"downloaded"`
-	Loaded         *bool  `json:"loaded"`
-	Eligible       bool   `json:"eligible"`
-	Reason         string `json:"reason"`
-	Source         string `json:"source"`
+	Family             string `json:"family"`
+	PackageSize        string `json:"package_size"`
+	Capabilities       string `json:"capabilities"`
+	RequiredMemory     uint64 `json:"required_memory"`
+	RequiredDisk       uint64 `json:"required_disk"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Tag                string `json:"tag"`
+	Digest             string `json:"digest"`
+	MatchesSavedDigest bool   `json:"matches_saved_digest,omitempty"`
+	Size               *int64 `json:"size"`
+	Downloaded         *bool  `json:"downloaded"`
+	Loaded             *bool  `json:"loaded"`
+	Eligible           bool   `json:"eligible"`
+	Reason             string `json:"reason"`
+	Source             string `json:"source"`
 }

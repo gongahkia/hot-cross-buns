@@ -162,6 +162,10 @@ func startBrowserSession(arguments []string, out io.Writer, store *hotcrossbunsb
 // openManagedBrowser returns trusted state to both application controls and CLI.
 // A partially started controller is stopped and revoked before returning failure.
 func openManagedBrowser(ctx context.Context, store *hotcrossbunsbrowser.Store, stateDir string, options hotcrossbunsbrowser.StartOptions) (session hotcrossbunsbrowser.Session, resultErr error) {
+	return openManagedBrowserAt(ctx, store, stateDir, options, "")
+}
+
+func openManagedBrowserAt(ctx context.Context, store *hotcrossbunsbrowser.Store, stateDir string, options hotcrossbunsbrowser.StartOptions, target string) (session hotcrossbunsbrowser.Session, resultErr error) {
 	if status := hotcrossbunsbrowser.Runtime(store); !status.Installed {
 		return session, errors.New(status.Error)
 	}
@@ -182,7 +186,7 @@ func openManagedBrowser(ctx context.Context, store *hotcrossbunsbrowser.Store, s
 			_ = hotcrossbunsbrowser.RemoveToken(store, session.ID)
 		}
 	}()
-	process, err = startBrowserDaemon(ctx, store, stateDir, session, "")
+	process, err = startBrowserDaemonAt(ctx, store, stateDir, session, "", target)
 	if err != nil {
 		return session, err
 	}
@@ -255,6 +259,10 @@ func launchBrowserDaemon(store *hotcrossbunsbrowser.Store, stateDir string, sess
 }
 
 func startBrowserDaemon(ctx context.Context, store *hotcrossbunsbrowser.Store, stateDir string, session hotcrossbunsbrowser.Session, endpoint string) (*os.Process, error) {
+	return startBrowserDaemonAt(ctx, store, stateDir, session, endpoint, "")
+}
+
+func startBrowserDaemonAt(ctx context.Context, store *hotcrossbunsbrowser.Store, stateDir string, session hotcrossbunsbrowser.Session, endpoint, target string) (*os.Process, error) {
 	tokenFile, _, err := hotcrossbunsbrowser.CreateToken(store, session.ID)
 	if err != nil {
 		return nil, err
@@ -272,6 +280,9 @@ func startBrowserDaemon(ctx context.Context, store *hotcrossbunsbrowser.Store, s
 	if endpoint != "" {
 		arguments = append(arguments, "--cdp", endpoint)
 	}
+	if target != "" {
+		arguments = append(arguments, "--initial-page-stdin")
+	}
 	logDirectory := filepath.Join(store.Directory(), "logs")
 	if err := os.MkdirAll(logDirectory, 0o700); err != nil {
 		return nil, fmt.Errorf("create browser daemon log directory: %w", err)
@@ -281,6 +292,9 @@ func startBrowserDaemon(ctx context.Context, store *hotcrossbunsbrowser.Store, s
 		return nil, fmt.Errorf("open browser daemon log: %w", err)
 	}
 	command := hostproc.Command(os.Args[0], arguments...)
+	if target != "" {
+		command.Stdin = strings.NewReader(target)
+	}
 	command.Env = append(os.Environ(), "HOT_CROSS_BUNS_INTERNAL_COMMANDS=1")
 	command.Stdout = logFile
 	command.Stderr = logFile
@@ -471,6 +485,7 @@ func browserDaemon(arguments []string, store *hotcrossbunsbrowser.Store, stateDi
 	tokenFile := flags.String("token-file", "", "internal private session token")
 	headed := flags.Bool("headed", false, "internal headed browser mode")
 	endpoint := flags.String("cdp", "", "internal attached browser endpoint")
+	initialPage := flags.Bool("initial-page-stdin", false, "read a private initial page address from stdin")
 	if err := flags.Parse(arguments); err != nil || len(flags.Args()) != 0 {
 		return errors.New("browser daemon arguments are invalid")
 	}
@@ -487,9 +502,24 @@ func browserDaemon(arguments []string, store *hotcrossbunsbrowser.Store, stateDi
 	if err != nil {
 		return err
 	}
+	var target string
+	if *initialPage {
+		session, err := store.Get(*sessionID)
+		if err != nil || session.Mode != hotcrossbunsbrowser.ModeManaged || !session.Headed || !session.Paused || !*headed {
+			return errors.New("an initial address requires a private paused browser")
+		}
+		value, err := io.ReadAll(io.LimitReader(os.Stdin, 2049))
+		if err != nil {
+			return err
+		}
+		target = browserPageURL(string(value), false)
+		if target == "" {
+			return errors.New("invalid initial browser address")
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), shutdownSignals()...)
 	defer stop()
-	driver, err := hotcrossbunsbrowser.StartSidecar(ctx, hotcrossbunsbrowser.SidecarConfig{Store: store, Mode: hotcrossbunsbrowser.Mode(*mode), Headed: *headed, CDPEndpoint: *endpoint})
+	driver, err := hotcrossbunsbrowser.StartSidecar(ctx, hotcrossbunsbrowser.SidecarConfig{Store: store, Mode: hotcrossbunsbrowser.Mode(*mode), Headed: *headed, CDPEndpoint: *endpoint, InitialPage: target})
 	if err != nil {
 		return err
 	}

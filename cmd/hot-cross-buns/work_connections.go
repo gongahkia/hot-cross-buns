@@ -448,6 +448,10 @@ func (c *connectionControls) screen(id string) (workapp.ControlScreen, error) {
 		if prior != nil || d.Authentication == connector.AuthNone {
 			screen.Actions = append(screen.Actions, workapp.ControlAction{Key: "V", Label: "Check account & read access", Action: "verify", Args: []string{id, digest}})
 		}
+		if (d.Authentication == connector.AuthNone || prior != nil && (!prior.Expired(time.Now()) || prior.Refresh != "")) &&
+			slices.ContainsFunc(d.Operations(), func(op connector.Operation) bool { return op.Capability == action.ConnectedRead }) {
+			screen.Actions = append(screen.Actions, workapp.ControlAction{Key: "U", Label: "Use in this chat", Action: "use-in-chat", Args: []string{id, digest + credentialReview(prior)}, Review: true, Description: "Make " + d.Name + " available for future requests in this chat. Approvals still apply to external changes."})
+		}
 		if prior != nil {
 			screen.Actions = append(screen.Actions, workapp.ControlAction{Key: "D", Label: "Disconnect account", Action: "disconnect", Args: review, Review: true, Description: "Remove this connection's credentials from this device. New reads and follow-ups using it will need sign-in. Requests already sent may finish. Service-side authorization remains until you revoke it at the service."})
 		}

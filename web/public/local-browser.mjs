@@ -108,9 +108,21 @@ export function localBrowser({ inspect, onDismiss } = {}) {
   function remove(id) {
     const index = entries.findIndex(entry => entry.id === id); if (index < 0) return;
     if (entries.length === 1) { close(true); return; }
-    const [entry] = entries.splice(index, 1); entry.suspend?.(); entry.stopEdit?.(); entry.row.remove(); entry.panel.remove();
+    const [entry] = entries.splice(index, 1); entry.suspend?.(); entry.stopEdit?.(); entry.panel.remove();
+    const restoreFocus = entry.row.contains(document.activeElement) || selected === id;
+    entry.row.inert = true;
     if (selected === id) select(entries[Math.min(index, entries.length - 1)].id);
-    entries.find(item => item.id === selected)?.button.focus();
+    if (restoreFocus) selectedTab()?.button.focus({ preventScroll: true });
+    if (reducedMotion?.matches || !entry.row.animate) { entry.row.remove(); return; }
+    const width = entry.row.getBoundingClientRect().width;
+    const gap = getComputedStyle(tabs).columnGap;
+    entry.row.classList.add('tab-closing');
+    const exit = entry.row.animate(
+      [{ width: width + 'px', marginInlineEnd: '0px', opacity: 1 },
+        { width: '0px', marginInlineEnd: '-' + gap, opacity: 0, translate: '0 2px' }],
+      { duration: 140, easing: 'cubic-bezier(.2, 0, 0, 1)', fill: 'forwards' });
+    const removeRow = () => entry.row.remove();
+    void exit.finished.then(removeRow, removeRow);
   }
   function close(restoreFocus = false) {
     if (!entries.length) return;
@@ -216,6 +228,8 @@ export function localBrowser({ inspect, onDismiss } = {}) {
       entry.toggleMarkdown = undefined;
       entry.markdownSource = undefined;
       entry.downloadMarkdown = undefined;
+      entry.pageCount = undefined;
+      entry.sheets = undefined;
       updateFileControls(entry);
       const valid = () => entries.includes(entry) && entry.generation === generation;
       const clearHighlight = () => entry.row.classList.remove('file-edit-target', 'file-edit-active');
@@ -227,6 +241,8 @@ export function localBrowser({ inspect, onDismiss } = {}) {
         const change = readEdit && await readEdit(entry.page);
         const view = change?.result || await entry.load(entry.page);
         if (!valid()) return;
+        entry.pageCount = view.kind === 'pdf' ? view.pages : undefined;
+        entry.sheets = view.kind === 'table' ? view.sheets : undefined;
         const tools = element('div', undefined, 'preview-actions');
         if (view.kind === 'pdf') {
           entry.page = view.page;
@@ -319,6 +335,7 @@ export function localBrowser({ inspect, onDismiss } = {}) {
           });
           entry.stopEdit = () => { stop(); clearHighlight(); entry.stopEdit = undefined; };
         }
+        return view;
       } catch (error) {
         if (!valid()) return;
         clearHighlight();
@@ -339,7 +356,6 @@ export function localBrowser({ inspect, onDismiss } = {}) {
   }
   function open(value, trigger) {
     const url = localAppURL(value); if (!url) return false;
-    document.dispatchEvent(new window.Event('local-app-preview-open'));
     let entry = entries.find(item => item.kind === 'app' && item.url === url);
     if (!entry) {
       entry = add(new URL(url).host, url, 'app'); entry.url = url; void load(entry);
@@ -351,8 +367,9 @@ export function localBrowser({ inspect, onDismiss } = {}) {
     let entry = entries.find(item => item.kind === 'file' && item.key === key);
     if (!entry) entry = add(name, key, 'file');
     Object.assign(entry, { load: read, download, prepare, readReplay, context, location }); entry.panel.classList.add('browser-file');
-    void load(entry, false, readEdit);
+    const loaded = load(entry, false, readEdit);
     if (selectFile) reveal(entry, trigger, focus);
+    return loaded;
   }
   function openEdits({ context, operation, resources = operation.resources, request, trigger, automatic = false }) {
     const revealFirst = !automatic || root.inert || !root.contains(document.activeElement);
@@ -471,5 +488,51 @@ export function localBrowser({ inspect, onDismiss } = {}) {
   }
   root.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); remove(selected); } });
   window.addEventListener('blur', endDrag);
-  return {element:root, open, openFile, openEdits, openTerminal, openActivity, updateTerminals, closeFiles, close};
+  function editorState() {
+    const entry = selectedTab();
+    return entry && { title: entry.title, kind: entry.kind, width: 100 - Math.round(chatWidth),
+      tabs: entries.map(item => item.title), mode: entry.toggleMarkdown ? (entry.markdownPreview ? 'preview' : 'source') : undefined,
+      page: entry.pageCount ? entry.page : undefined, sheet: entry.sheets?.[entry.page - 1] };
+  }
+  function selectNamedTab(name) {
+    const needle = name.toLowerCase();
+    const matches = entries.filter(entry => entry.title.toLowerCase() === needle || entry.location?.toLowerCase() === needle);
+    if (matches.length !== 1) throw new Error(matches.length ? 'More than one tab has that name. Choose an exact path.' : 'That tab is not open.');
+    select(matches[0].id);
+    return matches[0].title;
+  }
+  async function selectFilePage(number, sheet) {
+    const entry = selectedTab();
+    if (!entry) throw new Error('Open a file in the editor first.');
+    if (sheet !== undefined) {
+      const sheets = entry.sheets || [];
+      const named = sheets.findIndex(item => item.toLowerCase() === sheet.toLowerCase());
+      number = named >= 0 ? named + 1 : /^\d+$/.test(sheet) ? Number(sheet) : 0;
+      if (number < 1 || number > sheets.length) throw new Error('Choose a sheet in the current workbook.');
+    } else if (!entry.pageCount || number < 1 || number > entry.pageCount) {
+      throw new Error('Choose a page in the current PDF.');
+    }
+    entry.page = number;
+    if (!await load(entry)) throw new Error('The selected page could not be loaded.');
+    return sheet !== undefined ? 'Showing sheet ' + entry.sheets[number - 1] + '.' : 'Showing PDF page ' + number + '.';
+  }
+  return {element:root, open, openFile, openEdits, openTerminal, openActivity, updateTerminals, closeFiles, close,
+    editorState, selectNamedTab, selectFilePage,
+    focusEditor: () => selectedTab()?.button.focus({preventScroll:true}),
+    closeTab: () => remove(selected),
+    reloadTab: async () => {
+      const entry = selectedTab();
+      return entry?.kind === 'file' && Boolean(await load(entry));
+    },
+    setEditorMode(mode) {
+      const entry = selectedTab();
+      if (!entry?.toggleMarkdown || entry.playingEdit) throw new Error('Open a Markdown preview before changing the editor view.');
+      entry.toggleMarkdown(mode === 'preview');
+    },
+    setEditorWidth(percent) {
+      if (!entries.length) throw new Error('Open a preview before changing its width.');
+      if (!Number.isInteger(percent) || percent < 30 || percent > 70) throw new Error('Choose an editor width between 30% and 70%.');
+      setChatWidth(100 - percent);
+    },
+  };
 }

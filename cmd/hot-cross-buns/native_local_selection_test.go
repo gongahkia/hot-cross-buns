@@ -86,6 +86,30 @@ func (f *localSelectFixture) selectRequest(review *modelcatalog.NativeLocalSelec
 	return modelcatalog.NativeProviderAction{RequestID: "select-local", Action: "local_select", ModelID: review.ModelID, ReviewID: review.ID, Generation: review.Generation}
 }
 
+func TestNativeLocalStatusChecksSavedModelDigest(t *testing.T) {
+	f := newLocalSelectFixture(t)
+	matches := func() bool {
+		result := f.b.Apply(modelcatalog.NativeProviderAction{RequestID: "check-local", Action: "local_status"})
+		if result.Error != "" || result.Local == nil || len(result.Local.Installed) != 1 {
+			t.Fatalf("could not inspect local inventory: %+v", result)
+		}
+		return result.Local.Installed[0].MatchesSavedDigest
+	}
+	if matches() {
+		t.Fatal("an unreviewed local model was treated as a saved binding")
+	}
+	if result := f.b.Apply(f.selectRequest(f.review(t))); !result.Confirmed {
+		t.Fatal("local selection was not saved", result.Error)
+	}
+	if !matches() {
+		t.Fatal("the observed model did not match the saved binding")
+	}
+	f.digest.Store(strings.Repeat("b", 64))
+	if matches() {
+		t.Fatal("a changed model tag was treated as a saved binding")
+	}
+}
+
 func TestNativeLocalSelectionReviewPublicationReceiptRestartAndReconcile(t *testing.T) {
 	f := newLocalSelectFixture(t)
 	before, _ := f.b.settings.Load()

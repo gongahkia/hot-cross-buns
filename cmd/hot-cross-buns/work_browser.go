@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -34,8 +35,18 @@ func browserControl(ctx context.Context, stateDir, operation string, args []stri
 		if len(args) > 1 {
 			return workapp.ControlScreen{}, errors.New("select one browser session")
 		}
-	case "install":
-		if len(args) != 0 {
+	case "install", "install-open":
+		var target string
+		if operation == "install-open" && len(args) == 1 {
+			target = browserPageURL(args[0], false)
+			if target == "" {
+				return workapp.ControlScreen{}, errors.New("reopen the request with a valid browser address")
+			}
+			parsed, _ := url.Parse(target)
+			if _, err := browser.ResolveOrigin(ctx, parsed.Scheme+"://"+parsed.Host, nil); err != nil {
+				return workapp.ControlScreen{}, err
+			}
+		} else if len(args) != 0 || operation == "install-open" {
 			return workapp.ControlScreen{}, errors.New("unexpected browser install arguments")
 		}
 		installCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
@@ -44,6 +55,15 @@ func browserControl(ctx context.Context, stateDir, operation string, args []stri
 			return workapp.ControlScreen{}, err
 		}
 		notice = "Browser installed. Open a private window to continue."
+		id = ""
+		if target != "" {
+			session, err := openManagedBrowserAt(ctx, store, stateDir, browser.StartOptions{Headed: true, Paused: true}, target)
+			if err != nil {
+				return workapp.ControlScreen{}, err
+			}
+			id = session.ID
+			notice = "Page opened in a private browser window with agent access paused."
+		}
 	case "start":
 		if len(args) != 0 {
 			return workapp.ControlScreen{}, errors.New("unexpected browser start arguments")

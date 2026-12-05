@@ -5,7 +5,11 @@ import { localModelsView } from './local-models.mjs';
 import { localEndpointView } from './local-endpoint.mjs';
 import { icon } from './icons.mjs';
 
-export function modelsView({ state, request, choose, local, providers, localRequest, assign, composeTeam, voice, initialTab = 'orchestrator' }) {
+export function isLocalModel(model) {
+  return model.provider === 'hot-cross-buns-local' || ['local', 'local_endpoint'].includes(model.processing);
+}
+
+export function modelsView({ state, request, choose, local, providers, localRequest, assign, composeTeam, voice, initialTab = 'orchestrator', initialSource = 'cloud' }) {
   const root = element('section', undefined, 'models-dashboard');
   const overview = element('details', undefined, 'models-overview');
   const currentModel = element('summary');
@@ -16,7 +20,7 @@ export function modelsView({ state, request, choose, local, providers, localRequ
   const notice = element('p','','issue'); notice.hidden = true; notice.setAttribute('role','status');
   const buttons = new Map(), expanded = new Set();
   let inventory, selected = voice && initialTab === 'voice' ? 'voice' : 'orchestrator', busy = false, loadingInventory = false, signature;
-  let source = 'cloud', query = '', localPane;
+  let source = initialSource, query = '', localPane;
   const endpointPane = assign ? localEndpointView(assign) : null;
   const catalog = element('div', undefined, 'models-catalog');
   const toolbar = element('div', undefined, 'models-catalog-toolbar');
@@ -29,7 +33,6 @@ export function modelsView({ state, request, choose, local, providers, localRequ
   function button(label, run, className='quiet') { const node=element('button',label,className);node.type='button';node.addEventListener('click',run);return node; }
   function facts(values) { const list=element('dl',undefined,'view-facts');for(const [key,value] of values) if(value!==undefined&&value!=='')list.append(element('dt',key),element('dd',String(value)));return list; }
   function heading(title,note) { const section=element('div',undefined,'models-section-head');section.append(element('h3',title));if(note)section.append(element('p',note,'hint'));return section; }
-  const isLocal = model => model.provider === 'hot-cross-buns-local' || ['local', 'local_endpoint'].includes(model.processing);
   const matches = (...values) => values.join(' ').toLowerCase().includes(query.trim().toLowerCase());
   function modelRow(model, setup = false) {
     const current = state(), active = current.provider === model.provider && current.model === model.model;
@@ -51,7 +54,7 @@ export function modelsView({ state, request, choose, local, providers, localRequ
     return row;
   }
   function renderCatalog() {
-    const choices = (state().composer?.models || []).filter(model => isLocal(model) === (source === 'local'));
+    const choices = (state().composer?.models || []).filter(model => isLocalModel(model) === (source === 'local'));
     for (const detail of results.querySelectorAll('details[data-provider]')) {
       if (detail.dataset.filtered) continue;
       if (detail.open) expanded.add(detail.dataset.provider); else expanded.delete(detail.dataset.provider);

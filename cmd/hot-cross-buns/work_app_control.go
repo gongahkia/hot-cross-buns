@@ -85,7 +85,11 @@ func (c hotCrossBunsAppController) Inspect(ctx context.Context, query workrun.Ap
 		for _, custom := range settings.CustomProviders {
 			choices = append(choices, choice{custom.ID, append([]string{}, custom.Models...)})
 		}
-		return map[string]any{"selected": settings.Defaults, "choices": choices, "specialists": settings.WorkRoles, "assignable_specialists": assignableSpecialists, "note": "Curated choices are not proof of authentication. Configure API keys in Settings → Models; new local downloads require the Local model screen."}, nil
+		configured, err := workComposerModels(c.settings, c.stateDir)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"selected": settings.Defaults, "choices": choices, "configured": configured, "specialists": settings.WorkRoles, "assignable_specialists": assignableSpecialists, "note": "Use configured for processing destinations and setup issues. Curated choices are not proof of authentication. Set up new models in Settings → Models."}, nil
 	case "usage", "data", "recovery":
 		screen, err := workControls(c.stateDir)(ctx, query.Topic, "status", nil)
 		return screen.Panel, err

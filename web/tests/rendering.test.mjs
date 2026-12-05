@@ -5,13 +5,14 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { fileURLToPath } from "node:url";
 import { createMemorySamples } from './memory-samples.mjs';
+import { chatControl } from '../public/chat-controls.mjs';
 
 const dom = new JSDOM("", { url: "http://127.0.0.1:4317/" });
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.location = dom.window.location;
 const { outputFiles } = await build({
-  stdin: { contents: 'export * from "./public/memory-sync.mjs"; export * from "./public/technical-activity.mjs"; export * from "./public/task-identity.mjs"; export * from "./public/task-handoff.mjs"; export * from "./public/event-hooks.mjs"; export * from "./public/introduction.mjs"; export * from "./public/review-queue.mjs"; export * from "./public/answer-context.mjs"; export * from "./public/models-view.mjs"; export * from "./public/model-picker.mjs"; export * from "./public/local-browser.mjs"; export * from "./public/local-url.mjs"; export * from "./public/canvas.mjs"; export * from "./public/file-references.mjs"; export * from "./public/response-actions.mjs"; export * from "./public/usage.mjs"; export * from "./public/brands.mjs"; export * from "./public/text.mjs"; export * from "./public/palette.mjs"; export * from "./public/activity.mjs"; export * from "./public/attachments.mjs"; export * from "./public/memory.mjs"; export * from "./public/task-inspector.mjs"; export * from "./public/scheduled.mjs"; export * from "./public/icons.mjs"; export * from "./public/chats.mjs"; export * from "./public/views.mjs"; export * from "./public/local-models.mjs"; export * from "./public/fields.mjs"; export * from "./public/find.mjs"; export * from "./public/reading.mjs"; export * from "./public/reactions.mjs"; export * from "./public/task-details.mjs"; export * from "./public/workspace.mjs"; export * from "./public/streaming.mjs"; export * from "./public/reviews.mjs";', resolveDir: fileURLToPath(new URL("..", import.meta.url)) },
+  stdin: { contents: 'export * from "./public/memory-sync.mjs"; export * from "./public/technical-activity.mjs"; export * from "./public/task-identity.mjs"; export * from "./public/task-handoff.mjs"; export * from "./public/event-hooks.mjs"; export * from "./public/introduction.mjs"; export * from "./public/review-queue.mjs"; export * from "./public/answer-context.mjs"; export * from "./public/models-view.mjs"; export * from "./public/model-picker.mjs"; export * from "./public/local-browser.mjs"; export * from "./public/local-url.mjs"; export * from "./public/file-references.mjs"; export * from "./public/response-actions.mjs"; export * from "./public/usage.mjs"; export * from "./public/brands.mjs"; export * from "./public/text.mjs"; export * from "./public/palette.mjs"; export * from "./public/activity.mjs"; export * from "./public/attachments.mjs"; export * from "./public/memory.mjs"; export * from "./public/task-inspector.mjs"; export * from "./public/scheduled.mjs"; export * from "./public/icons.mjs"; export * from "./public/chats.mjs"; export * from "./public/views.mjs"; export * from "./public/local-models.mjs"; export * from "./public/fields.mjs"; export * from "./public/find.mjs"; export * from "./public/reading.mjs"; export * from "./public/reactions.mjs"; export * from "./public/task-details.mjs"; export * from "./public/workspace.mjs"; export * from "./public/streaming.mjs"; export * from "./public/reviews.mjs";', resolveDir: fileURLToPath(new URL("..", import.meta.url)) },
   define: { PACKAGE_VERSION: JSON.stringify(mathjaxPackage.version) },
     bundle: true, write: false, format: "esm", platform: "browser",
   external: ["/vendor/mermaid-entry.mjs"],
@@ -136,6 +137,19 @@ test('orchestrator catalog opens exact cloud setup and local management without 
   assert.equal(localRequests,1);
   await view.load(); assert.equal(localRequests,2);
   view.element.remove();
+});
+
+test('chat model switching recognizes a local request and opens the local catalog directly', async () => {
+  const wording = 'change model used to a local model instead of gpt 6 luna';
+  assert.deepEqual(chatControl(wording), { action: 'model', local: true });
+  assert.deepEqual(chatControl('Could you switch to an on-device model?'), { action: 'model', local: true });
+  assert.deepEqual(chatControl('Set the chat model to fixture/test-reader'), { action: 'model', value: 'fixture/test-reader' });
+  assert.equal(chatControl('Use local only'), undefined);
+  assert.equal(chatControl('How do I switch to a local model?'), undefined);
+  assert.equal(chatControl('Switch to a local model instead of GPT, then edit notes.md'), undefined);
+  const view = modelsView({ initialSource:'local', state:()=>({}), request:async()=>({inventory:{}}), local() {}, providers() {} });
+  await view.load();
+  assert.equal(view.element.querySelector('.models-sources [aria-pressed="true"]').textContent, 'On this computer');
 });
 
 test('the Models voice tab supports direct entry and preserves voice settings during chat updates', async () => {

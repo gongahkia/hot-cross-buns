@@ -6,7 +6,35 @@ import (
 	"testing"
 
 	"github.com/gongahkia/hot-cross-buns/internal/connector"
+	"github.com/gongahkia/hot-cross-buns/internal/workapp"
 )
+
+func TestConnectionCatalogRoutesEveryWorkspaceServiceFromChat(t *testing.T) {
+	actions := serviceConnectionActions()
+	for _, service := range connector.WorkspaceServices() {
+		t.Run(service.Kind, func(t *testing.T) {
+			preset, ok := requestedConnectionSetup("Help me connect my "+service.Name+" account and use it in this chat.", workapp.RunOptions{})
+			if !ok || preset.kind != service.Kind {
+				t.Fatal("service did not route from chat")
+			}
+			for _, action := range actions {
+				if action.Action != preset.action {
+					continue
+				}
+				args := []string{service.Kind, service.Name}
+				if service.Resource == "" {
+					args = append(args, "https://example.zendesk.com/api/v2")
+				}
+				descriptor, err := serviceConnectionDescriptor(action.Action, args)
+				if err != nil || descriptor.Kind != service.Kind || !action.Review {
+					t.Fatalf("native setup did not use the shared review: %v", err)
+				}
+				return
+			}
+			t.Fatal("service is missing from Connections")
+		})
+	}
+}
 
 func TestConnectionCatalogOffersServicesWithoutAnAdvancedCategory(t *testing.T) {
 	root, _, _ := nativeConnectionFixture(t, "https://example.com")
