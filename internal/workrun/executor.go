@@ -775,12 +775,18 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	var recovery failureRecovery
 	var liveEdit liveFileEditProgress
 	var liveFiles liveFileReferences
+	requireScheduleRead := request.ForegroundApp && request.Mode == action.Inspect && e.App != nil &&
+		request.reviewedPlan == nil && scheduleInventoryQuestion.MatchString(strings.TrimSpace(request.Objective))
+	scheduleRead := false
 	emit := func(event agent.Event) {
 		if request.ForegroundApp && event.Kind == agent.EventToolFinished {
 			recovery.observeTool(event)
 		}
 		eventMu.Lock()
 		defer eventMu.Unlock()
+		if requireScheduleRead && isScheduleInspection(event) {
+			scheduleRead = true
+		}
 		liveFiles.observe(event)
 		if request.RequireLiveFileResult {
 			liveEdit.observe(event)
@@ -949,6 +955,16 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		malformedCallFallback = append(malformedCallFallback, nonessentialArtifactTools(request.Contract)...)
 	}
 	var check func([]agent.Message) error
+	if requireScheduleRead {
+		check = func([]agent.Message) error {
+			eventMu.Lock()
+			defer eventMu.Unlock()
+			if !scheduleRead {
+				return agent.ToolResultRequired{Name: appInspectionTool, Reason: `call hot_cross_buns_app_inspect with {"topic":"schedules"} and answer from its result`}
+			}
+			return nil
+		}
+	}
 	if request.Mode != action.Inspect {
 		check = outcomeCompletionCheck(work.Output, request.Contract, func() bool {
 			stateMu.Lock()

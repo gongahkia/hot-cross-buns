@@ -73,6 +73,48 @@ func TestCompactWorkExposesTaskToolsAcrossFamilies(t *testing.T) {
 	}
 }
 
+func TestCompactWorkExposesScheduleInspection(t *testing.T) {
+	request := Request{Mode: action.Inspect, ForegroundApp: true, Objective: "what scheduled tasks do i have"}
+	initial := []agent.Message{{Role: agent.RoleUser, Content: request.Objective}}
+	system, tools := workBootstrap(request, initial, applicationTools(&appControllerFixture{}, request), agent.ContextPolicy{Window: 16384}, true, "")
+	if !slices.Contains(tools, "hot_cross_buns_app_inspect") || !strings.Contains(system, `topic "schedules"`) {
+		t.Fatalf("schedule inspection missing from compact Work: %v", tools)
+	}
+	if slices.Contains(tools, "hot_cross_buns_app_update") {
+		t.Fatal("a schedule lookup prioritized the mutation tool")
+	}
+}
+
+func TestWorkRequiresScheduleEvidenceAfterUnsupportedAvailabilityClaim(t *testing.T) {
+	calls := 0
+	model := agent.WithContextPolicy(guidedDraftModel(func(turn agent.TurnRequest) (agent.Turn, error) {
+		calls++
+		switch calls {
+		case 1:
+			return agent.Turn{Text: "I cannot inspect your schedules."}, nil
+		case 2:
+			if turn.RequiredTool != appInspectionTool {
+				t.Fatalf("retry did not require schedule inspection: %q", turn.RequiredTool)
+			}
+			return dynamicCall(appInspectionTool, map[string]string{"topic": "schedules"}), nil
+		default:
+			evidence := turn.Messages[len(turn.Messages)-1]
+			if evidence.Role != agent.RoleTool || evidence.ToolName != appInspectionTool {
+				t.Fatalf("final turn missing inspection result: %+v", evidence)
+			}
+			return agent.Turn{Text: "I checked the saved schedules."}, nil
+		}
+	}), agent.ContextPolicy{Window: 16384})
+	controller := &appControllerFixture{}
+	_, err := (Executor{App: controller, DeferredTools: true, Model: model, StateDir: t.TempDir()}).Execute(context.Background(), Request{
+		ForegroundApp: true, SourcePath: t.TempDir(), Objective: "List my reminders", Mode: action.Inspect,
+		Contract: artifact.InspectionContract(), MaxSteps: 4,
+	})
+	if err != nil || calls != 3 || controller.applied != 0 {
+		t.Fatalf("expected a confirmed read and no mutation: calls=%d, mutations=%d, err=%v", calls, controller.applied, err)
+	}
+}
+
 func TestWorkManagerCanChooseDirectWorkOrDelegate(t *testing.T) {
 	for _, check := range []struct {
 		name     string

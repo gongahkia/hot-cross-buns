@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -16,6 +17,18 @@ import (
 
 const compactWorkInputLimit = 32768
 const availabilityTool = "check_availability"
+
+var scheduleInventoryQuestion = regexp.MustCompile(`(?i)^(?:` +
+	`(?:what|which) (?:scheduled tasks|scheduled checks|schedules|reminders) (?:do i have|are active|are coming up)|` +
+	`(?:(?:can|could|would) you )?(?:list|show)(?: me)? (?:all )?(?:(?:my|the) )?(?:scheduled tasks|scheduled checks|schedules|reminders)|` +
+	`what(?:'s| is) (?:scheduled(?: next)?|on my schedule)` +
+	`)[?.!]*$`)
+
+func isScheduleInspection(event agent.Event) bool {
+	var query AppQuery
+	return event.Kind == agent.EventToolFinished && event.TaskID == "" && event.ToolError == "" && event.ToolCall != nil &&
+		event.ToolCall.Name == appInspectionTool && json.Unmarshal(event.ToolCall.Arguments, &query) == nil && query.Topic == "schedules"
+}
 
 // liveFileEditProgress is fed only current-run tool events. Completion evidence
 // therefore survives prompt compaction without crediting an earlier task's write.
@@ -118,7 +131,8 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 	explicitCalculation := request.Mode == action.Inspect && request.reviewedPlan == nil && RequestsCalculation(request.Objective)
 	// Leave room for tool calls and evidence before adding optional schemas.
 	startupLimit := limit - max(2560, limit/4)
-	if deferred && hint == "calculate" {
+	scheduleLookup := request.ForegroundApp && scheduleInventoryQuestion.MatchString(strings.TrimSpace(request.Objective))
+	if deferred && (hint == "calculate" || scheduleLookup) {
 		if focused, names := scopedInspectionStartup(request, initial, definitions, policy, startupLimit, explicitCalculation); names != nil {
 			return focused, names
 		}
@@ -217,6 +231,9 @@ func scopedInspectionStartup(request Request, initial []agent.Message, definitio
 	case len(request.Attachments) == 0 && (explicitCalculation || request.ToolHint == "calculate"):
 		guidance = `Use calculate for exact calculations with the latest verified inputs. Ask if a required value is missing. Answer from the successful tool result.`
 		candidates = []string{"calculate"}
+	case len(request.Attachments) == 0 && request.ForegroundApp && scheduleInventoryQuestion.MatchString(strings.TrimSpace(request.Objective)) && definitions[appInspectionTool].Name != "":
+		guidance = `Use hot_cross_buns_app_inspect with topic "schedules" and answer from the successful result. This lookup does not change any schedule.`
+		candidates = []string{appInspectionTool}
 	default:
 		return "", nil
 	}
@@ -254,6 +271,11 @@ func taskWorkTools(request Request) []string {
 		names = append(names, "calculate")
 	}
 	objective := strings.ToLower(request.Objective)
+	if request.ForegroundApp && (scheduleInventoryQuestion.MatchString(strings.TrimSpace(objective)) ||
+		strings.Contains(objective, "scheduled task") || strings.Contains(objective, "scheduled check") ||
+		strings.Contains(objective, "reminder") || strings.Contains(objective, "my schedules")) {
+		names = append(names, appInspectionTool)
+	}
 	document := strings.Contains(objective, ".pdf") || strings.Contains(objective, ".docx") || strings.Contains(objective, ".odt") || strings.Contains(objective, ".pptx")
 	table := strings.Contains(objective, ".csv") || strings.Contains(objective, ".xlsx")
 	tables := 0
