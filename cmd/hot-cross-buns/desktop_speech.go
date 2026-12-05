@@ -180,6 +180,8 @@ func runDesktopSpeech(in io.Reader, out io.Writer) error {
 		timeout = 10 * time.Minute
 	} else if request.Action == "transcribe" {
 		timeout = speech.LocalTimeout + 5*time.Second
+	} else if request.Action == "preview" {
+		timeout = 12 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -245,8 +247,11 @@ func runDesktopSpeech(in io.Reader, out io.Writer) error {
 		}
 		return json.NewEncoder(out).Encode(status)
 	}
-	if request.Action != "transcribe" || request.Recording == nil {
+	if (request.Action != "transcribe" && request.Action != "preview") || request.Recording == nil {
 		return errors.New("unsupported voice action")
+	}
+	if request.Action == "preview" && status.Provider != speech.LocalProvider {
+		return errors.New("dictation preview requires on-device Whisper")
 	}
 	if !status.Ready {
 		return errors.New(status.Issue)

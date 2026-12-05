@@ -15,7 +15,7 @@ const { outputFiles } = await build({ entryPoints: [fileURLToPath(new URL('../pu
 const { voiceInput } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 const turn = () => new Promise(resolve => setTimeout(resolve, 0));
 
-function fixture({ enabled = false } = {}) {
+function fixture({ enabled = false, transcribing } = {}) {
   const calls = [], appended = [], submitted = [];
   let preferences = { enabled, provider: 'whisper-local', model: 'base' }, context = 'a', finish, rejectAudio, captured = 0, pendingStatus;
   const localModels = [{ id: 'tiny', bytes: 77691713, available: false }, { id: 'base', bytes: 147951465, available: true }];
@@ -25,7 +25,11 @@ function fixture({ enabled = false } = {}) {
     ready: preferences.enabled, route: JSON.stringify(preferences) });
   const environment = { document, navigator: { mediaDevices: { getUserMedia() {} } }, MediaRecorder() {}, AudioContext() {}, OfflineAudioContext() {}, speechSynthesis: { cancel() {} },
     fetch: async (url, request) => {
-      if (url.startsWith('/api/voice/audio')) { calls.push({ action: 'transcribe' }); return { ok: true, json: async () => ({ context, text: 'Spoken fixture text' }) }; }
+      if (url.startsWith('/api/voice/audio')) {
+        calls.push({ action: 'transcribe' });
+        if (transcribing) await transcribing;
+        return { ok: true, json: async () => ({ context, text: 'Spoken fixture text' }) };
+      }
       const body = JSON.parse(request.body); calls.push(body);
       if (body.action === 'status' && pendingStatus) await pendingStatus;
       if (body.action === 'configure') preferences = body.preferences;
@@ -113,7 +117,10 @@ test('voice catalog manages local downloads and cloud defaults or custom models 
 });
 
 test('composer microphone starts directly, meters real capture levels and finishes into an unsent draft', async () => {
-  const { view, calls, captured, appended, submitted } = fixture({ enabled: true });
+  let finishTranscription;
+  const transcribing = new Promise(resolve => { finishTranscription = resolve; });
+  const { view, calls, captured, appended, submitted } = fixture({ enabled: true, transcribing });
+  const spinner = view.bar.querySelector('[data-icon="loader-circle"]');
   assert.equal(view.trigger.hidden, true);
   await turn();
   assert.equal(view.trigger.hidden, false);
@@ -121,10 +128,16 @@ test('composer microphone starts directly, meters real capture levels and finish
   assert.equal(captured(), 1); assert.equal(view.bar.hidden, false);
   assert.equal(view.bar.dataset.phase, 'recording'); assert.equal(view.trigger.getAttribute('aria-label'), 'Finish transcription');
   assert.ok([...view.bar.querySelectorAll('.voice-waveform i')].some(node => node.style.getPropertyValue('--level') === '0.7'));
-  view.bar.querySelector('[aria-label="Finish transcription"]').click(); await turn(); await turn();
+  assert.ok(spinner.hasAttribute('hidden'));
+  view.bar.querySelector('[aria-label="Finish transcription"]').click(); await turn();
+  assert.equal(view.bar.dataset.phase, 'transcribing');
+  assert.equal(spinner.hasAttribute('hidden'), false);
+  assert.equal(view.bar.querySelector('[role="status"]').textContent, 'Transcribing…');
+  finishTranscription(); await turn();
   assert.deepEqual(appended, ['Spoken fixture text']); assert.deepEqual(submitted, []);
   assert.equal(calls.filter(call => call.action === 'transcribe').length, 1);
   assert.equal(view.bar.hidden, true);
+  assert.ok(spinner.hasAttribute('hidden'));
 });
 
 test('cancelling or changing chats discards recording without uploading audio', async () => {

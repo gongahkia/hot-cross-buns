@@ -181,6 +181,8 @@ const intro=introduction({request:body=>call({op:'introduction',...body})});
 document.querySelector('.paper').insertBefore(intro.element,$('transcript'));
 const voice = voiceInput({
   closeSettings: () => dialog.close(),
+  previewDraft: text => composer.preview(text),
+  focusDraft: () => input.focus(),
   getDraft: () => ({ context: snapshot.context, text: input.value, files: draft?.uploads?.length || 0,
     attachments: JSON.stringify(draft?.uploads?.map(file => file.id) || []), quoted: draft?.response_quote?.id,
     correction: draft?.correction?.id, messages: snapshot.state?.messages, running: snapshot.state?.running || snapshot.state?.working }),
@@ -188,7 +190,9 @@ const voice = voiceInput({
     if (context !== snapshot.context || draft?.context !== context || pending || input.disabled) throw new Error('The draft changed. Return to this chat before recording again.');
     const next = [input.value.trimEnd(), text.trim()].filter(Boolean).join('\n');
     if (new TextEncoder().encode(next).length > 128 * 1024) throw new Error('The transcript exceeds the draft limit. Try a shorter recording.');
-    input.value = next; input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.value = next;
+    input.setSelectionRange(next.length, next.length);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   },
   submit: async context => {
     if (context !== snapshot.context || busy || pending) throw new Error('Review the voice transcript in the composer before sending.');
@@ -198,7 +202,7 @@ const voice = voiceInput({
   },
 });
 document.querySelector('#send').before(voice.trigger);
-document.querySelector('.composer-wrap').prepend(voice.bar);
+input.before(voice.bar);
 
 function updateComposerProgress() {
   const state = snapshot.state || {};

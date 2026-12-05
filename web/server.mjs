@@ -813,7 +813,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
         const controller = new AbortController();
         const disconnected = () => { if (!res.writableEnded) controller.abort(); };
         res.on("close", disconnected);
-        try { return json(res, 200, await voice.transcribe(url.searchParams.get("grant"), bytes, "audio/wav", controller.signal)); }
+        try { return json(res, 200, await voice.transcribe(url.searchParams.get("grant"), bytes, "audio/wav", controller.signal, url.searchParams.get("preview") === "1")); }
         finally { res.off("close", disconnected); }
       }
       if (req.method === "POST" && url.pathname === "/api/voice/speech") {

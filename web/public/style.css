@@ -885,12 +885,16 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .voice-settings .hint { margin-top: .75rem; }
 .voice-settings [hidden], .voice-bar [hidden], .voice-bar[hidden] { display: none; }
 .voice-actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: 1rem; }
-.voice-bar { display: flex; align-items: center; gap: .75rem; padding: .5rem; margin-block: .5rem; border: 1px solid var(--line); border-radius: 2rem; background: var(--paper); color: var(--ink); }
+.voice-bar { display: flex; align-items: center; gap: .55rem; min-height: 2.5rem; color: var(--muted); }
 .voice-bar .icon-button { flex: none; border-radius: 50%; }
+.voice-bar[data-phase="recording"] .icon-button { border: 1px solid var(--line); }
+#composer:has(> .voice-bar[data-dictation="true"]:not([hidden])) > .compose-actions { display: none; }
+#composer:has(> .voice-bar[data-phase="recording"][data-dictation="false"]) > :is(.rich-composer, .compose-actions) { display: none; }
 .voice-phase { flex: 1; min-width: 0; font-size: .875rem; overflow-wrap: anywhere; }
-.voice-waveform { display: flex; align-items: center; flex: 1; min-width: 0; height: 2rem; gap: 3px; overflow: hidden; }
-.voice-waveform i { flex: 1; min-width: 2px; height: calc(2px + var(--level, 0) * 26px); border-radius: 1px; background: currentColor; opacity: .65; transition: height 70ms linear; }
-@media (prefers-reduced-motion: reduce) { .voice-waveform i { transition: none; } }
+@media (prefers-reduced-motion: no-preference) { .voice-spinner:not([hidden]) { animation: activity-orbit 1s linear infinite; } }
+.voice-waveform { display: flex; align-items: center; justify-content: flex-end; flex: 1; min-width: 0; height: 1.65rem; overflow: hidden; }
+.voice-waveform-track { display: flex; align-items: center; flex: none; gap: 2px; }
+.voice-waveform i { width: 2px; height: calc(2px + var(--level, 0) * 18px); border-radius: 2px; background: currentColor; opacity: calc(.3 + var(--level, 0) * .65); }
 .voice-popup-page, .voice-popup-page body { width: 100%; height: 100%; min-width: 0; background: transparent; }
 .voice-popup-page body { display: grid; align-items: end; padding: 8px 8px 12px; overflow: hidden; -webkit-font-smoothing: antialiased; }
 #voice-popup {
@@ -1007,6 +1011,11 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 
 .rich-composer { min-width: 0; width: 100%; padding: .2rem 0 .5rem; }
 .rich-composer .cm-editor { color: inherit; background: transparent; }
+.rich-composer.dictating .cm-scroller { block-size: min(42vh, calc(var(--dictation-box-height) - .7rem)); }
+.rich-composer.dictating .cm-placeholder { display: none; }
+.dictation-draft { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dictation-caret-anchor { display: inline-block; width: 0; height: 1em; vertical-align: -.12em; }
+@media (prefers-reduced-motion: reduce), (forced-colors: active) { .dictation-caret-anchor { border-inline-start: 1px solid currentColor; } }
 .composer-bold { font-weight: 650; }
 .composer-italic { font-style: italic; }
 .composer-strike { text-decoration: line-through; }

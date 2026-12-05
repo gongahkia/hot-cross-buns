@@ -22,6 +22,30 @@ test('dictation appends a transcript for review and never submits', async () => 
   assert.deepEqual(app.appended, ['Hello']); assert.deepEqual(app.sent, []); assert.equal(app.controller.state.phase, 'idle');
 });
 
+test('interim dictation only reveals an agreeing prefix and keeps it out of the stored draft', async () => {
+  let onPreview, finish;
+  const displayed = [], candidates = ['Bring the red folder quickly', 'Bring the blue folder tomorrow', 'Bring the blue umbrella tomorrow'];
+  const app = setup({
+    authorize: async () => ({ grant: 'one', preview: true }),
+    preview: async () => ({ context: 'a', text: candidates.shift() }),
+    previewText: text => displayed.push(text),
+    capture: async options => {
+      onPreview = options.onPreview;
+      return { audio: new Promise(resolve => { finish = resolve; }), stop: () => finish(new Blob(['wav'])) };
+    },
+    transcribe: async () => ({ context: 'a', text: 'Bring the blue umbrella.' }),
+  });
+  const listening = app.controller.listen('route');
+  await turn();
+  for (const seconds of [2, 4, 6]) { onPreview(seconds, () => new Blob(['wav'])); await turn(); }
+  assert.deepEqual(displayed, ['Bring the', 'Bring the blue']);
+  assert.deepEqual(app.appended, []);
+  app.controller.stop();
+  await listening;
+  assert.deepEqual(app.appended, ['Bring the blue umbrella.']);
+  assert.equal(displayed.at(-1), '');
+});
+
 test('edited drafts and switched chats cannot receive stale transcripts', async () => {
   for (const mutate of [value => value.text = 'User edited', value => value.context = 'b', value => value.attachments = '["another-file"]']) {
     const app = setup(); const running = app.controller.listen('route'); await turn(); mutate(app.value); app.finish(); await running;

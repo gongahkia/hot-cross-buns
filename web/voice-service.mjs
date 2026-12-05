@@ -104,8 +104,9 @@ export function browserVoice(host, { run = runSpeechRequest, now = Date.now, ele
         if (!status.ready) throw new Error(status.issue || 'Set up a voice provider first.');
         if (typeof body.route !== 'string' || body.route !== status.route) throw new Error('The voice destination changed. Review Voice settings before recording.');
         const id = randomUUID();
-        grants.set(id, { context, owner, route: status.route, expires: now() + 150000, controller: new AbortController() });
-        return { grant: id, max_seconds: 120, max_audio_bytes: MAX_AUDIO_BYTES };
+        const preview = status.provider === 'whisper-local';
+        grants.set(id, { context, owner, route: status.route, preview, expires: now() + 150000, controller: new AbortController() });
+        return { grant: id, max_seconds: 120, max_audio_bytes: MAX_AUDIO_BYTES, ...(preview ? { preview } : {}) };
       }
       if (action === 'configure') {
         const p = body.preferences;
@@ -161,16 +162,30 @@ export function browserVoice(host, { run = runSpeechRequest, now = Date.now, ele
       if (operation.submission !== submission) throw new Error('This voice reply has moved on.');
       return eleven.synthesize(text, active);
     },
-    async transcribe(id, bytes, mediaType, disconnected) {
+    async transcribe(id, bytes, mediaType, disconnected, preview = false) {
       changed();
       const grant = grants.get(id);
       if (!grant || grant.used || !current(grant)) throw new Error('Start a new recording in this chat.');
       if (!bytes.length || bytes.length > MAX_AUDIO_BYTES || mediaType !== 'audio/wav') throw new Error('Record up to two minutes of PCM WAV audio.');
+      const recording = { media_type: mediaType, data: bytes.toString('base64') };
+      if (preview) {
+        if (!grant.preview || grant.previewing || now() < (grant.nextPreview || 0)) throw new Error('Live preview is unavailable for this recording.');
+        grant.nextPreview = now() + 1200;
+        const signal = disconnected ? AbortSignal.any([grant.controller.signal, disconnected]) : grant.controller.signal;
+        const pending = grant.previewing = call({ action: 'preview', route: grant.route, recording }, signal);
+        try {
+          const result = await pending;
+          if (!current(grant) || grant.used || signal.aborted) throw new Error('Dictation preview ended.');
+          return { context: grant.context, text: result.text };
+        } finally { grant.previewing = undefined; }
+      }
       grant.used = true;
       const abort = () => grant.controller.abort(); disconnected?.addEventListener('abort', abort, { once: true });
       if (disconnected?.aborted) abort();
       try {
-        const result = await call({ action: 'transcribe', route: grant.route, recording: { media_type: mediaType, data: bytes.toString('base64') } }, grant.controller.signal);
+        if (grant.previewing) await grant.previewing.catch(() => {});
+        if (grant.controller.signal.aborted) throw new Error('Dictation cancelled or chat changed. Your draft is kept.');
+        const result = await call({ action: 'transcribe', route: grant.route, recording }, grant.controller.signal);
         if (!current(grant) || grant.controller.signal.aborted) throw new Error('Dictation cancelled or chat changed. Your draft is kept.');
         if (typeof result.text !== 'string' || Buffer.byteLength(result.text) > 128 * 1024) throw new Error('The transcript is too large. Try a shorter recording.');
         return { context: grant.context, text: result.text };

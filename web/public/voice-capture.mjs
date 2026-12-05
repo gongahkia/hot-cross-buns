@@ -9,14 +9,42 @@ export function pcmWAV(samples, sampleRate = 16000) {
   return new Blob([data], { type: 'audio/wav' });
 }
 
-// Capture stays in the browser. Only a stopped, bounded mono PCM recording is
-// sent to the selected local helper or explicitly selected transcription API.
-export async function captureSpeech({ silence = false, onLevel, environment = globalThis } = {}) {
+// Final capture uses the same bounded recording path for all providers.
+// An optional PCM tap supplies snapshots to the local-only dictation preview.
+export async function captureSpeech({ silence = false, onLevel, onPreview, environment = globalThis } = {}) {
   const stream = await environment.navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false });
-  let recorder, audio, timer, raf, cancelled = false, stopped = false, elapsed = 0;
-  const cleanup = () => { clearTimeout(timer); environment.cancelAnimationFrame(raf); stream.getTracks().forEach(track => track.stop()); };
+  let recorder, audio, tap, timer, raf, cancelled = false, stopped = false, elapsed = 0;
+  const cleanup = () => {
+    clearTimeout(timer); environment.cancelAnimationFrame(raf);
+    stream.getTracks().forEach(track => track.stop());
+    if (tap) { tap.port.onmessage = null; tap.disconnect(); tap = undefined; }
+  };
   try {
-    audio = new environment.AudioContext(); await audio.resume();
+    try { audio = onPreview ? new environment.AudioContext({ sampleRate: 16000 }) : new environment.AudioContext(); }
+    catch (error) { if (!onPreview) throw error; audio = new environment.AudioContext(); }
+    await audio.resume();
+    if (onPreview && audio.sampleRate === 16000 && audio.audioWorklet && environment.AudioWorkletNode) {
+      try {
+        await audio.audioWorklet.addModule('/voice-pcm-worklet.js');
+        tap = new environment.AudioWorkletNode(audio, 'hcb-voice-pcm');
+        const source = audio.createMediaStreamSource(stream);
+        const pcm = new Float32Array(120 * 16000);
+        let length = 0, lastSpeech = 0;
+        tap.port.onmessage = ({ data }) => {
+          const samples = new Int16Array(data);
+          if (stopped || length + samples.length > pcm.length) return;
+          let energy = 0;
+          for (const sample of samples) {
+            const value = sample / (sample < 0 ? 32768 : 32767);
+            pcm[length++] = value;
+            energy += value * value;
+          }
+          if (energy / samples.length > .0001) lastSpeech = length;
+          if (lastSpeech) onPreview(length / 16000, () => pcmWAV(pcm.subarray(0, length)), (length - lastSpeech) / 16000);
+        };
+        source.connect(tap); tap.connect(audio.destination);
+      } catch { tap?.disconnect(); tap = undefined; }
+    }
     recorder = new environment.MediaRecorder(stream);
     const chunks = []; let bytes = 0, resolve, reject;
     const result = new Promise((yes, no) => { resolve = yes; reject = no; });

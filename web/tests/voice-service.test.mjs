@@ -29,6 +29,30 @@ test('voice grants bind the exact chat, route and one recording; audio never sub
   voice.close();
 });
 
+test('only local grants allow a preview, and final transcription waits for its helper', async () => {
+  const audio = Buffer.from('wav');
+  const cloud = setup(undefined, { status: () => ({ ready: true, route: 'local-route', provider: 'openai' }) });
+  const cloudGrant = await cloud.grant();
+  await assert.rejects(cloud.voice.transcribe(cloudGrant.grant, audio, 'audio/wav', undefined, true), /preview is unavailable/);
+  assert.deepEqual(cloud.calls.map(call => call.action), ['status']);
+  cloud.voice.close();
+
+  let finishPreview;
+  const local = setup(request => request.action === 'preview'
+    ? new Promise(resolve => { finishPreview = resolve; })
+    : { text: 'Finished recording' }, { status: () => ({ ready: true, route: 'local-route', provider: 'whisper-local' }) });
+  const { grant } = await local.grant();
+  const preview = local.voice.transcribe(grant, audio, 'audio/wav', undefined, true);
+  const discardedPreview = assert.rejects(preview, /preview ended/);
+  const final = local.voice.transcribe(grant, audio, 'audio/wav');
+  assert.deepEqual(local.calls.map(call => call.action), ['status', 'preview']);
+  finishPreview({ text: 'Interim recording' });
+  await discardedPreview;
+  assert.equal((await final).text, 'Finished recording');
+  await assert.rejects(local.voice.transcribe(grant, audio, 'audio/wav', undefined, true), /new recording/);
+  local.voice.close();
+});
+
 test('expired, cancelled, oversized and replayed grants cannot transcribe', async () => {
   const { voice, advance, grant } = setup();
   const first = await grant(); advance(150001);

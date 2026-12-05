@@ -16,7 +16,7 @@ const cloudProviders = [
   ['gemini', 'Google Gemini', 'Configured Gemini default'],
 ];
 
-export function voiceInput({ getDraft, append, submit, closeSettings = () => {}, capture = captureSpeech, environment = globalThis }) {
+export function voiceInput({ getDraft, append, previewDraft = () => {}, focusDraft, submit, closeSettings = () => {}, capture = captureSpeech, environment = globalThis }) {
   const trigger = element('button', undefined, 'quiet icon-button'); trigger.type = 'button'; trigger.append(icon('mic'));
   const settings = element('section', undefined, 'voice-settings');
   const enabled = element('input'); enabled.type = 'checkbox'; enabled.id = 'voice-enabled';
@@ -51,18 +51,26 @@ export function voiceInput({ getDraft, append, submit, closeSettings = () => {},
   settings.append(element('h3', 'Voice models', 'sr-only'), enabledLabel, catalog, routing, cloudForm, note, elevenLabel, elevenNote, problem, actions,
     element('p', 'Dictation adds text to your draft. Voice conversations send spoken turns to this chat.', 'hint'));
   const bar = element('div', undefined, 'voice-bar'); bar.hidden = true;
+  const spinner = icon('loader-circle'); spinner.classList.add('voice-spinner'); spinner.toggleAttribute('hidden', true);
   const phaseLabel = element('span', undefined, 'voice-phase'); phaseLabel.setAttribute('role', 'status'); phaseLabel.setAttribute('aria-live', 'polite');
   const waveform = element('div', undefined, 'voice-waveform'); waveform.setAttribute('aria-hidden', 'true');
-  const bars = Array.from({ length: 48 }, () => element('i')); waveform.append(...bars);
-  const levels = Array(bars.length).fill(0);
+  const track = element('div', undefined, 'voice-waveform-track');
+  const bars = Array.from({ length: 192 }, () => element('i')); track.append(...bars); waveform.append(track);
+  const reducedMotion = environment.matchMedia?.('(prefers-reduced-motion: reduce)');
   const finish = action('Finish transcription', () => controller.stop(), true, 'square');
   const end = action('Cancel recording', () => cancelVoice(), true, 'x');
-  bar.append(end, waveform, finish, phaseLabel);
+  bar.append(end, waveform, finish, spinner, phaseLabel);
   let latest, context, status, allowed = false, loading = false, downloading = false, revision = 0, starting = false;
-  let voiceGeneration = 0;
+  let voiceGeneration = 0, scroll;
   function meter(level) {
-    levels.shift(); levels.push(Math.min(1, Math.max(0, level)));
-    bars.forEach((node, i) => node.style.setProperty('--level', String(levels[i])));
+    if (!['starting', 'recording'].includes(bar.dataset.phase)) return;
+    const sample = track.firstElementChild;
+    sample.style.setProperty('--level', String(Math.min(1, Math.max(0, level))));
+    track.append(sample);
+    scroll?.cancel();
+    if (bar.dataset.phase === 'recording' && !reducedMotion?.matches) {
+      scroll = track.animate?.([{ translate: '4px 0' }, { translate: '0 0' }], { duration: 50 });
+    }
   }
   async function request(body, signal) {
     const response = await environment.fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ context, ...body }), signal });
@@ -140,11 +148,23 @@ export function voiceInput({ getDraft, append, submit, closeSettings = () => {},
     entry.indicator.textContent = active ? 'Selected' : 'Use model';
   }
   const { speak, stopSpeaking } = voicePlayback(environment);
+  const sendAudio = async (grant, audio, signal, interim = false) => {
+    const response = await environment.fetch('/api/voice/audio?grant=' + encodeURIComponent(grant) + (interim ? '&preview=1' : ''), {
+      method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: audio, signal,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Transcription failed.');
+    return result;
+  };
   const controller = voiceController({
     authorize: (route, target) => request({ action: 'authorize', context: target, route }),
     cancelGrant: (grant, target) => request({ action: 'cancel', context: target, grant }),
-    transcribe: async (grant, audio, signal) => { const response = await environment.fetch('/api/voice/audio?grant=' + encodeURIComponent(grant), { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: audio, signal }); const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Transcription failed.'); return result; },
-    capture: options => capture({ ...options, onLevel: meter }), draft: () => ({ ...getDraft(), allowed }), append, submit, speak, stopSpeaking,
+    transcribe: sendAudio,
+    preview: (grant, audio) => sendAudio(grant, audio, undefined, true),
+    previewText: text => {
+      if (bar.dataset.phase === 'recording' && bar.dataset.dictation === 'true') previewDraft(text);
+    },
+    capture: options => capture({ ...options, onLevel: meter, environment }), draft: () => ({ ...getDraft(), allowed }), append, submit, speak, stopSpeaking,
     changed: state => showPhase(state, false),
   });
   const realtime = realtimeVoice({
@@ -164,16 +184,33 @@ export function voiceInput({ getDraft, append, submit, closeSettings = () => {},
     else controller.cancel(message);
   }
   function showPhase({ phase, live, issue }, continuous) {
+    const previous = bar.dataset.phase;
+    const focused = environment.document?.activeElement;
     bar.hidden = phase === 'idle' && !issue;
     phaseLabel.textContent = issue || ({ starting: 'Opening microphone…', recording: live ? 'Listening…' : 'Recording…', transcribing: 'Transcribing…', sending: 'Sending your turn…', waiting: 'Waiting for reply…', speaking: 'Speaking…' }[phase] || '');
     finish.hidden = continuous || phase !== 'recording';
+    spinner.toggleAttribute('hidden', phase !== 'transcribing');
     end.setAttribute('aria-label', phase === 'idle' ? 'Dismiss transcription message' : live ? 'End voice conversation' : 'Cancel recording'); end.title = end.getAttribute('aria-label');
     bar.dataset.phase = phase;
+    const dictation = !continuous && !live && ['starting', 'recording', 'transcribing'].includes(phase);
+    const wasDictating = bar.dataset.dictation === 'true';
+    bar.dataset.dictation = String(dictation);
+    if (dictation && !wasDictating) previewDraft('');
+    if (!dictation && wasDictating) previewDraft(null);
     phaseLabel.classList.toggle('sr-only', phase === 'recording');
     waveform.hidden = phase !== 'recording';
-    if (phase === 'starting' || phase === 'idle') { levels.fill(0); meter(0); }
+    if (phase === 'starting' || phase === 'idle') {
+      for (const node of bars) node.style.removeProperty('--level');
+      scroll?.cancel();
+    }
     if (!continuous && phase === 'waiting') queueMicrotask(() => void controller.update(latest || {}, status?.route));
     render();
+    if (phase === 'recording' && focused === trigger) (finish.hidden ? end : finish).focus({ preventScroll: true });
+    else if (phase === 'transcribing' && previous === 'recording' && focused === finish) end.focus({ preventScroll: true });
+    else if (phase === 'idle' && !issue && bar.contains(focused) && !trigger.hidden) {
+      if (wasDictating && focusDraft) focusDraft();
+      else trigger.focus({ preventScroll: true });
+    }
   }
   function selectStatus(value) {
     status = value; enabled.checked = !!status.preferences?.enabled;
@@ -192,7 +229,7 @@ export function voiceInput({ getDraft, append, submit, closeSettings = () => {},
     const version = ++revision, target = context; loading = true; problem.textContent = ''; render();
     try {
       const value = await request({ action: 'configure', preferences: { enabled: active, provider, model, realtime: realtimePreference } });
-      if (version === revision && context === target) selectStatus(value);
+      if (version === revision && context === target) { selectStatus(value); return value; }
     } catch (error) { if (version === revision) { enabled.checked = !!status?.preferences?.enabled; elevenToggle.checked = !!status?.preferences?.realtime; problem.textContent = error.message; } }
     finally { if (version === revision) { loading = false; render(); } }
   }
@@ -233,6 +270,13 @@ export function voiceInput({ getDraft, append, submit, closeSettings = () => {},
   render();
   return {
     trigger, settings, bar, load,
+    async setTranscription(active) {
+      if (!status) await load();
+      if (!status) throw new Error(problem.textContent || 'Voice settings are unavailable.');
+      const saved = await configure(status.provider, status.provider === localProvider ? status.model : status.preferences?.model || '', active);
+      if (!saved) throw new Error(problem.textContent || 'Finish the current voice operation before changing transcription.');
+      return !!saved.preferences?.enabled;
+    },
     update(value, editable) {
       latest = value;
       if (context !== value.context) { cancelVoice(); status = undefined; revision++; loading = false; }
