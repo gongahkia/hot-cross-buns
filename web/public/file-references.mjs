@@ -10,13 +10,15 @@ function localName(value) {
 
 export function fileReferences({ request, pane }) {
   let context, timer;
+  const references = new WeakMap();
   function open(name, run, trigger, focus = true) {
     const selectedContext = context;
-    pane.openFile({ key: JSON.stringify([selectedContext, run || '', name]), name, trigger, focus,
+    return pane.openFile({ key: JSON.stringify([selectedContext, run || '', name]), name, trigger, focus, context: selectedContext,
       load: page => request({ context: selectedContext, name, page, ...(run ? { run } : {}) }),
     });
   }
   function bind(node, name, run) {
+    references.set(node, { name, run });
     node.classList.add('file-reference'); node.setAttribute('aria-label', 'Preview ' + name); node.title = 'Open file beside this chat';
     const schedule = () => { clearTimeout(timer); timer = setTimeout(() => open(name, run, node, false), 250); };
     node.addEventListener('pointerenter', schedule);
@@ -52,5 +54,17 @@ export function fileReferences({ request, pane }) {
       fragment.append(document.createTextNode(node.textContent.slice(end))); node.replaceWith(fragment);
     }
   }
-  return { decorate, open, reset(value) { if (context !== value) { clearTimeout(timer); pane.closeFiles(); } context = value; } };
+  function openFromChat(input, transcript) {
+    const existing = [...transcript.querySelectorAll('.file-reference')].map(node => references.get(node)).filter(Boolean);
+    const contextual = /^(?:that|this|the) file$/i.test(input);
+    const matches = existing.filter(ref => contextual || ref.name === input || ref.name.split('/').at(-1) === input);
+    const exact = matches.filter(ref => ref.name === input);
+    const unique = new Map((exact.length ? exact : matches).map(ref => [JSON.stringify([ref.name, ref.run || '']), ref]));
+    if (unique.size > 1 && (contextual || exact.length === 0)) throw new Error('Several files match. Use the exact path or open the file from the relevant answer.');
+    const reference = contextual || unique.size === 1 ? unique.values().next().value : undefined;
+    if (reference) return open(reference.name, reference.run);
+    if (contextual) throw new Error('Name the file or choose its link in this chat.');
+    return open(input);
+  }
+  return { decorate, open, openFromChat, reset(value) { if (context !== value) { clearTimeout(timer); pane.closeFiles(); } context = value; } };
 }

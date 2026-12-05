@@ -375,14 +375,13 @@ messages, pending dispatches, captured account scopes and approvals are not
 inherited. The parent's unsent draft stays with its original chat. Fork creation
 uses a durable request receipt so matching retries do not create another branch.
 
-## File previews, agent activity and Canvas
+## File previews and agent activity
 
 Hover or focus a local filename in a response to open the file sidebar; click it
 for keyboard interaction. Task-linked previews prefer that task's verified retained
 output; other files open from the selected workspace with their origin labeled.
-Hidden files, traversal paths and
-linked files are refused. Previewing does not modify source files. Text previews
-can open a separate editable Canvas draft.
+Hidden files, traversal paths and linked files are refused. Previewing does not
+modify source files. Use chat to request edits to workspace files.
 
 A third top-right Lucide robot button appears when multiple specialists are
 available for the current work. It shows the local CLI or model engine, status,

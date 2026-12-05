@@ -11,7 +11,8 @@ test('editing a category Markdown file updates the real memory and subsequent ch
     const until=async predicate=>{while(true){const end=buffer.indexOf('\n\n');if(end>=0){const value=JSON.parse(buffer.slice(6,end));buffer=buffer.slice(end+2);if(predicate(value))return value;}else{const value=await reader.read();if(value.done)throw Error('State stream closed');buffer+=value.value;}}};
     const {context}=await until(value=>value.connection==='connected');
     const action=async body=>{const response=await fetch(app.url+'/api/action',{method:'POST',headers:{Origin:app.url,'Content-Type':'application/json'},body:JSON.stringify({context,...body})});const value=await response.json();assert.equal(response.status,200,JSON.stringify(value));return value;};
-    const first=await action({op:'memory',action:'list',category:'Preferences'});assert.equal(first.markdown_files.length,8);
+    const first=await action({op:'memory',action:'list',category:'Preferences'});
+    assert.ok(!first.markdown_files.some(file=>file.category==='Saved context'));
     const file=first.markdown_files.find(file=>file.category==='Preferences').path;
     const original=await readFile(file,'utf8');await writeFile(file,original.replace('I prefer concise replies.','I prefer detailed replies.'),{mode:0o600});
     // No Memory refresh: the production routing boundary must import it before assembling continuity.

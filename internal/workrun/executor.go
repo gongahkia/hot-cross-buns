@@ -560,7 +560,9 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		if !request.DisableChatHistory {
 			surface = append(surface, (tools.ChatHistory{StateDir: request.StateDir, CurrentConversation: conversation.ID, GoalID: request.GoalID, Semantics: e.Model}).Tools()...)
 		}
-		surface = append(surface, tools.ConsolidateKnowledge{Store: knowledgeStore, GoalID: request.GoalID, ExcludedIDs: request.ExcludedKnowledgeIDs, Review: request.ApproveAppChange})
+		if !request.DisableNoteProposals {
+			surface = append(surface, tools.ConsolidateKnowledge{Store: knowledgeStore, GoalID: request.GoalID, ExcludedIDs: request.ExcludedKnowledgeIDs, Review: request.ApproveAppChange})
+		}
 		surface = append(surface, (tools.ChatMemory{Store: memoryStore, UserMessage: request.Objective, ConversationID: conversation.ID, RunID: request.RunID, GoalID: request.GoalID, Automatic: request.LearnFromChats, Review: request.ApproveAppChange, ExcludedIDs: request.ExcludedKnowledgeIDs, Semantics: e.Model}).Tools()...)
 	}
 	memories, err := memoryStore.List(request.GoalID, false)
@@ -614,7 +616,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		plans = &tools.LocalPlans{Store: goals, GoalID: request.GoalID, AllowGlobal: request.ForegroundApp}
 		surface = append(surface, plans.Tools()...)
 	}
-	surface = append(surface, tools.SuggestChange{Plans: plans, Notes: &knowledgeStore, ExcludedIDs: request.ExcludedKnowledgeIDs, Store: suggestions, GoalID: request.GoalID, ConversationID: conversation.ID, WorkID: request.RunID, SourcePath: request.SourcePath})
+	surface = append(surface, tools.SuggestChange{Plans: plans, Notes: &knowledgeStore, DisableNotes: request.DisableNoteProposals, ExcludedIDs: request.ExcludedKnowledgeIDs, Store: suggestions, GoalID: request.GoalID, ConversationID: conversation.ID, WorkID: request.RunID, SourcePath: request.SourcePath})
 	for i, tool := range surface {
 		switch tool.Definition().Name {
 		case "read_file", "extract_document", "inspect_table", "sum_table":

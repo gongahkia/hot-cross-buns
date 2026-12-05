@@ -5,7 +5,7 @@ import { voiceInput } from './voice.mjs';
 import { responseInteractions, parseQuotedRequest } from "./response-actions.mjs";
 import { brandIcon, setBrandIcon, providerBrand, providerLabel } from './brands.mjs';
 import { animateSurfaceHeight, viewTransition } from './surface-motion.mjs';
-import { element, prose, turn } from "./text.mjs";
+import { displayCanvasRevision, element, prose, turn } from "./text.mjs";
 import { answerContextRun, answerContextView, sourceChip } from './answer-context.mjs';
 import { activityView } from "./activity.mjs";
 import { memoryPane } from "./memory.mjs";
@@ -15,7 +15,6 @@ import { scheduledPane } from './scheduled.mjs';
 import { reviewQueue } from './review-queue.mjs';
 import { introduction } from './introduction.mjs';
 import { transcriptItems } from './transcript.mjs';
-import { canvasWorkspace } from './canvas.mjs';
 import { fileReferences } from './file-references.mjs';
 import { localBrowser } from './local-browser.mjs';
 import { agentEditFollower } from './agent-activity.mjs';
@@ -103,21 +102,16 @@ export const find = transcriptFind({ transcript: $('transcript'), revealed: read
 let reactionMode = reactionPreference();
 const browser = localBrowser({ inspect: url => call({ op: 'local-app-status', url }), onDismiss: () => edits.dismiss() }); document.body.append(browser.element);
 const filePreviews = fileReferences({ request: body => call({ op: 'file-preview', ...body }), pane: browser });
-const canvas=canvasWorkspace({request:body=>call({op:'canvas-request',...body})});
 const requestEdits = (context, body) => call({ op: 'agent-changes', context, ...body });
 const edits = agentEditFollower({
   request: requestEdits,
-  blocked: () => dialog.open || !canvas.element.hidden,
+  blocked: () => dialog.open,
   open: (context, operation) => browser.openEdits({ context, operation, automatic: true, request: body => requestEdits(context, body) }),
 });
-document.body.append(canvas.element);
-document.addEventListener('open-canvas',event=>canvas.open(event.detail,snapshot.context));
-function prepareSidepane() { canvas.close(); if (dialog.open) dialog.close(); showHistory(false); }
+function prepareSidepane() { if (dialog.open) dialog.close(); showHistory(false); }
 document.addEventListener('local-file-preview-open', prepareSidepane);
 document.addEventListener('terminal-preview-open', prepareSidepane);
 document.addEventListener('open-local-app', event => browser.open(event.detail.url, event.detail.trigger));
-document.addEventListener('local-app-preview-open', () => canvas.close());
-document.addEventListener('open-canvas', () => browser.close());
 const contextUsage = contextMeter($("context-meter"));
 const detailFiles = new MutationObserver(() => filePreviews.decorate(detail, detail.dataset.fileRun));
 detailFiles.observe(detail, { childList: true, subtree: true });
@@ -138,7 +132,11 @@ const approvalReview = inlineApproval({
   correct: (review, context) => void execute(() => beginCorrection({ kind: 'action', review: review.id }, context)),
 });
 let noticeReview;
-const progress = composerProgress({ approval: approvalReview.element, openFailure: task => {
+const reviews = reviewQueue({
+  request: body => call({ op: 'review-queue', ...body }),
+  changed: () => updateComposerProgress(),
+});
+const progress = composerProgress({ approval: approvalReview.element, proposals: reviews.element, openFailure: task => {
   if (!task.dialogue_id) { void execute(() => showTaskDetails(task.id)); return; }
   const issue = $('dialogue-issue-' + task.dialogue_id);
   issue?.scrollIntoView({ block: 'center' });
@@ -148,11 +146,12 @@ document.querySelector('.composer-wrap').prepend(progress.element);
 const inspector = technicalActivity({ request: () => call({ op: 'technical-activity' }), openChat: openTaskConversation,
   openOutput: (task, trigger) => browser.openTerminal(task, { context: snapshot.context, trigger }),
   openServer: (url, trigger) => browser.open(url, trigger),
-  openChanges: trigger => {
-    const context = snapshot.context;
-    browser.openActivity({ context, trigger, request: body => requestEdits(context, { children: true, ...body }) });
-  },
+  openChanges: openAgentChanges,
 });
+function openAgentChanges(trigger) {
+  const context = snapshot.context;
+  browser.openActivity({ context, trigger, request: body => requestEdits(context, { children: true, ...body }) });
+}
 document.querySelector('.top-actions').prepend(inspector.trigger);
 document.body.append(inspector.element);
 const agents = taskConversations({ request: body => call({ op: 'chats', ...body }), openChat: openTaskConversation,
@@ -166,9 +165,6 @@ const scheduled = scheduledPane({ request: body => call({ op: 'scheduled', ...bo
   events: task => void execute(async () => {const context=snapshot.context;const pane=eventEndpoint({id:task.id,request:body=>call({op:'event-hooks',context,...body})});openDetail('Event endpoint',pane.element);await pane.load();}) });
 document.querySelector('.top-actions').prepend(scheduled.trigger);
 document.body.append(scheduled.element);
-const reviews = reviewQueue({ request: body => call({ op: 'review-queue', ...body }) });
-document.querySelector('.top-actions').prepend(reviews.trigger);
-document.body.append(reviews.element);
 const intro=introduction({request:body=>call({op:'introduction',...body})});
 document.querySelector('.paper').insertBefore(intro.element,$('transcript'));
 const voice = voiceInput({
@@ -192,13 +188,19 @@ const voice = voiceInput({
 document.querySelector('#send').before(voice.trigger);
 document.querySelector('.composer-wrap').prepend(voice.bar);
 
+function updateComposerProgress() {
+  const state = snapshot.state || {};
+  const connected = online && snapshot.connection === 'connected' && !snapshot.switching;
+  progress.update(composerTask(snapshot.tasks || [], state), { connected, context: connected ? snapshot.context : undefined });
+}
+
 function renderProgress() {
   const state = snapshot.state;
   const context = online && snapshot.connection === 'connected' && !snapshot.switching ? snapshot.context : undefined;
   approvalReview.update(context ? state?.approval : undefined, context);
-  progress.update(composerTask(snapshot.tasks || [], state || {}), { connected: online, context });
+  updateComposerProgress();
   revealNoticeReview();
-  inspector.update(snapshot.agents, { connected: online, context: snapshot.context });
+  inspector.update(snapshot.agents, { connected: !!context, context });
   browser.updateTerminals(snapshot.agents, { connected: online, context: snapshot.context });
   const working = state?.running || state?.working || state?.dialogueActive ||
     snapshot.tasks?.some(task => task.active && task.parent === state?.conversation_id);
@@ -231,6 +233,8 @@ function controls() {
   const state = snapshot.state;
   const enabled = online && snapshot.connection === "connected" && !snapshot.switching && !busy;
   approvalReview.setEnabled(enabled);
+  $('back-to-chat').hidden = !state?.conversation_id || !!state.primary;
+  $('back-to-chat').disabled = !enabled;
   const writing = enabled && draft?.context === snapshot.context && !state?.panel && !state?.external;
   const waiting = pending?.context === snapshot.context;
   voice.update({ ...state, tasks: snapshot.tasks, context: snapshot.context, connected: online && snapshot.connection === 'connected' && !snapshot.switching }, writing && !waiting);
@@ -402,6 +406,11 @@ function acceptMessage(id) {
   else if (draft?.context === context) showDraft({ ...draft, text: "", uploads: [], response_quote: undefined, reply_to_task_id: undefined, reply_to_update_id: undefined });
 }
 pending = restore(":pending");
+if (pending?.canvas !== undefined) {
+  // Keep the saved composer text when upgrading from the old Canvas sender.
+  pending = undefined;
+  remember(":pending", null);
+}
 
 $("composer").addEventListener("submit", event => {
   event.preventDefault();
@@ -523,7 +532,7 @@ async function navigate(route) {
     const view = workspaceView({ source: snapshot.state?.source, request: body => call({ context, ...body }), selected: () => dialog.close() });
     openDetail('Workspace', view.element); await view.load(); return;
   }
-  if (['/settings', '/voice', '/memory', '/knowledge', '/model', '/scheduled', '/reviews'].includes(route) && snapshot.state?.panel) await call({ op: 'navigate', route: '/chat' });
+  if (['/settings', '/voice', '/memory', '/model', '/scheduled'].includes(route) && snapshot.state?.panel) await call({ op: 'navigate', route: '/chat' });
   if (route === '/settings') {
     openDetail('Settings', settingsView({ state: snapshot.state, scheduled: snapshot.scheduled,
       reactionMode, setReactionMode: mode => { reactionMode = reactionPreference(mode); transcriptKey = ''; renderTranscript(snapshot.state || {}); },
@@ -531,18 +540,16 @@ async function navigate(route) {
     return;
   }
   if (route === '/voice') { await showModels('voice'); return; }
-  if (route === '/reviews') { dialog.close(); reviews.open(); return; }
   if (route === '/introduction') { dialog.close(); intro.open(); return; }
   if (route === '/scheduled') { dialog.close(); scheduled.open(); return; }
   if (route === "/model") { await showModels(); return; }
-  if (route === "/memory" || route === '/knowledge') {
+  if (route === '/memory') {
     const context = snapshot.context;
     const pane = memoryPane({
       request: body => call({ op: "memory", context, ...body }),
       manage: route => void execute(() => backendRoute(route)),
-      ...(route === '/knowledge' ? { initialCategory: 'Saved context', sections: ['Saved context'], canAdd: false, description: 'Your saved notes and reference material. Personal facts and preferences are in Memory.' } : {}),
     });
-    openDetail(route === '/knowledge' ? 'Saved' : 'Memory', pane.element);
+    openDetail('Memory', pane.element);
     await pane.load();
     return;
   }
@@ -551,6 +558,7 @@ async function navigate(route) {
 }
 async function backendRoute(route) { await flush(); showHistory(false); await call({ op: 'navigate', route }); }
 for (const node of document.querySelectorAll("[data-route]")) node.addEventListener("click", () => void execute(() => navigate(node.dataset.route)));
+$('back-to-chat').addEventListener('click', () => void execute(() => navigate('/hot-cross-buns')));
 
 
 function showDetail(title, ...nodes) {
@@ -846,6 +854,7 @@ function renderPanel(panel) {
     const advanced = element('details', undefined, 'view-advanced'); advanced.append(element('summary', 'Advanced controls'));
     const shown = new Set((panel.rows || []).map(row => row.label.toLowerCase()));
     for (const hint of panel.hints || []) if (/^(ctrl\+[a-z]|[a-z])$/i.test(hint.shortcut)) {
+      if (panel.kind === 'memory' && hint.shortcut.toLowerCase() === 'k') continue;
       if (shown.has(hint.action.toLowerCase())) continue;
       if (panel.kind === 'memory' && ['a', 'h'].includes(hint.shortcut.toLowerCase())) {
         const name = hint.shortcut.toLowerCase() === 'a' ? 'Learn from chats' : 'Refer to earlier chats';
@@ -858,7 +867,6 @@ function renderPanel(panel) {
       }
       const control = button(hint.action.charAt(0).toUpperCase() + hint.action.slice(1), () => void execute(() =>
         panel.kind === 'memory' && hint.shortcut.toLowerCase() === 'c' ? navigate('/model') :
-        panel.kind === 'memory' && hint.shortcut.toLowerCase() === 'k' ? navigate('/knowledge') :
         act('key', {}, hint.shortcut.toLowerCase())));
       (hint.group === 'more' ? advanced : actions).append(control);
     }
@@ -970,7 +978,6 @@ function renderTranscript(state) {
   const context = snapshot.context;
   resetSourceChips(context);
   filePreviews.reset(context);
-  canvas.reset(context);
   const messages = state.messages || [], talks = state.dialogue || [], updates = state.updates || [];
   const key = JSON.stringify([context, messages, talks, updates, state.peers, state.dialogueMore]);
   if (key === transcriptKey) return;
@@ -987,7 +994,7 @@ function renderTranscript(state) {
     if (type === "talk") {
       response = undefined;
       const correction = correctionText(value.text);
-      const request = quotedTurn(correction?.text ?? value.text, "You");
+      const request = quotedTurn(correction?.text ?? displayCanvasRevision(value.text), "You");
       if (correction) request.prepend(element('small', correction.label, 'hint'));
       request.dataset.messageId = 'dialogue:' + value.id + ':user';
       const reaction = reactionFor(value, state.conversation_id, reactionMode);
@@ -1025,7 +1032,7 @@ function renderTranscript(state) {
       continue;
     }
     if (value.result?.kind === "approval" || !value.text && !value.result && !value.bundle && !value.activity) continue;
-    const article = value.role === "You" ? quotedTurn(value.text,value.role) : turn(value.text,false,value.role), meta = element("div", undefined, "meta");
+    const article = value.role === "You" ? quotedTurn(displayCanvasRevision(value.text),value.role) : turn(value.text,false,value.role), meta = element("div", undefined, "meta");
     article.dataset.fileRun = value.bundle?.RunID || value.run_id || '';
     article.dataset.messageId = 'message:' + (value.revision_id || value.run_id || value.created_at || '') + ':' + messages.indexOf(value);
     decorate(article);
@@ -1165,7 +1172,8 @@ events.onmessage = ({ data }) => {
   input.placeholder = state.primary ? "Message Hot Cross Buns…" : "Reply about this task…";
   $('title').classList.toggle('sr-only',!!state.primary);
   document.title = !state.primary && state.conversation_id ? $("title").textContent + " · Hot Cross Buns" : "Hot Cross Buns";
-  reviews.observe(JSON.stringify([snapshot.context, snapshot.connection, state.running, state.working, state.dialogue?.length, state.messages?.length, (snapshot.tasks || []).map(task => [task.id, task.state])]));
+  reviews.observe(snapshot.connection === 'connected' && !snapshot.switching ? snapshot.context : undefined,
+    JSON.stringify([state.running, state.working, state.dialogue?.length, state.messages?.length, (snapshot.tasks || []).map(task => [task.id, task.state])]));
   renderProgress();
   renderTranscript(state);
   renderLiveActivity(state);
@@ -1181,15 +1189,13 @@ events.onmessage = ({ data }) => {
 
 export function paletteCommands() {
   const commands = [
-    { label: "Main chat", action: () => void execute(() => navigate("/hot-cross-buns")) },
     { label: 'Past work', action: () => document.dispatchEvent(new Event('open-past-work')) },
     { label: 'Find in this chat', action: find.open },
     { label: 'Jump to latest', action: reading.latest },
     { label: 'Task details', action: () => void execute(() => showTaskDetails()) },
-    { label: 'Delegated work', action: inspector.open },
     { label: 'Tasks', action: agents.open },
-    { label: 'Terminals and servers', action: inspector.open },
-    { label: 'Review queue', action: reviews.open },
+    ...(!inspector.trigger.hidden ? [{ label: 'Terminals and servers', action: inspector.open }] : []),
+    { label: 'Agent edits and commands', action: () => openAgentChanges() },
     { label: 'Scheduled tasks', action: scheduled.open },
     { label: 'Skills and routines', action: () => void execute(() => backendRoute('/routines')) },
   ];

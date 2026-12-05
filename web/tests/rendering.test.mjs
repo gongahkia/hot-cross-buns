@@ -595,13 +595,14 @@ test('live chat activity can remain collapsed while its status updates', () => {
 
 test('Memory editing, forgetting, filtering, and reset use the real pane', async () => {
   const samples = createMemorySamples();
-  const pane = memoryPane({ request: samples.request, manage: () => {}, description: 'Fictional preview data.' });
+  const pane = memoryPane({ request: samples.request, manage: () => {} });
   document.body.replaceChildren(pane.element);
   await pane.load();
   const findButton = (root, text) => [...root.querySelectorAll('button')].find(node => node.textContent === text);
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(pane.element.querySelectorAll('.memory-section').length, 1);
-  assert.equal(pane.element.querySelectorAll('.memory-topics button').length, 8);
+  assert.equal(pane.element.querySelectorAll('.memory-topics button').length, 7);
+  assert.doesNotMatch(pane.element.querySelector('.memory-topics').textContent, /Saved notes/);
   let topic = pane.element.querySelector('.memory-topic');
   findButton(topic, 'Edit').click();
   topic.querySelector('textarea').value = 'An edited preview preference.';
@@ -620,7 +621,8 @@ test('Memory editing, forgetting, filtering, and reset use the real pane', async
   pane.element.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })); await settle();
   assert.match(pane.element.querySelector('.memory-content h3').textContent, /Project context/);
   samples.reset(); search.value = ''; await pane.load();
-  assert.equal(pane.element.querySelectorAll('.memory-topic').length, 2);
+  assert.equal(pane.element.querySelectorAll('.memory-topic').length, 1);
+  assert.doesNotMatch(pane.element.querySelector('.memory-content').textContent, /Prototype review notes/);
   findButton(pane.element, 'Add memory').click();
   pane.element.querySelector('.memory-create select').value = 'fact';
   pane.element.querySelector('.memory-create textarea').value = 'I enjoy quiet libraries.';
@@ -1280,17 +1282,12 @@ test('media links render images and controlled video players while untrusted HTM
  const unsafe=prose('[Bad](javascript:alert(1))');assert.equal(unsafe.querySelector('video'),null);assert.equal(unsafe.querySelector('iframe'),null);
 });
 
-test('Canvas opens model artifacts, preserves user drafts over incoming revisions, and submits explicit source edits',async()=>{
- const data=new Map(),storage={getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)},requests=[];
- const canvas=canvasWorkspace({storage,request:async body=>requests.push(body)});document.body.replaceChildren(canvas.element);
- const doc={id:'draft-one',title:'Draft',language:'markdown',content:'# Original'};
- canvas.open(doc,'conversation:one');const editor=canvas.element.querySelector('textarea');editor.value='# My changes';editor.dispatchEvent(new window.Event('input'));
- [...canvas.element.querySelectorAll('button')].find(b=>b.textContent==='Save version').click();
- canvas.open({...doc,content:'# Agent revision'},'conversation:one');assert.equal(editor.value,'# My changes');assert.match(canvas.element.textContent,/Your edits are kept/);
- const ask=canvas.element.querySelector('input');ask.value='Make it concise';[...canvas.element.querySelectorAll('button')].find(b=>b.textContent==='Ask agent').click();await new Promise(r=>setTimeout(r,0));
- assert.equal(requests[0].source,'# My changes');assert.equal(requests[0].instruction,'Make it concise');assert.equal(requests[0].context,'conversation:one');
- const card=prose('```canvas\n'+JSON.stringify(doc)+'\n```');assert.match(card.querySelector('.canvas-card').textContent,/Open in Canvas/);
- canvas.reset('conversation:other');assert.equal(canvas.element.hidden,true);
+test('retained Canvas documents show their source without a separate editor',()=>{
+ const doc={id:'demo', title:'Notes', language:'html', content:'<h1>Hello</h1><script>window.canvasWasRun = true</script>'};
+ const rendered=prose('```canvas\n'+JSON.stringify(doc)+'\n```');
+ assert.equal(rendered.querySelector('figcaption').textContent,'Notes');
+ assert.equal(rendered.querySelector('pre code').textContent,doc.content);
+ assert.equal(rendered.querySelector('iframe, script, textarea, .canvas-card'),null);
 });
 
 
@@ -1321,15 +1318,17 @@ test('review queue shows exact proposal content before accepting and retains an 
   const record={id,kind:'goal',status:'pending',title:'Daily reminder',goal_outcome:'Review the day',goal_steps:['Read the report'],cron:'0 20 * * *',timezone:'Asia/Singapore',task:'<img src=x onerror=bad()>',work_id:'work-fixture'};
   let fail=false;
   const queue=reviewQueue({request:async action=>{calls.push(action);if(fail)throw Error('Proposal changed.');return action.action==='inspect'?{entries:[record],review:{...record,revision,reference_integrity:{status:'no_references',note:'No supporting sources supplied.'}}}:action.action==='accept'?{entries:[],notice:'Proposal accepted.'}:{entries:[record]};}});
-  document.body.append(queue.element,queue.trigger);await queue.refresh();
-  assert.equal(queue.trigger.getAttribute('aria-label'),'Review queue · 1 pending');assert.equal(queue.trigger.hidden,false);assert.equal(queue.trigger.textContent,'');
+  document.body.append(queue.element);assert.equal(queue.element.hidden,true);await queue.refresh();
+  assert.equal(queue.element.querySelector('summary').textContent,'1 proposal to review');assert.equal(queue.element.hidden,false);assert.equal(queue.element.open,false);
+  queue.element.open=true;
   assert.equal([...queue.element.querySelectorAll('button')].some(node=>node.textContent==='Accept proposal'),false);
   const click=async label=>{[...queue.element.querySelectorAll('button')].find(node=>node.textContent===label).click();await new Promise(resolve=>setTimeout(resolve,0));};
   await click('Daily reminder');assert.match(queue.element.textContent,/Asia\/Singapore/);assert.match(queue.element.textContent,/Read the report/);assert.match(queue.element.textContent,/<img src=x/);assert.equal(queue.element.querySelector('img'),null);
   fail=true;await click('Accept proposal');assert.match(queue.element.querySelector('[role=alert]').textContent,/Refresh to confirm/);assert.equal(calls.at(-1).revision,revision);assert.equal(calls.at(-1).id,id);
   fail=false;await click('Refresh');await click('Daily reminder');await click('Accept proposal');
-  assert.match(queue.element.textContent,/Nothing awaiting review/);assert.equal(queue.trigger.getAttribute('aria-label'),'Review queue · 0 pending');assert.equal(queue.trigger.hidden,true);assert.match(queue.element.querySelector('[role=status]').textContent,/accepted/);
-  queue.element.remove();queue.trigger.remove();
+  assert.equal(queue.element.querySelector('summary').textContent,'Proposal reviewed');assert.match(queue.element.querySelector('[role=status]').textContent,/accepted/);
+  queue.element.open=false;await new Promise(resolve=>setTimeout(resolve,0));assert.equal(queue.element.hidden,true);
+  queue.element.remove();
 });
 
 
@@ -1607,6 +1606,7 @@ test('technical popup clears a stopped app when refreshed', async () => {
   servers=[];
   await refresh();
   assert.equal(pane.element.querySelectorAll('.technical-server').length,0);
+  assert.equal(pane.trigger.hidden,true);
   assert.match(pane.element.textContent,/No live local apps/);
   servers=[app];
   await refresh();
@@ -1615,6 +1615,15 @@ test('technical popup clears a stopped app when refreshed', async () => {
   await refresh();
   assert.equal(pane.element.querySelectorAll('.technical-server').length,0);
   assert.match(pane.element.textContent,/Discovery unavailable/);
+});
+
+test('retained edit history does not make the live terminals popup visible', async () => {
+  const pane = technicalActivity({request:async()=>({servers:[]}),openChat(){},openServer(){},openChanges(){}});
+  pane.element.showPopover = () => assert.fail('Idle activity must stay closed');
+  pane.update([{id:'finished',state:'completed',active:false}],{connected:true,context:'main'});
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(pane.trigger.hidden,true);
+  pane.open();
 });
 
 test('technical activity checks for a newly started app after an in-flight refresh', async () => {

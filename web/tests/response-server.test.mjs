@@ -79,16 +79,18 @@ test('emoji reactions preserve drafts and never submit a message or call the mod
  }finally{live?.close();await app.close()}
 });
 
-test('Canvas revision requests send user instructions and source without replacing an unrelated draft',{timeout:45000},async()=>{
+test('obsolete Canvas requests leave the composer and conversation untouched',{timeout:45000},async()=>{
  const app=await fixture({conversationalReplies:true});let live;
  try{
   live=await events(app.url);const initial=await live.until(s=>s.state?.conversation_id),context=initial.context;
   await action(app,{op:'save',context,text:'Keep the composer draft'});
   const request={op:'canvas-request',context,id:'canvas-one',title:'Notes',language:'markdown',source:'# Current draft',instruction:'Make it shorter',requestId:randomUUID()};
-  const accepted=await action(app,request);assert.equal(accepted.status,200,JSON.stringify(accepted.value));
-  await live.until(s=>s.state?.dialogue?.some(t=>t.text?.includes('Revise this Canvas')));
+  assert.equal((await action(app,request)).status,400);
+  const staleSend={op:'send',context,id:randomUUID(),text:'Revise this Canvas: Make it shorter',files:[],canvas:request};
+  assert.equal((await action(app,staleSend)).status,400);
   assert.equal((await action(app,{op:'draft',context})).value.text,'Keep the composer draft');
-  assert.equal((await action(app,{...request,source:'x'.repeat(140000)})).status,400);
+  assert.equal((await fetch(app.url+'/canvas.mjs')).status,404);
+  assert.equal(app.payloads.length,0);
  }finally{live?.close();await app.close()}
 });
 

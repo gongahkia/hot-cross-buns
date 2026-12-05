@@ -83,16 +83,24 @@ type Introduction struct {
 
 // ReadCatalog projects owning stores without generating or persisting inferred personal traits.
 func ReadCatalog(stateDir, query, category string, page int) (Catalog, error) {
+	return readSyncedCatalog(stateDir, query, category, page, true)
+}
+
+func readSyncedCatalog(stateDir, query, category string, page int, includeNotes bool) (Catalog, error) {
 	files, syncErr := SyncMarkdown(stateDir)
-	result, err := readCatalog(stateDir, query, category, page, false)
-	result.MarkdownFiles = files
+	result, err := readCatalog(stateDir, query, category, page, false, includeNotes)
+	for _, file := range files {
+		if includeNotes || (file.Category != "Saved context" && file.Category != "Projects and goals") {
+			result.MarkdownFiles = append(result.MarkdownFiles, file)
+		}
+	}
 	if syncErr != nil {
 		result.Warnings = append(result.Warnings, "Markdown memory: "+syncErr.Error())
 	}
 	return result, err
 }
 
-func readCatalog(stateDir, query, category string, page int, all bool) (Catalog, error) {
+func readCatalog(stateDir, query, category string, page int, all, includeNotes bool) (Catalog, error) {
 	result := Catalog{Entries: []Topic{}, Categories: map[string]int{}}
 	memories, err := memory.Open(stateDir)
 	if err != nil {
@@ -168,8 +176,8 @@ func readCatalog(stateDir, query, category string, page int, all bool) (Catalog,
 	}
 	notes, err := knowledge.Open(stateDir)
 	if err != nil {
-		result.Warnings = append(result.Warnings, "Saved notes unavailable: "+err.Error())
-	} else {
+		result.Warnings = append(result.Warnings, "Routines unavailable: "+err.Error())
+	} else if includeNotes {
 		documents, readErr := notes.ListAllNotes()
 		if readErr != nil {
 			result.Warnings = append(result.Warnings, "Saved notes unavailable: "+readErr.Error())
@@ -304,18 +312,30 @@ func readCatalog(stateDir, query, category string, page int, all bool) (Catalog,
 }
 
 func ApplyCatalog(stateDir string, action CatalogAction) CatalogResult {
+	return applyCatalog(stateDir, action, true)
+}
+
+func ApplyMemoryCatalog(stateDir string, action CatalogAction) CatalogResult {
+	return applyCatalog(stateDir, action, false)
+}
+
+func applyCatalog(stateDir string, action CatalogAction, includeNotes bool) CatalogResult {
 	result := CatalogResult{RequestID: action.RequestID}
 	if len(action.Query) > 512 || action.Page < 0 || action.Page > 100000 || len(action.Text) > 65536 {
 		result.Error = "Memory request exceeds the supported limits."
 		return result
 	}
 	if action.Action != "list" {
+		if !includeNotes && strings.HasPrefix(action.ID, "note-") {
+			result.Error = "Choose a personal memory to edit."
+			return result
+		}
 		if err := changeTopic(stateDir, action); err != nil {
 			result.Error = err.Error()
 			return result
 		}
 	}
-	catalog, err := ReadCatalog(stateDir, action.Query, action.Category, action.Page)
+	catalog, err := readSyncedCatalog(stateDir, action.Query, action.Category, action.Page, includeNotes)
 	if err != nil {
 		result.Error = err.Error()
 	} else {

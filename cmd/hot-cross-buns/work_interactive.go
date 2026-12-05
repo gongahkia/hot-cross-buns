@@ -243,7 +243,7 @@ func workInteractiveConversationForGoal(startConversationID, goalID string) erro
 			if strings.HasPrefix(action.Action, "intro_") {
 				return introductionAction(stateDir, settingsStore, action)
 			}
-			return personalization.ApplyCatalog(stateDir, action)
+			return personalization.ApplyMemoryCatalog(stateDir, action)
 		},
 		Models:              workModelPanel(settingsStore, stateDir, localModels),
 		ComposerModels:      func() ([]workapp.ComposerModel, error) { return workComposerModels(settingsStore, stateDir) },
@@ -866,6 +866,7 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 			appChanges = append(appChanges, change)
 		},
 		ForegroundApp:         true,
+		DisableNoteProposals:  os.Getenv("HOT_CROSS_BUNS_UI_FRONTEND") == "web",
 		RequireLiveFileResult: editsLiveFile && !followLiveEdit && mode != action.Inspect,
 		FollowLiveFileEdit:    followLiveEdit && mode != action.Inspect,
 		RunID:                 resumeID, Resume: options.ResumeCheckpoint,

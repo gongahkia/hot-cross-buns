@@ -1,13 +1,12 @@
 import { element } from './text.mjs';
 import { icon } from './icons.mjs';
 
-const categories = ['Preferences', 'About you', 'Personal context', 'Saved context', 'Projects and goals', 'Guidance', 'Suggestions', 'Routines'];
-const topicIcons = { Preferences: 'lightbulb', 'About you': 'brain', 'Personal context': 'book-open', 'Saved context': 'notebook-pen', 'Projects and goals': 'workflow', Guidance: 'list-checks', Suggestions: 'lightbulb', Routines: 'book-open' };
+const categories = ['Preferences', 'About you', 'Personal context', 'Projects and goals', 'Guidance', 'Suggestions', 'Routines'];
+const topicIcons = { Preferences: 'lightbulb', 'About you': 'brain', 'Personal context': 'book-open', 'Projects and goals': 'workflow', Guidance: 'list-checks', Suggestions: 'lightbulb', Routines: 'book-open' };
 const topicDescriptions = {
   Preferences: 'How you like things: your style, habits, and preferences.',
   'About you': 'Facts you have shared about yourself.',
   'Personal context': 'Decisions and useful context you have chosen to keep.',
-  'Saved context': 'Saved notes and reference material. These are separate from personal facts.',
   'Projects and goals': 'Your projects and context saved for specific responsibilities. Goal-scoped items stay with their goal.',
   Guidance: 'Learned instructions. Suggestions awaiting review are not active guidance.',
   Suggestions: 'Potentially useful context awaiting your review. Proposals are not active memories.',
@@ -21,9 +20,9 @@ function date(value) {
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? '' : parsed.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
-export function memoryPane({ request, manage, description = 'Facts and preferences saved for future chats. Notes, project context, and guidance are kept in their own sections.', initialCategory = 'Preferences', sections = categories, canAdd = true }) {
+export function memoryPane({ request, manage, initialCategory = 'Preferences' }) {
   const root = element('section', undefined, 'memory-pane-content');
-  root.append(element('p', description, 'hint'));
+  root.append(element('p', 'Manage what Hot Cross Buns remembers across chats.', 'hint'));
   const form = element('form', undefined, 'memory-search');
   const search = element('input');
   search.type = 'search'; search.placeholder = 'Search this section…'; search.setAttribute('aria-label', 'Search memory');
@@ -40,7 +39,6 @@ export function memoryPane({ request, manage, description = 'Facts and preferenc
   const newText = element('textarea'); newText.rows = 3; newText.maxLength = 4096; newText.required = true; newText.placeholder = 'What would you like me to remember?'; newText.setAttribute('aria-label', 'New memory');
   const save = element('button', 'Save memory', 'send'); save.type = 'submit';
   creation.append(element('h3', 'Add a memory'), type, newText, save, button('Cancel', () => { creation.hidden = true; }));
-  add.hidden = !canAdd;
   const warning = element('div', undefined, 'memory-warnings'); warning.setAttribute('role', 'status');
   const error = element('p', undefined, 'issue'); error.setAttribute('role', 'alert'); error.hidden = true;
   const layout = element('div', undefined, 'memory-layout');
@@ -68,7 +66,7 @@ export function memoryPane({ request, manage, description = 'Facts and preferenc
     await perform(async () => {
       catalog = await request({ action: 'list', ...params() });
       if (!initialized && catalog.total && !catalog.categories[category]) {
-        category = sections.find(name => catalog.categories[name]) || category;
+        category = categories.find(name => catalog.categories[name]) || category;
         catalog = await request({ action: 'list', ...params() });
       }
       initialized = true; render();
@@ -76,30 +74,29 @@ export function memoryPane({ request, manage, description = 'Facts and preferenc
   }
   function render() {
     page = catalog.page;
-    nav.replaceChildren(...sections.map(name => {
-      const choice = button(name === 'Saved context' ? 'Saved notes' : name === 'Projects and goals' ? 'Project context' : name, () => { category = name; page = 0; void load(); });
+    nav.replaceChildren(...categories.map(name => {
+      const choice = button(name === 'Projects and goals' ? 'Project context' : name, () => { category = name; page = 0; void load(); });
       choice.setAttribute('aria-current', String(name === category));
       choice.prepend(icon(topicIcons[name]));
       choice.append(element('span', String(catalog.categories[name] || 0), 'memory-count'));
       choice.title = topicDescriptions[name];
       return choice;
     }));
-    if (sections.length > 3) nav.children[3].before(element('p', 'Related context', 'hint memory-nav-label'));
-    nav.hidden = sections.length === 1;
-    layout.classList.toggle('single-section', sections.length === 1);
+    nav.children[3].before(element('p', 'Related context', 'hint memory-nav-label'));
     warning.replaceChildren(...(catalog.warnings || []).map(text => element('p', text, 'hint')));
     list.replaceChildren();
-    const categoryTitle = category === 'Saved context' ? 'Saved notes' : category === 'Projects and goals' ? 'Project context' : category;
+    const categoryTitle = category === 'Projects and goals' ? 'Project context' : category;
     list.append(element('h3', categoryTitle), element('p', topicDescriptions[category], 'hint memory-category-description'));
     const localFile = catalog.markdown_files?.find(file => file.category === category);
     if (localFile) {
       const file = element('details', undefined, 'memory-source');
-      file.append(element('summary', 'Local Markdown file'), element('code', localFile.path), element('p', 'Edit existing memory or note text between its markers. Refresh Memory to import changes. IDs, sources and approval state stay managed by HCB.', 'hint'));
+      file.append(element('summary', 'Local Markdown file'), element('code', localFile.path), element('p', 'Edit existing memory between its markers. Refresh Memory to import changes.', 'hint'));
       list.append(file);
     }
-    if (!catalog.entries.length) list.append(element('p', search.value ? 'No matching items in this section.' : canAdd ? 'Nothing here yet. Use Add memory to save a fact, preference, or personal note.' : 'No saved notes yet. Ask me to save useful reference material from a conversation.', 'memory-empty hint'));
+    const visibleEntries = catalog.entries.filter(topic => topic.kind !== 'note');
+    if (!visibleEntries.length) list.append(element('p', search.value ? 'No matching items in this section.' : 'Nothing here yet.', 'memory-empty hint'));
     for (const name of categories) {
-      const entries = catalog.entries.filter(topic => topic.category === name);
+      const entries = visibleEntries.filter(topic => topic.category === name);
       if (!entries.length) continue;
       const section = element('section', undefined, 'memory-section');
       for (const topic of entries) section.append(topicView(topic));

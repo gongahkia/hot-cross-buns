@@ -13,7 +13,7 @@ export function technicalActivity({ request, openChat, openServer, openOutput, o
   servers.append(heading, issue, list);
   pane.element.querySelector('.task-list').before(servers, element('h3', 'Agent output'));
   const actions = element('div', undefined, 'task-links'), refresh = element('button', 'Refresh', 'quiet');
-  refresh.type = 'button'; refresh.addEventListener('click', () => void load(true)); actions.append(refresh); pane.element.append(actions);
+  refresh.type = 'button'; refresh.addEventListener('click', () => void load()); actions.append(refresh); pane.element.append(actions);
   if (openChanges) {
     const changes = element('button', 'Agent edits and commands', 'quiet');
     changes.type = 'button';
@@ -22,7 +22,15 @@ export function technicalActivity({ request, openChat, openServer, openOutput, o
   }
   let agents = [], connected = false, context, generation = 0, busy = false, refreshPending = false, timer, observed = [], checkedContext, serverKey = '';
   function visibility() {
-    pane.trigger.hidden = !connected || !(openChanges || agents.some(agent => agent.active) || observed.length);
+    pane.trigger.hidden = !connected || !(agents.some(agent => agent.active) || observed.length);
+    if (pane.trigger.hidden && pane.element.getAttribute('data-open') === 'true') pane.element.hidePopover();
+    if (connected && observed.length) {
+      timer ??= setInterval(() => { if (!document.hidden) void load(); }, 5000);
+      timer.unref?.();
+    } else {
+      clearInterval(timer);
+      timer = undefined;
+    }
   }
   function render() {
     const next = JSON.stringify([observed, busy && !observed.length]);
@@ -43,12 +51,11 @@ export function technicalActivity({ request, openChat, openServer, openOutput, o
     if (!observed.length) list.append(element('p', busy ? 'Checking local apps…' : 'No live local apps.', 'hint'));
     visibility();
   }
-  async function load(reset = false) {
+  async function load() {
     if (!connected) return;
     if (busy) { refreshPending = true; return; }
     const current = generation;
     busy = true; refresh.disabled = true;
-    if (reset) observed = [];
     render();
     try {
       const value = await request();
@@ -66,17 +73,20 @@ export function technicalActivity({ request, openChat, openServer, openOutput, o
       const again = refreshPending || current !== generation;
       refreshPending = false;
       if (current === generation) render();
-      if (again && connected) void load(current !== generation);
+      if (again && connected) void load();
     }
   }
   pane.element.addEventListener('toggle', event => {
     if (event.target !== pane.element) return;
-    clearInterval(timer);
-    if (event.newState === 'open') { void load(true); timer = setInterval(() => void load(), 5000); }
+    pane.element.setAttribute('data-open', String(event.newState === 'open'));
+    if (event.newState === 'open') {
+      if (pane.trigger.hidden) pane.element.hidePopover();
+      else void load();
+    }
   });
   function update(values = [], options = {}) {
     const changed = context !== options.context;
-    if (changed || connected && options.connected === false) { context = options.context; generation++; observed = []; checkedContext = undefined; render(); }
+    if (changed || connected && options.connected === false) { context = options.context; generation++; observed = []; checkedContext = undefined; }
     agents = values || []; connected = options.connected !== false;
     pane.update(agents, { connected }); render();
     // Discover once per connection/context, then refresh while inspected. New
@@ -85,5 +95,5 @@ export function technicalActivity({ request, openChat, openServer, openOutput, o
     if (connected && (checkedContext !== context || signature !== update.signature)) void load();
     update.signature = signature;
   }
-  return { ...pane, update };
+  return { ...pane, update, open: () => { if (!pane.trigger.hidden) pane.open(); } };
 }

@@ -177,11 +177,12 @@ export function composerTask(tasks, state) {
   };
 }
 
-export function composerProgress({ openFailure, approval } = {}) {
+export function composerProgress({ openFailure, approval, proposals } = {}) {
   const container = element('div', undefined, 'composer-progress-card'); container.hidden = true;
   const root = element('details', undefined, 'composer-progress');
   container.append(root);
   if (approval) container.append(approval);
+  if (proposals) container.append(proposals);
   const summary = element('summary');
   const mark = element('span', undefined, 'task-check'); mark.setAttribute('aria-hidden', 'true');
   const label = element('span', undefined, 'progress-label');
@@ -196,7 +197,8 @@ export function composerProgress({ openFailure, approval } = {}) {
     const needsApproval = !!approval && !approval.hidden;
     if (needsApproval) task = { ...task, id: task?.id || options.context, state: 'waiting', active: true };
     connected = options.connected !== false; latest = task;
-    container.hidden = !task;
+    container.hidden = !task && (!proposals || proposals.hidden);
+    root.hidden = !task;
     if (!task) { stepRows.clear(); key = ''; rendering = ''; wasActive = false; body.replaceChildren(); return; }
     const state = !connected ? 'disconnected' : task.state;
     const next = (task.dialogue_id || task.id) + ':' + (task.started_at || 'pending');

@@ -126,6 +126,7 @@ type Request struct {
 	catalog                 *evidenceCatalog
 	researchTools           []agent.Tool
 	DisableDelegation       bool
+	DisableNoteProposals    bool
 	integration             *codeIntegration
 	Project                 *projectcapture.Bundle
 	Provider                string

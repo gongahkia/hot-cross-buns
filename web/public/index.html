@@ -10,19 +10,19 @@
 </head>
 <body>
   <header class="top">
-    <button id="history-toggle" class="wordmark quiet" type="button" aria-expanded="false" aria-controls="history" popovertarget="history">
-      <span class="bread" aria-hidden="true">🍞</span> Hot Cross Buns
-    </button>
+    <div class="top-nav">
+      <button id="back-to-chat" class="quiet icon-button" type="button" aria-label="Back to main chat" title="Back to main chat" data-ui-icon="chevron-left" hidden></button>
+      <button id="history-toggle" class="wordmark quiet" type="button" aria-expanded="false" aria-controls="history" popovertarget="history">
+        <span class="bread" aria-hidden="true">🍞</span> Hot Cross Buns
+      </button>
+    </div>
     <div class="top-actions"></div>
   </header>
   <aside id="history" class="history" aria-label="Hot Cross Buns menu" popover="auto">
-    <button class="quiet" data-route="/hot-cross-buns" data-ui-icon="message-circle">Main chat</button>
     <div class="history-settings">
       <button class="quiet" data-route="/model" data-ui-icon="cpu">Models</button>
       <button class="quiet" data-route="/connections" data-ui-icon="link">Connections</button>
       <button class="quiet" data-route="/memory" data-ui-icon="brain">Memory</button>
-      <button class="quiet" data-route="/knowledge" data-ui-icon="bookmark">Saved</button>
-      <button class="quiet" data-route="/reviews" data-ui-icon="list-checks">Review queue</button>
       <button class="quiet" data-route="/settings" data-ui-icon="settings">Settings</button>
       <button class="quiet" data-route="/workspace" data-ui-icon="folder-search">Workspace</button>
     </div>

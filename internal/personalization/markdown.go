@@ -167,7 +167,7 @@ func writeMarkdown(root *os.Root, name string, data []byte) error {
 }
 
 func readMarkdownCatalog(stateDir string) ([]Topic, error) {
-	catalog, err := readCatalog(stateDir, "", "", 0, true)
+	catalog, err := readCatalog(stateDir, "", "", 0, true, true)
 	if err != nil {
 		return nil, err
 	}

@@ -34,7 +34,7 @@ function sourceMark(reference) {
 }
 function contextKind(item) {
   if (['memory','fact','preference','personal'].includes(item.Kind)) return ['Memory','brain'];
-  if (item.Kind === 'note') return ['Saved notes','bookmark'];
+  if (item.Kind === 'note') return ['Earlier references','book-open'];
   if (['learning','guidance','guide'].includes(item.Kind)) return ['Guidance','lightbulb'];
   if (['goal','project'].includes(item.Kind)) return ['Project context','workflow'];
   if (item.Kind === 'update') return ['Updates','clock'];
