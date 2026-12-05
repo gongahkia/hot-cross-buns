@@ -46,6 +46,9 @@ chat's permissions.
   treats a rescheduled occurrence as a new event. These are polls, so a short
   event window can be missed while the selected host is offline.
 - Meeting prep uses the selected calendar and any separately reviewed context.
+  Ask for personalized prep to review a schedule that uses relevant saved
+  decisions and preferences. The same personal context option works for
+  other model-driven responsibilities.
   Afterward, share the notes or transcript in chat and ask HCB to draft a recap
   or follow-up actions. Sending and creating tasks use the exact action review.
 - Ask “What needs me?” for current reviews, due work and blockers. Ask to
@@ -64,6 +67,14 @@ The scheduler checks approved read operations and the selected account at run
 time. An unreadable source is a failed check. New account reads and scheduled
 scope changes require review. The configured orchestrator is called only when
 work is needed after a matching event. HCB owns timing, records and approvals.
+
+A reviewed Work schedule can enable `personal_context` in chat. Applicable
+saved profile preferences enter its normal memory budget, and bounded labels
+from observed events can narrow the local memory and note search. The last
+available result under the same schedule agreement can inform comparisons.
+The model can use `alert_when` to decide which verified outcomes merit an
+update, including after an account trigger. Literal reminders and local
+attention digests keep their model-free execution paths.
 
 ## Authority boundary
 

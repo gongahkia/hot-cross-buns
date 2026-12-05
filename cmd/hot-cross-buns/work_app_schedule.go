@@ -23,6 +23,7 @@ import (
 
 type scheduleChange struct {
 	AttentionDigest     *bool                     `json:"attention_digest,omitempty"`
+	PersonalContext     *bool                     `json:"personal_context,omitempty"`
 	AccountTrigger      *jobs.AccountTrigger      `json:"account_trigger,omitempty"`
 	ClearAccountTrigger bool                      `json:"clear_account_trigger,omitempty"`
 	ClearRoutine        bool                      `json:"clear_routine,omitempty"`
@@ -49,6 +50,7 @@ type scheduleChange struct {
 }
 type scheduleView struct {
 	AttentionDigest bool                      `json:"attention_digest,omitempty"`
+	PersonalContext bool                      `json:"personal_context,omitempty"`
 	AccountTrigger  *jobs.AccountTrigger      `json:"account_trigger,omitempty"`
 	AccountResult   string                    `json:"account_result,omitempty"`
 	Trigger         *jobs.EventTrigger        `json:"trigger,omitempty"`
@@ -91,7 +93,7 @@ func projectSchedule(check workhome.Check, full bool) scheduleView {
 	if check.AccountResult != "" {
 		upcoming = nil
 	}
-	return scheduleView{AttentionDigest: d.AttentionDigest, AccountTrigger: d.AccountTrigger, AccountResult: boundedIntroduction(check.AccountResult, 512), Trigger: d.Trigger, ConnectorIDs: d.ConnectorIDs, ReadOperations: d.ReadOperations, Routine: d.Routine, Mode: d.Mode, Limits: d.Limits, AlertWhen: d.AlertWhen, WatchURL: d.WatchURL, Artifacts: d.Contract.Artifacts, Upcoming: upcoming, Provider: d.Provider, Model: d.Model, ID: d.ID, Digest: digest, Title: d.Name, Prompt: prompt, PromptTruncated: truncated, Kind: d.ScheduleKind(), Timing: d.Timing(), Timezone: d.Timezone, State: check.State, Enabled: d.Enabled, NextDue: check.NextDue, Issue: check.Issue, Origin: d.OriginConversationID, Source: d.SourcePath}
+	return scheduleView{AttentionDigest: d.AttentionDigest, PersonalContext: d.PersonalContext, AccountTrigger: d.AccountTrigger, AccountResult: boundedIntroduction(check.AccountResult, 512), Trigger: d.Trigger, ConnectorIDs: d.ConnectorIDs, ReadOperations: d.ReadOperations, Routine: d.Routine, Mode: d.Mode, Limits: d.Limits, AlertWhen: d.AlertWhen, WatchURL: d.WatchURL, Artifacts: d.Contract.Artifacts, Upcoming: upcoming, Provider: d.Provider, Model: d.Model, ID: d.ID, Digest: digest, Title: d.Name, Prompt: prompt, PromptTruncated: truncated, Kind: d.ScheduleKind(), Timing: d.Timing(), Timezone: d.Timezone, State: check.State, Enabled: d.Enabled, NextDue: check.NextDue, Issue: check.Issue, Origin: d.OriginConversationID, Source: d.SourcePath}
 }
 func (c hotCrossBunsAppController) inspectSchedules(query workrun.AppQuery) (any, error) {
 	if err := c.followupConversation(query.ConversationID); err != nil {
@@ -223,7 +225,7 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 			return workrun.AppMutation{}, errors.New("this schedule changed; inspect its current agreement")
 		}
 	}
-	accessChanged := v.AttentionDigest != nil || v.AccountTrigger != nil || v.ClearAccountTrigger || v.ConnectorIDs != nil || v.ReadOperations != nil || v.Mode != nil || v.Limits != nil || v.Routine != nil || v.ClearRoutine || v.WatchURL != nil || v.Artifact != nil
+	accessChanged := v.AttentionDigest != nil || v.PersonalContext != nil || v.AccountTrigger != nil || v.ClearAccountTrigger || v.ConnectorIDs != nil || v.ReadOperations != nil || v.Mode != nil || v.Limits != nil || v.Routine != nil || v.ClearRoutine || v.WatchURL != nil || v.Artifact != nil
 	changes := v.Trigger != nil || accessChanged || v.AlertWhen != nil || v.Title != nil || v.Prompt != nil || v.Cron != nil || v.RunAt != nil || v.Timezone != nil || v.StartsAt != nil || v.EndsAt != nil || v.Missed != nil
 	if v.Action == "edit" && !changes {
 		return workrun.AppMutation{}, errors.New("specify the fields to edit")
@@ -233,6 +235,9 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 	}
 	if v.AttentionDigest != nil {
 		next.AttentionDigest = *v.AttentionDigest
+	}
+	if v.PersonalContext != nil {
+		next.PersonalContext = *v.PersonalContext
 	}
 	if v.ClearAccountTrigger {
 		if v.AccountTrigger != nil {
@@ -359,6 +364,9 @@ func (c hotCrossBunsAppController) prepareSchedule(ctx context.Context, change w
 			lines = append(lines, fmt.Sprintf("Upcoming %d: %s", i+1, at.In(location).Format("Mon Jan 2, 2006 at 3:04 PM MST")))
 		}
 		lines = append(lines, accessLines...)
+		if next.PersonalContext {
+			lines = append(lines, "Personal context: The selected model can use applicable saved preferences, relevant saved context and the last result of this task. When the task is triggered by a source, its observed labels can guide local recall. Source and account access still follow this agreement.")
+		}
 		if next.AccountTrigger != nil {
 			target, _ := json.Marshal(next.AccountTrigger)
 			lines = append(lines, "Account trigger: "+string(target), "The scheduler checks this exact source. Unchanged observations stay quiet. Any resulting external action needs foreground review.")

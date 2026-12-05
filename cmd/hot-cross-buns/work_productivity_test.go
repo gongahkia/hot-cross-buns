@@ -67,10 +67,10 @@ func TestAccountEventsUseExactScopeAndDoNotRepeat(t *testing.T) {
 		if args["calendar_id"] != calendar.Resource || args["time_min"] != now.Format(time.RFC3339) || args["time_max"] != now.Add(30*time.Minute).Format(time.RFC3339) {
 			t.Fatalf("unexpected calendar scope: %v", args)
 		}
-		return json.RawMessage(fmt.Sprintf(`{"items":[{"id":"meeting","start":{"dateTime":%q}},{"id":"cancelled","status":"cancelled","start":{"dateTime":%q}},{"id":"all-day","start":{"date":"2026-12-01"}}]}`, start.Format(time.RFC3339), start.Format(time.RFC3339))), nil
+		return json.RawMessage(fmt.Sprintf(`{"items":[{"id":"meeting","summary":"Lantern roadmap","start":{"dateTime":%q}},{"id":"cancelled","summary":"Cancelled project","status":"cancelled","start":{"dateTime":%q}},{"id":"all-day","start":{"date":"2026-12-01"}}]}`, start.Format(time.RFC3339), start.Format(time.RFC3339))), nil
 	}
 	first, err := observeAccountTrigger(calendar, now, now, nil, readEvent)
-	if err != nil || !strings.Contains(first.payload, `"ids":["meeting"]`) || len(first.ids) != 1 {
+	if err != nil || !strings.Contains(first.payload, `"ids":["meeting"]`) || len(first.ids) != 1 || first.recallTerms != "Lantern roadmap" {
 		t.Fatalf("event missed or wrong event included: %+v, %v", first, err)
 	}
 	prior := &jobs.Attempt{StartedAt: now, AccountTriggerIDs: first.ids}
@@ -98,8 +98,8 @@ func TestAccountEventsUseExactScopeAndDoNotRepeat(t *testing.T) {
 	if err != nil || base.payload != "" || len(base.ids) != 1 {
 		t.Fatalf("first project check should establish a baseline: %+v %v", base, err)
 	}
-	update, err := observeAccountTrigger(todo, now, now, &jobs.Attempt{StartedAt: now, AccountTriggerIDs: base.ids}, readTasks(`{"id":"existing"},{"id":"new"}`))
-	if err != nil || !strings.Contains(update.payload, `"ids":["new"]`) {
+	update, err := observeAccountTrigger(todo, now, now, &jobs.Attempt{StartedAt: now, AccountTriggerIDs: base.ids}, readTasks(`{"id":"existing"},{"id":"new","content":"Lantern review"}`))
+	if err != nil || !strings.Contains(update.payload, `"ids":["new"]`) || update.recallTerms != "Lantern review" {
 		t.Fatalf("new task missed: %+v, %v", update, err)
 	}
 }

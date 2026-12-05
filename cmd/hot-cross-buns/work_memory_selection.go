@@ -30,7 +30,7 @@ func applyKnowledgeSelection(state string, request *workrun.Request) error {
 	for _, item := range request.ContextItems {
 		items[item.ID] = item
 	}
-	query := request.Objective + " " + request.GoalContext
+	query := localWorkRecallQuery(request, request.Objective+" "+request.GoalContext)
 	// A user pin can add an eligible item omitted by the relevance shortlist;
 	// it cannot override conditional applicability or any source/privacy boundary.
 	for _, r := range records {

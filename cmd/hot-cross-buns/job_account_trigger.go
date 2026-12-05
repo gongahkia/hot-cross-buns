@@ -79,9 +79,10 @@ func (c hotCrossBunsAppController) bindAccountTrigger(next *jobs.Definition, v *
 }
 
 type accountObservation struct {
-	payload  string
-	ids      []string
-	finished bool
+	payload     string
+	recallTerms string
+	ids         []string
+	finished    bool
 }
 
 const maxAccountTriggerIDs = 512
@@ -132,6 +133,7 @@ func prepareAccountEvent(ctx context.Context, store jobs.Store, d *jobs.Definiti
 		return false, err
 	}
 	d.RuntimeAccountEvent = event.payload
+	d.RuntimeRecallTerms = event.recallTerms
 	attempt.AccountTriggerIDs = event.ids
 	if event.payload != "" {
 		return true, nil
@@ -213,7 +215,7 @@ func observeAccountTrigger(t *jobs.AccountTrigger, created, now time.Time, previ
 	case "new_task":
 		args["resource_id"] = t.Resource
 	}
-	var seen, current []string
+	var seen, current, labels []string
 	var activeTasks []string
 	if previous != nil {
 		seen = slices.Clone(previous.AccountTriggerIDs)
@@ -225,8 +227,8 @@ func observeAccountTrigger(t *jobs.AccountTrigger, created, now time.Time, previ
 		}
 		raw = bytes.TrimSpace(raw)
 		type item struct {
-			ID, Status string
-			Start      struct{ DateTime string }
+			ID, Status, Summary, Content string
+			Start                        struct{ DateTime string }
 		}
 		var decoded struct {
 			Messages, Items, Results []item
@@ -268,6 +270,15 @@ func observeAccountTrigger(t *jobs.AccountTrigger, created, now time.Time, previ
 			seen = append(seen, hash)
 			if previous != nil || t.Kind != "new_task" {
 				current = append(current, key)
+				if len(labels) < 8 {
+					label := strings.TrimSpace(entry.Summary)
+					if label == "" {
+						label = strings.TrimSpace(entry.Content)
+					}
+					if label != "" {
+						labels = append(labels, boundedIntroduction(strings.Join(strings.Fields(label), " "), 128))
+					}
+				}
 			}
 		}
 		if cursor == "" {
@@ -290,7 +301,7 @@ func observeAccountTrigger(t *jobs.AccountTrigger, created, now time.Time, previ
 				return accountObservation{}, errors.New("too many new account items for one check; narrow the saved scope")
 			}
 			data, _ := json.Marshal(map[string]any{"source": t.Connection, "kind": t.Kind, "resource": t.Resource, "ids": current, "read_bounds": args})
-			return accountObservation{ids: seen, payload: "Observed account items: " + string(data) + ". Read the exact items where the reviewed operations allow it and prepare the requested output. For meeting briefs include confirmed context, agenda, open decisions and questions, with missing facts called out."}, nil
+			return accountObservation{ids: seen, recallTerms: strings.Join(labels, " "), payload: "Observed account items: " + string(data) + ". Read the exact items where the reviewed operations allow it and prepare the requested output."}, nil
 		}
 		if cursor == args["cursor"] {
 			break

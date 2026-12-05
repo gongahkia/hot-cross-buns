@@ -81,45 +81,47 @@ type Request struct {
 	UserRequestID    string `json:"-"` // host-owned retained request identity for action receipts
 	// OriginConversationID is supplied only after the application verifies an
 	// immutable dialogue task origin. Execution ownership remains ConversationID.
-	OriginConversationID  string `json:"-"`
-	ConversationContext   string
-	ToolHint              string             `json:",omitempty"` // advisory startup ordering
-	TaskPlan              *TaskPlanReference `json:",omitempty"`
-	reviewedPlan          *worksession.TaskPlan
-	ExternalAgents        []cliagent.Config
-	ReplyToUpdateID       string
-	UpdateContext         string
-	InputIDs              []string
-	ForegroundApp         bool
-	ScheduledJobID        string `json:"-"`
-	ScheduledJobPolicy    string `json:"-"`
-	ScheduledReads        map[string][]string
-	ScheduledRoutine      *RoutineReference
-	CheckScheduledFiles   func() error      `json:"-"`
-	ApproveFilesystem     fileaccess.Decide `json:"-"`
-	RequireLiveFileResult bool
-	FollowLiveFileEdit    bool
-	FilesystemProtected   []string
-	files                 *fileaccess.Task
-	LearnFromChats        bool
-	MaintainMemory        bool
-	DisableChatHistory    bool
-	ApproveMCPCall        func(context.Context, mcpaccess.Review) (string, error)
-	ApproveAppChange      func(context.Context, any) (bool, error)
-	ApproveScheduleChange func(context.Context, scheduleaccess.Review) (string, error)
-	OnAppChange           func(AppChange)
-	AfterAppRun           func(AppChange, AppMutation)
-	queueAppChange        func(AppChange, AppMutation)
-	DisabledRoles         []string
-	RoleConfiguration     map[string]orchestrator.RoleConfiguration
-	OnSupervisor          func(*orchestrator.Supervisor)
-	TraceWorkflow         string
-	TraceParent           string
-	OTLPEndpoint          string
-	Limits                agent.Limits
-	Budget                *agent.Budget
-	WebOrigins            []string
-	ScheduledWebPage      *tools.PublicPage `json:"-"`
+	OriginConversationID     string `json:"-"`
+	ConversationContext      string
+	ToolHint                 string             `json:",omitempty"` // advisory startup ordering
+	TaskPlan                 *TaskPlanReference `json:",omitempty"`
+	reviewedPlan             *worksession.TaskPlan
+	ExternalAgents           []cliagent.Config
+	ReplyToUpdateID          string
+	UpdateContext            string
+	InputIDs                 []string
+	ForegroundApp            bool
+	ScheduledJobID           string `json:"-"`
+	ScheduledJobPolicy       string `json:"-"`
+	ScheduledPersonalContext bool   `json:"-"`
+	ScheduledRecallTerms     string `json:"-"`
+	ScheduledReads           map[string][]string
+	ScheduledRoutine         *RoutineReference
+	CheckScheduledFiles      func() error      `json:"-"`
+	ApproveFilesystem        fileaccess.Decide `json:"-"`
+	RequireLiveFileResult    bool
+	FollowLiveFileEdit       bool
+	FilesystemProtected      []string
+	files                    *fileaccess.Task
+	LearnFromChats           bool
+	MaintainMemory           bool
+	DisableChatHistory       bool
+	ApproveMCPCall           func(context.Context, mcpaccess.Review) (string, error)
+	ApproveAppChange         func(context.Context, any) (bool, error)
+	ApproveScheduleChange    func(context.Context, scheduleaccess.Review) (string, error)
+	OnAppChange              func(AppChange)
+	AfterAppRun              func(AppChange, AppMutation)
+	queueAppChange           func(AppChange, AppMutation)
+	DisabledRoles            []string
+	RoleConfiguration        map[string]orchestrator.RoleConfiguration
+	OnSupervisor             func(*orchestrator.Supervisor)
+	TraceWorkflow            string
+	TraceParent              string
+	OTLPEndpoint             string
+	Limits                   agent.Limits
+	Budget                   *agent.Budget
+	WebOrigins               []string
+	ScheduledWebPage         *tools.PublicPage `json:"-"`
 	// ApproveWebAccess reviews an additional read-only grant for this task.
 	// Only the foreground owner can supply it; it is never retained as a grant.
 	ApproveWebAccess        func(context.Context, WebAccessReview) (bool, error)

@@ -81,11 +81,11 @@ func (d Definition) validateAccountTrigger() error {
 	if err := t.Validate(); err != nil {
 		return err
 	}
-	if d.Schedule == "" || d.Trigger != nil || d.Reminder || d.GoalWatch || d.ChangeOnly || d.AlertWhen != "" || d.WatchURL != "" ||
+	if d.Schedule == "" || d.Trigger != nil || d.Reminder || d.GoalWatch || d.ChangeOnly || d.WatchURL != "" ||
 		!slices.Contains(d.ConnectorIDs, t.Connection) || !slices.Contains(d.ReadOperations[t.Connection], t.Operation()) {
 		return errors.New("an account trigger needs a recurring check and explicit read scope for its selected connection")
 	}
-	if t.Kind == "reply_by" && (d.Mode != action.Draft || len(d.Contract.Artifacts) == 0) {
+	if t.Kind == "reply_by" && (d.Mode != action.Draft || len(d.Contract.Artifacts) == 0 || d.AlertWhen != "") {
 		return errors.New("a missing reply must produce a required follow-up draft for review")
 	}
 	return nil

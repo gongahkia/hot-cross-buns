@@ -229,7 +229,8 @@ func applyMemoryContext(stateDir string, request *workrun.Request) error {
 		return err
 	}
 	query := request.Objective + " " + request.GoalContext
-	lexical, err := store.Search(query, request.GoalID, 8)
+	localQuery := localWorkRecallQuery(request, query)
+	lexical, err := store.Search(localQuery, request.GoalID, 8)
 	if err != nil && memory.ReadWarning(err) == "" {
 		return fmt.Errorf("resolve relevant memories: %w", err)
 	}
@@ -303,7 +304,7 @@ func applyMemoryContext(stateDir string, request *workrun.Request) error {
 	}
 	var selected []memory.Record
 	var profile []memory.Record
-	if request.ForegroundApp {
+	if request.ForegroundApp || request.ScheduledJobID != "" && request.ScheduledPersonalContext {
 		profile, err = store.Profile(request.ExcludedKnowledgeIDs)
 		if warning := memory.ReadWarning(err); warning != "" {
 			if !strings.Contains(readWarning, warning) {
@@ -349,7 +350,7 @@ func applyNoteContext(stateDir string, request *workrun.Request) error {
 	if err != nil {
 		return err
 	}
-	notes, err := store.SearchNotes(request.Objective, request.GoalID, 4)
+	notes, err := store.SearchNotes(localWorkRecallQuery(request, request.Objective), request.GoalID, 4)
 	if err != nil {
 		return fmt.Errorf("resolve relevant notes: %w", err)
 	}

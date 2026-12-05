@@ -31,8 +31,10 @@ const Version = 2
 
 type Definition struct {
 	AttentionDigest      bool                      `json:"attention_digest,omitempty"`
+	PersonalContext      bool                      `json:"personal_context,omitempty"`
 	AccountTrigger       *AccountTrigger           `json:"account_trigger,omitempty"`
 	RuntimeAccountEvent  string                    `json:"-"`
+	RuntimeRecallTerms   string                    `json:"-"`
 	Reminder             bool                      `json:"reminder,omitempty"`
 	Trigger              *EventTrigger             `json:"trigger,omitempty"`
 	RuntimeEvents        []InputEvent              `json:"-"`
@@ -361,6 +363,9 @@ func (d Definition) Validate() error {
 	}
 	if d.Mode != action.Inspect && d.Mode != action.Draft {
 		return errors.New("scheduled jobs may only inspect or draft")
+	}
+	if d.PersonalContext && (d.Reminder || d.AttentionDigest) {
+		return errors.New("personal context requires a scheduled Work task")
 	}
 	if d.AttentionDigest && (d.Schedule == "" || d.Mode != action.Inspect || d.Trigger != nil || d.AccountTrigger != nil ||
 		d.Reminder || d.GoalID != "" || d.GoalWatch || d.ChangeOnly || d.EnableCode || d.Routine != nil || d.AlertWhen != "" || d.WatchURL != "" ||

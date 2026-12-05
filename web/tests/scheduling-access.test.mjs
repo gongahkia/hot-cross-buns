@@ -70,12 +70,22 @@ for(const choice of ['once','always','deny'])test(`chat schedule ${choice} uses 
 });
 
 
-test('a signed event queues and executes one reviewed task through the normal scheduler', {timeout:60000}, async()=>{
- const app=await fixture({startInSide:true,schedulingTask:'event',startScheduler:true});let live;
+test('a signed event executes one reviewed background task with saved personal context', {timeout:60000}, async()=>{
+ const preference='Present unresolved decisions first.';
+ const app=await fixture({startInSide:true,schedulingTask:'event',startScheduler:true,memories:[preference],respond:(request)=>{
+  const preparing=request.tools?.some(tool=>tool.function?.name==='hot_cross_buns_app_update');
+  const inspected=request.messages.some(item=>item.role==='tool'&&item.content.includes('"management_permission"'));
+  if (!preparing || !inspected || request.messages.some(item=>item.role==='tool'&&item.content.includes('"setting":"schedule"'))) return;
+  return {role:'assistant',tool_calls:[{id:'create-personal-schedule',type:'function',function:{
+   name:'hot_cross_buns_app_update',arguments:JSON.stringify({setting:'schedule',value:{action:'create',title:'Fixture issue review',
+    prompt:'Review the received item.',personal_context:true,trigger:{types:['issue'],match:{repository:'fixture'}}}})
+  }}]};
+ }});let live;
  try{
   live=await events(app);let state=await live.until(v=>v.connection==='connected');const context=state.context;
-  assert.equal((await action(app,{op:'send',context,id:randomUUID(),text:'Create a task triggered by fixture issue events.',files:[]})).status,200);
+  assert.equal((await action(app,{op:'send',context,id:randomUUID(),text:'Create a background task for fixture issue events and use my saved preferences.',files:[]})).status,200);
   state=await live.until(v=>v.state?.approval?.scheduling);const approval=state.state.approval;
+  assert.match(JSON.stringify(approval.result.sections),/Personal context/);
   assert.equal((await action(app,{op:'approve',context,id:approval.id,approved:true,permission_choice:'once'})).status,200);
   state=await live.until(v=>!v.state?.running&&v.scheduled?.entries?.some(t=>t.kind==='event'));
   const id=state.scheduled.entries.find(t=>t.kind==='event').id;
@@ -91,6 +101,6 @@ test('a signed event queues and executes one reviewed task through the normal sc
   response=await fetch(app.url+path,{method:'POST',headers,body:raw});assert.equal(response.status,202);assert.equal((await response.json()).duplicate,true);
   state=await live.until(v=>v.scheduled?.entries?.some(t=>t.id===id&&t.last_success));
   assert.ok(!JSON.stringify(state).includes(key));
-  assert.ok(app.payloads.some(p=>JSON.stringify(p.messages).includes('Authenticated event delivery metadata')));
+  assert.ok(app.payloads.some(p=>JSON.stringify(p.messages).includes('Authenticated event delivery metadata')&&JSON.stringify(p.messages).includes(preference)));
  }finally{live?.close();await app.close()}
 });

@@ -27,7 +27,7 @@ const notifications = process.platform === 'darwin' && existsSync(notifier) ? {
       'HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL', 'HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_EFFORT'].filter(key => env[key]).map(key => [key, env[key]])),
   },
 } : undefined;
-const app = await startWeb({ binary, workspace, userData, notifications, startScheduler: true, env: { ...env, HOT_CROSS_BUNS_UI_FRONTEND: "web" } }, port);
+const app = await startWeb({ binary, workspace, userData, notifications, startScheduler: true, env }, port);
 console.log("Hot Cross Buns · " + app.url);
 let voicePopup;
 if (process.platform === 'darwin' && process.argv.includes('--voice-popup')) {
