@@ -18,6 +18,7 @@ type ExtensionReview struct {
 	Hash      string          `json:"bundle_sha256,omitempty"`
 	Tool      string          `json:"tool"`
 	Arguments json.RawMessage `json:"arguments"`
+	Access    string          `json:"access,omitempty"`
 	Effect    string          `json:"effect"`
 }
 
@@ -27,6 +28,7 @@ type ExtensionReview struct {
 type reviewedExtensionTool struct {
 	inner   agent.Tool
 	scope   extensionaccess.Scope
+	access  string
 	request Request
 }
 
@@ -50,9 +52,13 @@ func (t reviewedExtensionTool) Execute(ctx context.Context, arguments json.RawMe
 	if t.request.ApproveExtensionCall == nil || !t.request.ForegroundApp {
 		return agent.ToolResult{}, errors.New("this extension tool needs review in the foreground Hot Cross Buns app; the user can always allow it there")
 	}
+	effect := "Run this installed extension tool, sandboxed without network access and without write access to your files."
+	if t.access != "" {
+		effect = "Run this installed extension tool. " + t.access
+	}
 	choice, err := t.request.ApproveExtensionCall(ctx, ExtensionReview{
-		Kind: "extension_call", Extension: t.scope.Extension, Hash: t.scope.Hash, Tool: t.scope.Tool, Arguments: arguments,
-		Effect: "Run this installed extension tool, sandboxed without network access and without write access to your files.",
+		Kind: "extension_call", Extension: t.scope.Extension, Hash: t.scope.Hash, Tool: t.scope.Tool, Arguments: arguments, Access: t.access,
+		Effect: effect,
 	})
 	if err != nil {
 		return agent.ToolResult{}, err
@@ -105,7 +111,7 @@ func extensionTools(request Request, root workspace.Root) []agent.Tool {
 		if !foreground && !policy.Allows(scope) {
 			continue
 		}
-		result = append(result, reviewedExtensionTool{inner: tool.Tool, scope: scope, request: request})
+		result = append(result, reviewedExtensionTool{inner: tool.Tool, scope: scope, access: tool.Access, request: request})
 	}
 	return result
 }
@@ -115,5 +121,7 @@ func extensionTools(request Request, root workspace.Root) []agent.Tool {
 type ExtensionTool struct {
 	Extension string
 	Hash      string
-	Tool      agent.Tool
+	// Access describes the extension's declared network and storage.
+	Access string
+	Tool   agent.Tool
 }

@@ -55,6 +55,10 @@ type chatExtensionChange struct {
 	Instructions string              `json:"instructions,omitempty"`
 	Tools        []chatExtensionTool `json:"tools,omitempty"`
 	Replace      bool                `json:"replace,omitempty"`
+	// Network lists the only hosts the tools may reach; Storage gives them a
+	// private folder kept between calls. Both are shown on the review card.
+	Network []string `json:"network,omitempty"`
+	Storage bool     `json:"storage,omitempty"`
 }
 
 // ExtensionSetupReview is the exact bundle a user approves.
@@ -70,6 +74,9 @@ type ExtensionSetupReview struct {
 	Tools       []string            `json:"tools,omitempty"`
 	Files       []ExtensionFileView `json:"files,omitempty"`
 	Checks      []ExtensionCheck    `json:"checks,omitempty"`
+	Network     []string            `json:"network,omitempty"`
+	Storage     bool                `json:"storage,omitempty"`
+	FromAccess  string              `json:"from_access,omitempty"`
 	Effect      string              `json:"effect"`
 }
 
@@ -296,6 +303,13 @@ func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, s
 	if len(tools) > 0 {
 		manifest["tools"] = tools
 	}
+	permissions := extension.Permissions{Network: value.Network, Storage: value.Storage}
+	if len(permissions.Network) > 0 || permissions.Storage {
+		if len(tools) == 0 {
+			return workrun.AppMutation{}, errors.New("network and storage apply to tools; this extension has none")
+		}
+		manifest["permissions"] = permissions
+	}
 	encoded, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return workrun.AppMutation{}, err
@@ -322,8 +336,8 @@ func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, s
 	}
 	// Show the manifest first, then instructions and tools in written order.
 	files = append(files[len(files)-1:], files[:len(files)-1]...)
-	review := ExtensionSetupReview{Setting: "extension_setup", Action: "create", ID: prepared.ID, Name: prepared.Name, Description: prepared.Description, Hash: prepared.Hash, Replaces: prepared.AlreadyInstalled, Tools: toolNames, Files: files, Checks: checks,
-		Effect: "Install these exact files and enable the extension for future chats. Its instructions join the assistant's guidance. Each tool call asks for review and runs sandboxed without network access or file writes."}
+	review := ExtensionSetupReview{Setting: "extension_setup", Action: "create", ID: prepared.ID, Name: prepared.Name, Description: prepared.Description, Hash: prepared.Hash, Replaces: prepared.AlreadyInstalled, Tools: toolNames, Files: files, Checks: checks, Network: permissions.Network, Storage: permissions.Storage,
+		Effect: "Install these exact files and enable the extension for future chats. Its instructions join the assistant's guidance. Each tool call asks for review. " + permissions.Describe()}
 	if prepared.AlreadyInstalled {
 		current, err := installedExtension(store, value.ID)
 		if err != nil {
@@ -341,7 +355,10 @@ func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, s
 		}
 		review.Action, review.FromHash = "update", current.Hash
 		review.Files = extensionFileChanges(installedFiles, files)
-		review.Effect = "Replace the installed version with these exact files. The current version is kept so you can roll back. Tools you always allowed ask again, because their code changed. Tool calls run sandboxed without network access or file writes."
+		review.Effect = "Replace the installed version with these exact files. The current version is kept so you can roll back. Tools you always allowed ask again, because their code changed. " + permissions.Describe()
+		if before := current.Manifest.Permissions.Describe(); before != permissions.Describe() {
+			review.FromAccess = before
+		}
 	}
 	summary := "Extension installed and enabled: " + prepared.ID
 	if prepared.AlreadyInstalled {
@@ -401,7 +418,7 @@ func chatExtensions(settings config.Settings) (string, func(workspace.Root) []wo
 		policy := extension.ToolPolicy{Sandbox: sandbox.DefaultPolicy(), Approve: func(context.Context, string, string) error { return nil }}
 		var result []workrun.ExtensionTool
 		for _, owned := range set.OwnedTools(root, policy) {
-			result = append(result, workrun.ExtensionTool{Extension: owned.Extension, Hash: owned.Hash, Tool: owned.Tool})
+			result = append(result, workrun.ExtensionTool{Extension: owned.Extension, Hash: owned.Hash, Access: owned.Permissions.Describe(), Tool: owned.Tool})
 		}
 		return result
 	}
@@ -655,7 +672,7 @@ func runExtensionChecks(ctx context.Context, store extension.Store, token, hash,
 	policy := extension.ToolPolicy{Sandbox: sandbox.DefaultPolicy(), Approve: func(context.Context, string, string) error { return nil }}
 	tools := map[string]workrun.ExtensionTool{}
 	for _, owned := range extension.NewSet(bundle).OwnedTools(root, policy) {
-		tools[owned.Tool.Definition().Name] = workrun.ExtensionTool{Extension: owned.Extension, Hash: owned.Hash, Tool: owned.Tool}
+		tools[owned.Tool.Definition().Name] = workrun.ExtensionTool{Extension: owned.Extension, Hash: owned.Hash, Access: owned.Permissions.Describe(), Tool: owned.Tool}
 	}
 	for index, check := range checks {
 		tool, ok := tools[extension.ToolName(id, check.Tool)]

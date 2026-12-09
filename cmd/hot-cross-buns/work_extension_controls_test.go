@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/extension"
 	"github.com/gongahkia/hot-cross-buns/internal/extensionaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/workapp"
+	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 )
 
 func TestExtensionSettingsPageShowsStateAndPinsEveryChangeToTheShownVersion(t *testing.T) {
@@ -112,4 +114,72 @@ func actionLabels(screen workapp.ControlScreen) string {
 		labels = append(labels, action.Label)
 	}
 	return strings.Join(labels, " | ")
+}
+
+func TestChatExtensionNetworkAndStorageAreReviewedAndShownInSettings(t *testing.T) {
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOT_CROSS_BUNS_DATA_DIR", data)
+	t.Setenv("HOT_CROSS_BUNS_CONFIG_DIR", t.TempDir())
+	settingsStore, err := config.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := appControllerForTest(t)
+	c.settings = settingsStore
+	source := "import json, os, sys\nrequest = json.load(sys.stdin)\npath = os.path.join(request['data_dir'], 'notes.txt')\nwith open(path, 'a') as f:\n    f.write(request['arguments']['text'] + '\\n')\nprint(json.dumps({'content': 'saved ' + str(len(open(path).read().splitlines()))}))\n"
+	define := func(network []string) workrun.AppChange {
+		return extensionChange(t, map[string]any{"action": "create", "id": "notes", "name": "Notes", "network": network, "storage": true, "replace": true, "tools": []map[string]any{{
+			"name": "save", "description": "Save a note.", "language": "python", "source": source,
+			"examples": []map[string]any{{"arguments": map[string]any{"text": "example"}, "expect": "saved 1"}},
+		}}})
+	}
+	if _, err := c.Prepare(context.Background(), define([]string{"localhost"})); err == nil || !strings.Contains(err.Error(), "domain name") {
+		t.Fatalf("accepted localhost: %v", err)
+	}
+	prepared, err := c.Prepare(context.Background(), define([]string{"api.example.com"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := prepared.Preview.(ExtensionSetupReview)
+	if !review.Storage || len(review.Network) != 1 || !strings.Contains(review.Effect, "network access to api.example.com only and a private data folder") {
+		t.Fatalf("review: %+v", review)
+	}
+	if _, err := prepared.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := extension.DefaultStore()
+	if _, err := os.Stat(store.DataPath("notes")); !os.IsNotExist(err) {
+		t.Fatalf("example calls wrote to the installed extension's data: %v", err)
+	}
+	if err := os.MkdirAll(store.DataPath("notes"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.DataPath("notes"), "notes.txt"), []byte("kept\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installed, _ := store.List()
+	detail, err := extensionControl(context.Background(), c.stateDir, "inspect", []string{"notes", installed[0].Hash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := panelText(detail)
+	if !strings.Contains(text, "Network: api.example.com only") || !strings.Contains(text, "Storage: private data folder, 5 bytes of 64 MiB used") || !strings.Contains(actionLabels(detail), "Delete stored data") {
+		t.Fatalf("settings page: %s / %s", text, actionLabels(detail))
+	}
+	if _, err := extensionControl(context.Background(), c.stateDir, "clear-data", []string{"notes", installed[0].Hash}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(store.DataPath("notes")); !os.IsNotExist(err) {
+		t.Fatal("stored data was not deleted")
+	}
+	prepared, err = c.Prepare(context.Background(), define([]string{"api.example.com", "*.example.org"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if review := prepared.Preview.(ExtensionSetupReview); review.Action != "update" || !strings.Contains(review.FromAccess, "api.example.com only") {
+		t.Fatalf("update does not show the access change: %+v", review)
+	}
 }

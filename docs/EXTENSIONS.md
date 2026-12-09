@@ -127,9 +127,13 @@ a shell, from the isolated worktree. A representative request is:
   "tool": "lookup",
   "arguments": {"topic": "migrations"},
   "repository": "/path/to/isolated-worktree",
-  "worktree": "/path/to/isolated-worktree"
+  "worktree": "/path/to/isolated-worktree",
+  "data_dir": "/path/to/extension-data"
 }
 ```
+
+`data_dir` is present only for an installed extension that declares storage
+(see below).
 
 The required response is:
 
@@ -230,10 +234,51 @@ bundle:
 - Scheduled tasks and other background runs are offered only always-allowed
   tools. A tool that needs review is not offered there.
 
-The sidecar uses the protocol above under `sandbox.DefaultPolicy()`: no
-network, and no writes to the user's files. Only stdout is parsed as the JSON
+The sidecar uses the protocol above under `sandbox.DefaultPolicy()`. Without
+declared permissions that means no network and no writes to the user's files. Only stdout is parsed as the JSON
 response. Stderr (for example macOS `xcrun` shim warnings) is kept separately
 and appears only in failure messages.
+
+### Network and storage
+
+A manifest may declare two capabilities. Both are part of the reviewed bytes,
+so adding or changing them changes the hash and drops always-allow grants.
+
+```json
+"permissions": {"network": ["api.example.com", "*.example.org", "feed.example.net:8443"], "storage": true}
+```
+
+- **Network.** The list holds lowercase domain names, optionally with a
+  leading `*.` (subdomains only) or a `:port`. Without a port, 443 and 80 are
+  allowed. IP literals, `localhost` and single-label names are rejected, and
+  there are at most 16 hosts. For each call HCB starts a proxy on
+  `127.0.0.1` (`internal/extension/egress.go`). The macOS sandbox lets the tool
+  connect only to that port, and `HTTPS_PROXY`/`HTTP_PROXY` (both cases) point
+  at it, as does `NODE_USE_ENV_PROXY=1` for Node. The proxy forwards
+  `CONNECT` (HTTPS, never decrypted) and plain HTTP only to declared hosts. It
+  refuses any name that resolves to a loopback, private, link-local, CGNAT or
+  multicast address, and it dials the address it checked. Refused requests
+  are listed in the failure message.
+- **TLS on macOS.** Network tools may read `/private/etc/ssl` and a daily
+  export of the system and admin-added root certificates
+  (`~/Library/Caches/hot-cross-buns/extension-tls/roots.pem`). The export is
+  passed as `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` and
+  `CURL_CA_BUNDLE`. The sandbox also allows the one Mach lookup
+  `com.apple.TrustEvaluationAgent`. Without it, Apple's LibreSSL (system
+  Python, curl) fails certificate checks for roots newer than its bundle. This
+  showed up live as `CERTIFICATE_VERIFY_FAILED` on example.com.
+- **Storage.** An installed extension gets
+  `<data>/hot-cross-buns/extensions/.data/<id>`, passed as
+  `HCB_EXTENSION_DATA` and `data_dir`. It is the only writable place besides
+  the per-call temp folder. A call that leaves it above 64 MiB fails with kind
+  `storage_full`. Rollback keeps the data, and remove deletes it. Example calls
+  before install write to a throwaway folder in the staging area, so they
+  leave nothing behind. Project extensions cannot declare storage.
+
+The install card shows Network and Storage, and each per-call card states the
+access. In chat the model sets them with `network` and `storage` on
+`extension_setup`. An update that changes access shows the previous access
+too.
 
 ### Debugging failures
 
@@ -261,8 +306,9 @@ recent failures. An extension's page shows:
 - its instructions;
 - its recent failures.
 
-Its actions are Enable or Disable, Stop always allowing a tool, Roll back to
-the previous version, Clear failure history and Remove. Every action carries
+It also shows the access (hosts, and storage in use out of 64 MiB). Its
+actions are Enable or Disable, Stop always allowing a tool, Roll back to the
+previous version, Delete stored data, Clear failure history and Remove. Every action carries
 the bundle hash the page was showing. If the extension changed in the
 meantime, the action is refused and the user is asked to open it again.
 
@@ -270,13 +316,19 @@ meantime, the action is refused and the user is asked to open it again.
 
 - The onboarding conversation (`desktop.introduction` not finished) is a
   separate path and does not see extension tools.
-- Tools cannot use the network or keep their own data between calls.
+- Network access works on macOS only. On Linux the bubblewrap sandbox puts
+  the tool in its own network namespace, which cannot reach the proxy, so a
+  network tool fails with a clear error.
+- Raw sockets, direct DNS and clients that ignore proxy variables cannot reach
+  the network.
+- The proxy checks host names, not URLs or methods: a declared host is fully
+  reachable over HTTPS.
 - The sandbox resolves real paths. Tests that place the data directory under a
   symlinked temp path (macOS `/var` → `/private/var`) must use
   `filepath.EvalSymlinks` first. The default `~/.local/share` location is not
   affected.
-- Scripts should use only the standard library, because there is no network
-  access for installing packages.
+- Scripts should use only the standard library, because packages cannot be
+  installed into the sandbox.
 
 Live check (isolated profile, `codex-cli/gpt-6-luna`, synthetic data):
 
@@ -312,3 +364,22 @@ profile):
 3. After approval, the example failed with the Python traceback ending in
    `nodename nor servname`. Nothing was installed. The model reported that
    the tool cannot work without network access.
+
+Live check of network and storage (9 December 2026, fresh isolated profile,
+Pi `openai-codex/gpt-5.6-luna`):
+
+1. Asked for `page-title` (a `title` tool for example.com that appends to
+   `history.txt`, and a `history` tool), the model declared `network:
+   ["example.com"]` and `storage: true`. The card showed "Network ·
+   example.com" and "Storage · A private data folder kept between calls".
+2. The first attempt failed its example with `CERTIFICATE_VERIFY_FAILED`. That
+   led to the trust-agent and root-export fix above. After it, the example
+   fetched the real example.com and the extension installed.
+3. `title` on https://example.com/ returned "Example Domain". The per-call card
+   said "network access to example.com only and a private data folder". The
+   model's own script refused www.iana.org. Separately, a sandboxed Python
+   request to www.iana.org got `Tunnel connection failed: 403 Forbidden` from
+   the proxy. Python, Node `fetch` and `/usr/bin/curl` all reached example.com.
+4. Settings → Extensions showed "Network: example.com only" and "Storage:
+   private data folder, 21 bytes of 64 MiB used". That is the one stored URL,
+   so the example call's write had not leaked into the installed data.

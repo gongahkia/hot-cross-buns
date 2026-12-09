@@ -90,6 +90,11 @@ func extensionControl(ctx context.Context, stateDir, action string, args []strin
 				return workapp.ControlScreen{}, err
 			}
 			notice = "Failure history cleared."
+		case "clear-data":
+			if err := store.ClearData(id); err != nil {
+				return workapp.ControlScreen{}, err
+			}
+			notice = "Stored data deleted."
 		case "remove":
 			if err := access.RevokeExtension(id); err != nil {
 				return workapp.ControlScreen{}, err
@@ -150,7 +155,7 @@ func extensionList(store extension.Store, access extensionaccess.Store, settings
 	}
 	enabled := extensionEnabled(settings.Extensions)
 	screen := workapp.ControlScreen{Panel: uisnapshot.Panel{Kind: "extensions", Title: "Extensions", Subtitle: "Instructions and small tools you added to Hot Cross Buns.",
-		Blocks: []uisnapshot.Block{{Lines: []string{"Ask in chat to create or change an extension; you review the exact code first. Tools run sandboxed without network access or file writes. Scheduled tasks use only tools you always allowed."}}}}}
+		Blocks: []uisnapshot.Block{{Lines: []string{"Ask in chat to create or change an extension; you review the exact code first. Tools run sandboxed: they reach only the hosts an extension declares and keep files only in its own data folder. Scheduled tasks use only tools you always allowed."}}}}}
 	if len(installed) == 0 {
 		screen.Panel.Blocks = append(screen.Panel.Blocks, uisnapshot.Block{Lines: []string{"No extensions yet. Try asking: “make yourself an extension that counts words in text”."}})
 	}
@@ -248,6 +253,23 @@ func extensionDetail(store extension.Store, access extensionaccess.Store, settin
 		actions = append(actions, workapp.ControlAction{Label: "Roll back to previous version", Action: "rollback", Args: append(append([]string{}, pin...), previous.Hash), Review: true,
 			Description: fmt.Sprintf("Replace version %s with the kept version %s. Rolling back again restores this one. Always-allowed tools ask again.", shortHash(item.Hash), shortHash(previous.Hash))})
 	}
+	permissions := item.Manifest.Permissions
+	if len(item.Manifest.Tools) > 0 {
+		network := "Network: none"
+		if len(permissions.Network) > 0 {
+			network = "Network: " + strings.Join(permissions.Network, ", ") + " only"
+		}
+		storage := "Storage: none"
+		if permissions.Storage {
+			size, _ := extension.DirectorySize(store.DataPath(id))
+			storage = fmt.Sprintf("Storage: private data folder, %s of %d MiB used", byteSize(size), extension.MaximumStorageBytes>>20)
+			if size > 0 {
+				actions = append(actions, workapp.ControlAction{Label: "Delete stored data", Action: "clear-data", Args: pin, Review: true,
+					Description: "Delete everything this extension saved in its data folder. Its files and settings stay."})
+			}
+		}
+		blocks = append(blocks, uisnapshot.Block{Title: "Access", Lines: []string{network, storage, "Changing access means sending a new version for review."}})
+	}
 	blocks = append(blocks, uisnapshot.Block{Title: "Version", Lines: version})
 	if instructions, err := extensionInstructions(item); err == nil && instructions != "" {
 		blocks = append(blocks, uisnapshot.Block{Title: "Instructions", Lines: strings.Split(instructions, "\n"), Collapsible: true})
@@ -286,6 +308,16 @@ func extensionDetail(store extension.Store, access extensionaccess.Store, settin
 
 func extensionInstructions(item extension.Installed) (string, error) {
 	return extension.NewSet(item).Instructions()
+}
+
+func byteSize(size int64) string {
+	switch {
+	case size >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(size)/(1<<20))
+	case size >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(size)/(1<<10))
+	}
+	return fmt.Sprintf("%d bytes", size)
 }
 
 func shortHash(hash string) string {

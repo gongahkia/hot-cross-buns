@@ -62,6 +62,9 @@ func approvalMessage(interaction workrun.Interaction) message {
 			Arguments json.RawMessage
 			Expect    string
 		}
+		Network    []string
+		Storage    bool
+		FromAccess string `json:"from_access"`
 	}
 	if interaction.Kind == "app_change" && json.Unmarshal(preview, &extensionSetup) == nil && extensionSetup.Setting == "extension_setup" {
 		titles := map[string]string{"create": "Install extension", "update": "Update extension", "rollback": "Roll back extension", "enable": "Enable extension", "disable": "Disable extension", "remove": "Remove extension"}
@@ -74,6 +77,19 @@ func approvalMessage(interaction workrun.Interaction) message {
 		}
 		if len(extensionSetup.Tools) > 0 {
 			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Tools", Value: strings.Join(extensionSetup.Tools, ", ")})
+		}
+		if len(extensionSetup.Tools) > 0 {
+			network, storage := "None", "None"
+			if len(extensionSetup.Network) > 0 {
+				network = strings.Join(extensionSetup.Network, ", ")
+			}
+			if extensionSetup.Storage {
+				storage = "A private data folder kept between calls"
+			}
+			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Network", Value: network}, uisnapshot.Field{Label: "Storage", Value: storage})
+		}
+		if extensionSetup.FromAccess != "" {
+			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Access before", Value: extensionSetup.FromAccess})
 		}
 		if extensionSetup.Hash != "" {
 			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Bundle SHA-256", Value: extensionSetup.Hash})

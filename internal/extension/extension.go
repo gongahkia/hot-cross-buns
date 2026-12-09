@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -54,6 +55,7 @@ type Manifest struct {
 	Commands    []CommandManifest `json:"commands,omitempty"`
 	UI          []UIManifest      `json:"ui,omitempty"`
 	Tools       []ToolManifest    `json:"tools,omitempty"`
+	Permissions Permissions       `json:"permissions,omitempty"`
 }
 
 // CommandManifest exposes a prompt template through the TUI command palette.
@@ -263,9 +265,10 @@ func (t SidecarTool) Execute(ctx context.Context, arguments json.RawMessage) (ag
 		Arguments  json.RawMessage `json:"arguments"`
 		Repository string          `json:"repository"`
 		Worktree   string          `json:"worktree"`
+		DataDir    string          `json:"data_dir,omitempty"`
 	}{
 		Version: 1, Method: "tool", Extension: t.installed.Manifest.ID, Tool: t.specification.Name,
-		Arguments: arguments, Repository: t.root.Path(), Worktree: t.root.Path(),
+		Arguments: arguments, Repository: t.root.Path(), Worktree: t.root.Path(), DataDir: t.dataDirForRequest(),
 	})
 	if err != nil {
 		return agent.ToolResult{}, fmt.Errorf("encode extension request: %w", err)
@@ -275,6 +278,52 @@ func (t SidecarTool) Execute(ctx context.Context, arguments json.RawMessage) (ag
 	output := &boundedBuffer{limit: maxToolOutputBytes}
 	policy := t.policy.Sandbox.Normalize()
 	policy.ReadOnlyRoots = append(policy.ReadOnlyRoots, t.installed.Root)
+	permissions := t.installed.Manifest.Permissions
+	var proxy *egressProxy
+	if len(permissions.Network) > 0 {
+		proxy, err = startEgressProxy(permissions.Network)
+		if err != nil {
+			return agent.ToolResult{}, err
+		}
+		defer proxy.Close()
+		policy.ProxyPort = proxy.Port()
+		// Python urllib and curl read the lowercase names, other clients the
+		// uppercase ones; Node's fetch uses them when NODE_USE_ENV_PROXY is set.
+		for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"} {
+			policy.Values = append(policy.Values, name+"="+proxy.URL())
+		}
+		policy.Values = append(policy.Values, "NODE_USE_ENV_PROXY=1")
+		// TLS clients read the system certificate bundle and OpenSSL config.
+		for _, directory := range []string{"/private/etc/ssl", "/etc/ssl"} {
+			if resolved, err := filepath.EvalSymlinks(directory); err == nil && !slices.Contains(policy.ReadOnlyRoots, resolved) {
+				policy.ReadOnlyRoots = append(policy.ReadOnlyRoots, resolved)
+			}
+		}
+		roots, err := systemRootsFile()
+		if err != nil {
+			return agent.ToolResult{}, err
+		}
+		if roots != "" {
+			policy.ReadOnlyRoots = append(policy.ReadOnlyRoots, filepath.Dir(roots))
+			for _, name := range []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"} {
+				policy.Values = append(policy.Values, name+"="+roots)
+			}
+		}
+	}
+	dataDir, storage := t.installed.DataDir()
+	if permissions.Storage && !storage {
+		return agent.ToolResult{}, fmt.Errorf("extension %q declares storage, which only installed extensions have", t.installed.Manifest.ID)
+	}
+	if storage {
+		if err := os.MkdirAll(dataDir, 0o700); err != nil {
+			return agent.ToolResult{}, fmt.Errorf("create extension data folder: %w", err)
+		}
+		if dataDir, err = filepath.EvalSymlinks(dataDir); err != nil {
+			return agent.ToolResult{}, err
+		}
+		policy.WritableRoots = append(policy.WritableRoots, dataDir)
+		policy.Values = append(policy.Values, "HCB_EXTENSION_DATA="+dataDir)
+	}
 	if err := policy.Validate(); err != nil {
 		return agent.ToolResult{}, fmt.Errorf("validate extension sandbox policy: %w", err)
 	}
@@ -295,10 +344,21 @@ func (t SidecarTool) Execute(ctx context.Context, arguments json.RawMessage) (ag
 	command.Stdout = output
 	command.Stderr = diagnostics
 	failure := func(kind, detail string) error {
-		return &ToolFailure{Extension: t.installed.Manifest.ID, Tool: t.specification.Name, Kind: kind, Detail: detail,
-			Stderr: tailLines(withoutShimNoise(diagnostics.String()), 20, 2000), Stdout: headText(output.String(), 600), Timeout: timeout}
+		value := &ToolFailure{Extension: t.installed.Manifest.ID, Tool: t.specification.Name, Kind: kind, Detail: detail,
+			Stderr: tailLines(withoutShimNoise(diagnostics.String()), 20, 2000), Stdout: headText(output.String(), 600), Timeout: timeout,
+			Network: permissions.Network, Storage: storage}
+		if proxy != nil {
+			value.Blocked = proxy.Blocked()
+		}
+		return value
 	}
-	if err := command.Run(); err != nil {
+	runErr := command.Run()
+	if storage {
+		if size, err := DirectorySize(dataDir); err == nil && size > MaximumStorageBytes {
+			return agent.ToolResult{}, failure("storage_full", fmt.Sprintf("data folder holds %d MiB; the limit is %d MiB", size>>20, MaximumStorageBytes>>20))
+		}
+	}
+	if err := runErr; err != nil {
 		if errors.Is(runContext.Err(), context.DeadlineExceeded) {
 			return agent.ToolResult{}, failure("timeout", "")
 		}
@@ -704,11 +764,22 @@ func (r Resolver) LoadInstalled() (Set, error) {
 	return Set{extensions: loaded}, nil
 }
 
+func (t SidecarTool) dataDirForRequest() string {
+	if dir, ok := t.installed.DataDir(); ok {
+		if canonical, err := filepath.EvalSymlinks(dir); err == nil {
+			return canonical
+		}
+		return dir
+	}
+	return ""
+}
+
 // OwnedTool pairs a sidecar tool with the extension that declares it.
 type OwnedTool struct {
-	Extension string
-	Hash      string
-	Tool      agent.Tool
+	Extension   string
+	Hash        string
+	Permissions Permissions
+	Tool        agent.Tool
 }
 
 // OwnedTools is Tools with each tool's declaring extension.
@@ -716,7 +787,7 @@ func (s Set) OwnedTools(root workspace.Root, policy ToolPolicy) []OwnedTool {
 	var result []OwnedTool
 	for _, installed := range s.extensions {
 		for _, specification := range installed.Manifest.Tools {
-			result = append(result, OwnedTool{Extension: installed.Manifest.ID, Hash: installed.Hash, Tool: SidecarTool{installed: installed, specification: specification, root: root, policy: policy}})
+			result = append(result, OwnedTool{Extension: installed.Manifest.ID, Hash: installed.Hash, Permissions: installed.Manifest.Permissions, Tool: SidecarTool{installed: installed, specification: specification, root: root, policy: policy}})
 		}
 	}
 	return result
@@ -732,6 +803,11 @@ type ToolFailure struct {
 	Stderr  string
 	Stdout  string
 	Timeout time.Duration
+	// Network and Storage are the extension's declared permissions; Blocked
+	// lists network requests the proxy refused during the call.
+	Network []string
+	Storage bool
+	Blocked []string
 }
 
 func (f *ToolFailure) Error() string {
@@ -744,8 +820,13 @@ func (f *ToolFailure) Error() string {
 		b.WriteString("failed (" + f.Detail + ")")
 	case "bad_response":
 		b.WriteString("returned an invalid response (" + f.Detail + ")")
+	case "storage_full":
+		b.WriteString("filled its data folder (" + f.Detail + ")")
 	default:
 		b.WriteString("returned too much output (" + f.Detail + ")")
+	}
+	if len(f.Blocked) > 0 {
+		b.WriteString("\nrefused network requests: " + strings.Join(f.Blocked, ", "))
 	}
 	if f.Stderr != "" {
 		b.WriteString("\nstderr:\n" + f.Stderr)
@@ -770,17 +851,34 @@ func (f *ToolFailure) Hint() string {
 		}
 	}
 	lower := strings.ToLower(strings.Join(meaningful, "\n"))
+	allowed := "no hosts"
+	if len(f.Network) > 0 {
+		allowed = strings.Join(f.Network, ", ")
+	}
+	networkError := strings.Contains(lower, "nodename nor servname") || strings.Contains(lower, "name or service not known") || strings.Contains(lower, "network is unreachable") || strings.Contains(lower, "urlopen error") || strings.Contains(lower, "403 forbidden") || strings.Contains(lower, "tunnel connection failed") || strings.Contains(lower, "econnrefused") || strings.Contains(lower, "fetch failed")
 	switch {
+	case len(f.Blocked) > 0:
+		return "this extension may reach only " + allowed + "; add the hosts it needs to network and send the extension for review again (addresses on this computer or a private network are never allowed)"
+	case f.Kind == "storage_full":
+		return "delete files the extension no longer needs from HCB_EXTENSION_DATA, or clear its data in Settings → Extensions"
+	case f.Kind == "timeout" && len(f.Network) == 0:
+		return "the script ran too long; this extension declares no network hosts, so a network call waits until the timeout"
 	case f.Kind == "timeout":
-		return "the script ran too long; it runs without network access, so a network call waits until the timeout"
+		return "the script ran too long; slow network requests count toward the timeout, so raise timeout_seconds or request less"
 	case f.Kind == "bad_response":
 		return `print exactly one JSON object such as {"content": "..."} on stdout, and write any logging to stderr`
 	case strings.Contains(lower, "modulenotfounderror") || strings.Contains(lower, "cannot find module") || strings.Contains(lower, "no module named"):
 		return "only the language's standard library is available; packages cannot be installed"
+	case strings.Contains(lower, "certificate verify failed") || strings.Contains(lower, "unable to get local issuer") || strings.Contains(lower, "self signed certificate") || strings.Contains(lower, "unable_to_get_issuer_cert"):
+		return "the server's TLS certificate was not trusted; the system's root certificates are in the file named by SSL_CERT_FILE, so load that file explicitly if the client ignores the variable, and never turn verification off"
+	case networkError && len(f.Network) == 0:
+		return "this extension declares no network hosts; add the hosts it needs to network and send it for review again"
+	case networkError:
+		return "connect through the proxy in HTTPS_PROXY (Python urllib, curl and Node fetch use it automatically); raw sockets and direct DNS lookups are blocked"
+	case (strings.Contains(lower, "operation not permitted") || strings.Contains(lower, "permission denied") || strings.Contains(lower, "read-only file system")) && f.Storage:
+		return "writes are allowed only in HCB_EXTENSION_DATA and the temporary directory"
 	case strings.Contains(lower, "operation not permitted") || strings.Contains(lower, "permission denied") || strings.Contains(lower, "read-only file system"):
-		return "the sandbox blocks file writes outside its temporary directory"
-	case strings.Contains(lower, "nodename nor servname") || strings.Contains(lower, "name or service not known") || strings.Contains(lower, "network is unreachable") || strings.Contains(lower, "urlopen error"):
-		return "the sandbox has no network access"
+		return "the sandbox blocks file writes outside its temporary directory; declare storage to keep files between calls"
 	}
 	return ""
 }

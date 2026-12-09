@@ -442,7 +442,7 @@ func (s Store) Remove(id string) error {
 	if err := os.RemoveAll(s.previousPath(id)); err != nil {
 		return fmt.Errorf("remove previous version of extension %q: %w", id, err)
 	}
-	return nil
+	return s.ClearData(id)
 }
 
 // previousPath holds the one bundle a replacement displaced. Dot-prefixed
@@ -623,6 +623,9 @@ func validateManifest(manifest Manifest) error {
 			return fmt.Errorf("extension UI contribution %q is declared more than once", item.ID)
 		}
 		uiIDs[item.ID] = struct{}{}
+	}
+	if err := validatePermissions(manifest.Permissions); err != nil {
+		return err
 	}
 	tools := make(map[string]struct{}, len(manifest.Tools))
 	for _, tool := range manifest.Tools {

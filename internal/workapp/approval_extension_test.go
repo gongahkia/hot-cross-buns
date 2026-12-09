@@ -11,10 +11,18 @@ import (
 func TestExtensionReviewsShowExactFilesAndCallArguments(t *testing.T) {
 	preview := map[string]any{"setting": "extension_setup", "action": "create", "id": "demo", "name": "Demo", "bundle_sha256": "abc", "tools": []string{"extension_demo_echo"},
 		"files": []map[string]string{{"path": "tools/echo.py", "content": "#!/usr/bin/env python3\nprint('```')\n"}}, "effect": "Install these exact files.",
-		"checks": []map[string]any{{"tool": "echo", "arguments": map[string]any{"x": 1}, "expect": "1"}}}
+		"checks":  []map[string]any{{"tool": "echo", "arguments": map[string]any{"x": 1}, "expect": "1"}},
+		"network": []string{"api.example.com"}, "storage": true}
 	result := approvalMessage(workrun.Interaction{ID: 1, Kind: "app_change", Preview: preview}).result
 	if result.Title != "Install extension: demo" || result.Preview != nil || len(result.Sections) != 2 || result.Sections[1].Lines[0] != `echo {"x":1} → expects “1”` {
 		t.Fatalf("result=%+v", result)
+	}
+	fields := map[string]string{}
+	for _, field := range result.Fields {
+		fields[field.Label] = field.Value
+	}
+	if fields["Network"] != "api.example.com" || !strings.Contains(fields["Storage"], "private data folder") {
+		t.Fatalf("access not shown: %+v", result.Fields)
 	}
 	code := result.Sections[0].Markdown
 	if !strings.HasPrefix(code, "````python\n#!/usr/bin/env python3\nprint('```')\n````") {
