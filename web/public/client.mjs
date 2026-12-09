@@ -698,7 +698,7 @@ async function navigate(route) {
       // through its private HTTPS address rather than the loopback one.
       reactionMode, setReactionMode, ...(location.hostname === '127.0.0.1' ? {
         backgroundService: body => call({ op: 'background-service', ...body }), desktopNotifications: body => call({ op: 'desktop-notifications', ...body }),
-        phoneAccess: body => call({ op: 'phone-access', ...body }) } : {}),
+        phoneAccess: body => call({ op: 'phone-access', ...body }) } : { phoneNotifications: true }),
       navigate: route => void execute(() => navigate(route)), backend: route => void execute(() => route === '/recovery' ? showTaskDetails() : backendRoute(route)) }));
     return;
   }

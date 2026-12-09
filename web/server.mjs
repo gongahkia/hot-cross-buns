@@ -30,6 +30,7 @@ import * as backgroundService from './service.mjs';
 import { helper } from '../app-host/src/native.mjs';
 import { MAX_AUDIO_BYTES } from "../app-host/src/voice.mjs";
 import { phoneAccess, pairableOrigin } from './phone.mjs';
+import { sendPush, validSubscription, vapidKeys } from './push.mjs';
 import { announceReview, desktopNotify, notificationProfile, openNotification, registerNotificationHost, retainedUpdate } from './notifications.mjs';
 
 import brandCatalog from "../internal/branding/catalog.json" with { type: "json" };
@@ -59,6 +60,10 @@ const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/pair", ["pair.html", "text/html; charset=utf-8"]],
   ["/pair.mjs", ["pair.mjs", "text/javascript; charset=utf-8"]],
+  ["/sw.js", ["sw.js", "text/javascript; charset=utf-8"]],
+  ["/manifest.webmanifest", ["manifest.webmanifest", "application/manifest+json"]],
+  ["/icon-192.png", ["icon-192.png", "image/png"]],
+  ["/icon-512.png", ["icon-512.png", "image/png"]],
   ["/style.css", ["style.css", "text/css; charset=utf-8"]],
   ["/client.mjs", ["client.mjs", "text/javascript; charset=utf-8"]],
   ["/chats.mjs", ["chats.mjs", "text/javascript; charset=utf-8"]],
@@ -825,6 +830,18 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
   // Native notifications. The macOS helper app opens the exact review when
   // clicked; elsewhere options.desktopNotify (web/main.mjs) shows a plain
   // system notification. Tests inject neither, so they never notify.
+  let pushKeyPromise;
+  const pushKeys = () => (pushKeyPromise ??= vapidKeys(options.userData));
+  function notifyPhones(message) {
+    const send = options.sendPush ?? sendPush;
+    phone.pushTargets().then(async targets => {
+      if (!targets.length) return;
+      const keys = await pushKeys();
+      for (const target of targets) {
+        if (await send(target.subscription, message, keys) === 'gone') await phone.setPush(target.id, null).catch(() => {});
+      }
+    }).catch(error => console.error('Could not notify paired phones: ' + error.message));
+  }
   function broadcast() {
     if (!closing) {
       for (const owner of host.sessions.workers) {
@@ -833,12 +850,14 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
         const wasRunning = runningOwners.has(owner), running = !!owner.state.running;
         if (running) runningOwners.add(owner); else runningOwners.delete(owner);
         // A task that ends while no window is open would otherwise go unnoticed.
-        if (wasRunning && !running && !streams.size && options.desktopNotify) {
-          options.desktopNotify(owner.state.title || 'Task finished', 'Your task finished. Open Hot Cross Buns to see the result.');
+        if (wasRunning && !running) {
+          if (!streams.size && options.desktopNotify) options.desktopNotify(owner.state.title || 'Task finished', 'Your task finished. Open Hot Cross Buns to see the result.');
+          notifyPhones({ title: owner.state.title || 'Task finished', body: 'Your task finished. Open Hot Cross Buns to see the result.', tag: 'finished:' + conversation });
         }
         const review = reviewFor(owner.state, 'conversation:' + conversation);
         if (!review || announcedReviews.get(owner) === review.id) continue;
         announcedReviews.set(owner, review.id);
+        notifyPhones({ title: 'Action needs review', body: (review.result?.title || 'Review the proposed action') + '.', tag: 'review:' + conversation });
         if (notificationRegistration) announceReview(options.notifications.executable, notificationRegistration, conversation, review.id);
         else if (options.desktopNotify) options.desktopNotify('Action needs review', 'Open Hot Cross Buns to review the proposed action.');
       }
@@ -860,7 +879,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     const device = await phone.authorize(req.headers.cookie);
     if (device) return { device, origin: device.origin };
     const path = new URL(req.url, 'http://phone.invalid').pathname;
-    if (req.method === 'GET' && ['/pair', '/pair.mjs', '/style.css'].includes(path)) return { origin: '' };
+    if (req.method === 'GET' && ['/pair', '/pair.mjs', '/style.css', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'].includes(path)) return { origin: '' };
     if (req.method === 'POST' && path === '/api/pair') {
       const from = req.headers.origin;
       if (req.headers['content-type'] !== 'application/json' || req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin' || !pairableOrigin(from)) {
@@ -902,6 +921,16 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       }
       const url = new URL(req.url, origin);
       if (remote && (url.pathname === '/api/notification-profile' || url.pathname.startsWith('/events/'))) throw new RequestError(404, "This page does not exist.");
+      if (remote && url.pathname === '/api/push' && (req.method === 'GET' || req.method === 'POST')) {
+        if (req.method === 'GET') return json(res, 200, { key: (await pushKeys()).publicKey });
+        if (req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') throw new RequestError(403, "Use this app from its paired page.");
+        let body;
+        try { body = JSON.parse(await readBody(req, 4096)); } catch { throw new RequestError(400, "Invalid notification subscription."); }
+        if (body?.subscription !== null && !validSubscription(body?.subscription)) throw new RequestError(400, "This browser's notification service is not supported.");
+        const device = (await phone.authorize(req.headers.cookie)).id;
+        await phone.setPush(device, body.subscription && { endpoint: body.subscription.endpoint, keys: { p256dh: body.subscription.keys.p256dh, auth: body.subscription.keys.auth } });
+        return json(res, 200, { notifications: body.subscription !== null });
+      }
       if (req.method === 'GET' && req.url === '/api/notification-profile') return json(res, 200, { profile });
       const eventPath = /^\/events\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,95})$/.exec(url.pathname);
       if (req.method === 'POST' && eventPath) {

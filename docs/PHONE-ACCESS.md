@@ -53,6 +53,31 @@ on **Run in the background** (see [BACKGROUND-SERVICE.md](BACKGROUND-SERVICE.md)
 Any other HTTPS reverse proxy that only your devices can reach works the same
 way; point it at `http://127.0.0.1:4318`.
 
+## Notifications on the phone
+
+Once paired, the phone can turn on **Settings → This device → Notifications on
+this phone**. It then gets a notification when a task finishes or an action
+needs review. On iPhone this works only from the Home Screen app (iOS 16.4 or
+later).
+
+- **How it is sent:** standard Web Push (`web/push.mjs`). The laptop encrypts
+  each message for the phone (RFC 8291) and signs it with its own VAPID key
+  (RFC 8292). The key is kept in `<web user data>/phone-push-key.json`. The
+  browser's push service (Apple, Google, Mozilla or Microsoft) only relays the
+  ciphertext.
+- **Endpoints:** only those push services' HTTPS endpoints are accepted, so a
+  paired device cannot make the laptop post anywhere else. An expired
+  subscription is dropped.
+- **When it is quiet:** the service worker (`web/public/sw.js`) shows nothing
+  while the app is open and focused on the phone.
+- **Settings it follows:** the laptop's own Notifications setting. Turning
+  phone access off stops all pushes.
+- **Known gap:** results of scheduled jobs run by the background supervisor do
+  not push yet. They still raise a laptop notification.
+
+The app also has a web manifest and icons, so it can be added to the Home
+Screen and opens without browser chrome.
+
 ## Relation to `companion/`
 
 `companion/` is the older, separately started server with bearer tokens and
@@ -66,7 +91,10 @@ removed once nobody needs the tmux path.
 
 ## Testing
 
-`web/tests/phone-access.test.mjs` covers code expiry, lockout and single use,
+`web/tests/push.test.mjs` decrypts a pushed message the way a browser would
+and verifies the VAPID signature. The work-journeys test "a paired phone that
+turned on notifications hears when a task finishes" covers subscription and
+delivery. `web/tests/phone-access.test.mjs` covers code expiry, lockout and single use,
 cookie checks, cross-site rejection, the laptop-only actions, removal and
 switching off. It runs against the fixture profile with `phonePort: 0`. A real
 Tailscale run needs Tailscale installed and was not part of automated testing.

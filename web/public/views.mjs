@@ -89,7 +89,7 @@ export function phonePanel(request) {
     }
     for (const device of value.devices) {
       const item = element('li');
-      const seen = device.seen ? ' · last used ' + new Date(device.seen).toLocaleDateString() : '';
+      const seen = (device.seen ? ' · last used ' + new Date(device.seen).toLocaleDateString() : '') + (device.notifications ? ' · notifications on' : '');
       const remove = element('button', 'Remove', 'quiet');
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove ' + device.name);
@@ -103,7 +103,46 @@ export function phonePanel(request) {
   return box;
 }
 
-export function settingsView({ state = {}, scheduled = {}, navigate, backend, reactionMode = 'subtle', setReactionMode, backgroundService, desktopNotifications, phoneAccess }) {
+// Push notifications on a paired phone. iOS shows them only for an app added
+// to the Home Screen.
+export function phoneNotificationsPanel({ serviceWorker = globalThis.navigator?.serviceWorker, fetcher = globalThis.fetch } = {}) {
+  const box = element('section', undefined, 'phone-notifications');
+  const label = element('label');
+  const input = element('input'); input.type = 'checkbox'; input.disabled = true;
+  label.append(input, element('span', ' Notifications on this phone'));
+  const hint = element('p', 'Checking…', 'hint');
+  box.append(label, hint);
+  const supported = !!serviceWorker && 'PushManager' in globalThis && 'Notification' in globalThis;
+  const save = subscription => fetcher('/api/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription }) })
+    .then(async response => { if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Could not save notifications.'); });
+  const show = (on, text) => { input.checked = on; input.disabled = !supported; hint.textContent = text; };
+  if (!supported) { show(false, 'This browser cannot show notifications. On iPhone, add Hot Cross Buns to the Home Screen (Share → Add to Home Screen) and open it from there.'); return box; }
+  const ready = serviceWorker.register('/sw.js').then(() => serviceWorker.ready);
+  const offText = 'Off. Turn on to hear about finished tasks and reviews while the app is closed.';
+  ready.then(registration => registration.pushManager.getSubscription())
+    .then(existing => show(!!existing, existing ? 'On. Tasks that finish and actions that need review appear on this phone.' : offText),
+      error => show(false, error.message));
+  input.addEventListener('change', async () => {
+    input.disabled = true;
+    try {
+      const registration = await ready;
+      if (input.checked) {
+        if (await Notification.requestPermission() !== 'granted') throw new Error('Notifications are blocked for this app in your phone settings.');
+        const { key } = await (await fetcher('/api/push')).json();
+        const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+        await save(subscription.toJSON());
+        show(true, 'On. Tasks that finish and actions that need review appear on this phone.');
+      } else {
+        await (await registration.pushManager.getSubscription())?.unsubscribe();
+        await save(null);
+        show(false, offText);
+      }
+    } catch (error) { show(!input.checked, error.message); }
+  });
+  return box;
+}
+
+export function settingsView({ state = {}, scheduled = {}, navigate, backend, reactionMode = 'subtle', setReactionMode, backgroundService, desktopNotifications, phoneAccess, phoneNotifications }) {
   const root = element('section', undefined, 'settings-view');
   root.append(element('p', 'Your assistant, models, and local data.', 'hint'));
   const status = element('dl', undefined, 'view-facts');
@@ -135,6 +174,7 @@ export function settingsView({ state = {}, scheduled = {}, navigate, backend, re
     if (name === 'This device' && backgroundService) root.append(backgroundToggle(backgroundService));
     if (name === 'This device' && desktopNotifications) root.append(notificationToggle(desktopNotifications));
     if (name === 'This device' && phoneAccess) root.append(phonePanel(phoneAccess));
+    if (name === 'This device' && phoneNotifications) root.append(phoneNotificationsPanel());
     for (const item of links) root.append(action(...item));
   }
   if (setReactionMode) {

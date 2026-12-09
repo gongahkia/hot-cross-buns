@@ -896,3 +896,37 @@ test('a task that finishes with no window open sends a native notification', {ti
     await app.close();
   }
 });
+
+test('a paired phone that turned on notifications hears when a task finishes', {timeout:60000}, async () => {
+  const pushed = [];
+  let resolvePush;
+  const delivered = new Promise(resolve => { resolvePush = resolve; });
+  const app = await workJourneyFixture({settings:{notifications:{desktop:true}}, sendPush: async (subscription, message) => { pushed.push({subscription, message}); resolvePush(); return 'sent'; }});
+  let live;
+  try {
+    const local = body => fetch(app.url + '/api/action', {method:'POST', headers:{'Content-Type':'application/json', Origin:app.url}, body:JSON.stringify({op:'phone-access', ...body})}).then(r => r.json());
+    await local({action:'on'});
+    const {pairing} = await local({action:'pair'});
+    const phone = app.phoneUrl;
+    const paired = await fetch(phone + '/api/pair', {method:'POST', headers:{'Content-Type':'application/json', Origin:phone}, body:JSON.stringify({code:pairing.code})});
+    const cookie = paired.headers.get('set-cookie').split(';')[0];
+    const key = await (await fetch(phone + '/api/push', {headers:{Cookie:cookie}})).json();
+    assert.match(key.key, /^[A-Za-z0-9_-]{87}$/);
+    const subscribe = subscription => fetch(phone + '/api/push', {method:'POST', headers:{'Content-Type':'application/json', Origin:phone, Cookie:cookie}, body:JSON.stringify({subscription})});
+    assert.equal((await subscribe({endpoint:'https://evil.example/push', keys:{p256dh:'x', auth:'y'}})).status, 400);
+    const p256dh = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 7)]).toString('base64url');
+    const subscription = {endpoint:'https://fcm.googleapis.com/fcm/send/fixture', keys:{p256dh, auth:Buffer.alloc(16, 1).toString('base64url')}};
+    assert.equal((await subscribe(subscription)).status, 200);
+    assert.equal((await local({action:'status'})).devices[0].notifications, true);
+    live = await events(app);
+    const initial = await live.until(s => s.state?.primary,'initial chat');
+    await send(app,initial.context,journeyPrompts.text);
+    await live.until(s => s.state?.running,'task started');
+    await Promise.race([delivered, new Promise((_, reject) => setTimeout(() => reject(new Error('no push')), 40000))]);
+    assert.equal(pushed[0].subscription.endpoint, subscription.endpoint);
+    assert.match(pushed[0].message.body, /finished/);
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});

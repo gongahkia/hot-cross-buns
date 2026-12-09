@@ -57,7 +57,7 @@ export function phoneAccess(userData, { now = () => Date.now() } = {}) {
     await rename(temporary, file);
   }
   const visible = value => ({ enabled: value.enabled, port: value.port,
-    devices: value.devices.map(({ id, name, created, seen }) => ({ id, name, created, seen })),
+    devices: value.devices.map(({ id, name, created, seen, push }) => ({ id, name, created, seen, notifications: !!push })),
     pairing: pairing && pairing.expires > now() ? { code: pairing.code, expires: pairing.expires } : undefined });
 
   return {
@@ -116,6 +116,18 @@ export function phoneAccess(userData, { now = () => Date.now() } = {}) {
       const today = new Date(now()).toISOString().slice(0, 10);
       if (!device.seen?.startsWith(today)) { device.seen = new Date(now()).toISOString(); await save(value); }
       return { id: device.id, name: device.name, origin: device.origin };
+    }),
+    // Web Push subscriptions, one per paired device.
+    setPush: (id, subscription) => locked(async () => {
+      const value = await load();
+      const device = value.devices.find(item => item.id === id);
+      if (!device) throw new Error('This device is no longer paired.');
+      if (subscription) device.push = subscription; else delete device.push;
+      await save(value);
+    }),
+    pushTargets: () => locked(async () => {
+      const value = await load();
+      return value.enabled ? value.devices.filter(device => device.push).map(device => ({ id: device.id, subscription: device.push })) : [];
     }),
     cookie: (token, origin) => `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` + (origin.startsWith('https:') ? '; Secure' : ''),
   };
