@@ -395,6 +395,10 @@ type queuedRun struct {
 	interrupted bool
 	resume      bool
 	autoResume  bool
+	// recovered marks a message restored after the app restarted. The queue
+	// waits for the user while any such message remains; one they sent,
+	// resumed, edited or removed no longer holds it.
+	recovered bool
 }
 
 type pendingBundleAction struct {

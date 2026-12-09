@@ -273,7 +273,7 @@ func (m Model) BridgeState() BridgeState {
 		ChatUpdateResult:    m.chatUpdateResult, ChatUpdates: m.bridgeChatUpdates(), ChatUpdatesIssue: m.chatUpdatesIssue, ChatUpdatesTotal: m.chatUpdatesTotal,
 		Foreground:            !m.background,
 		SessionRequest:        m.sessionRequest,
-		RequestsRecovered:     m.requestsRecovered,
+		RequestsRecovered:     m.recoveryPending(),
 		RequestsIssue:         m.requestsIssue,
 		Desktop:               desktop,
 		UploadResult:          m.bridgeUploadResult,

@@ -504,7 +504,7 @@ func (m Model) updateRunDone(value runDone) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	if value.Error == "" && !wasCancelling && len(m.queue) > 0 && m.config.Run != nil && !m.requestsRecovered && m.requestsIssue == "" && !m.queue[0].interrupted {
+	if value.Error == "" && !wasCancelling && len(m.queue) > 0 && m.config.Run != nil && !m.recoveryPending() && m.requestsIssue == "" && !m.queue[0].interrupted {
 		return m.runQueued(0)
 	}
 	if len(m.queue) > 0 && (value.Error != "" || wasCancelling) {

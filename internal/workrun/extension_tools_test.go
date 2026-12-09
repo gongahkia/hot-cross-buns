@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
@@ -115,5 +117,23 @@ func TestFailedExtensionCallsAreRecordedForSettings(t *testing.T) {
 	failures, err := store.Failures("demo")
 	if err != nil || len(failures) != 1 || failures[0].Error != "script crashed" || failures[0].Arguments != `{"q":1}` || failures[0].Hash != "sha256:x" {
 		t.Fatal(failures, err)
+	}
+}
+
+func TestSameSourceMatchesASymlinkedChatFolder(t *testing.T) {
+	real := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(resolved, link); err != nil {
+		t.Fatal(err)
+	}
+	if !SameSource(link, resolved) || !SameSource(resolved, resolved) {
+		t.Fatal("a symlinked chat folder did not match its resolved checkpoint")
+	}
+	if SameSource(filepath.Join(link, "missing"), resolved) || SameSource(resolved, link) || SameSource("", resolved) {
+		t.Fatal("unrelated, unresolvable or empty sources matched")
 	}
 }

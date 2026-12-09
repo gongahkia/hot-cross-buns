@@ -312,3 +312,45 @@ func TestUnreadableRequestsNeverStartWithAnEmptyQueue(t *testing.T) {
 		t.Fatal("ignored corrupt admission state")
 	}
 }
+
+func TestQueueResumesSendingOnceEveryRestoredMessageIsHandled(t *testing.T) {
+	var prompts []string
+	config, _ := requestConfig(t, func(_, _, text string, _ RunOptions) RunResult {
+		prompts = append(prompts, text)
+		return RunResult{FinalText: "done", WorkID: "work-result", RevisionID: "rev-result"}
+	})
+	m := New(config)
+	conversation := m.conversation
+	next, first := m.SubmitBridgeUploads(BridgeUploadSubmission{RequestID: "first-message", Context: "conversation:" + conversation, Text: "Prepare the report"})
+	m = next.(Model)
+	if first == nil {
+		t.Fatal("first message did not start")
+	}
+	_ = first() // the app closes before the run's completion is recorded
+	config.StartConversationID = conversation
+	restored := New(config)
+	state := restored.BridgeState()
+	if len(state.Queue) != 1 || !state.Queue[0].Interrupted || !state.RequestsRecovered {
+		t.Fatalf("restored queue: %+v", state)
+	}
+	next, retry := restored.ApplyBridgeQueue(BridgeQueueAction{RequestID: "send", ID: state.Queue[0].ID, Action: "run"})
+	restored = next.(Model)
+	if retry == nil || restored.bridgeQueueResult.Error != "" {
+		t.Fatal("could not send the restored message again")
+	}
+	next, _ = restored.SubmitText("Then summarize")
+	restored = next.(Model)
+	if queue := restored.BridgeState().Queue; len(queue) != 1 || queue[0].Text != "Then summarize" || restored.BridgeState().RequestsRecovered {
+		t.Fatalf("new message should wait only for the running task: %+v", restored.BridgeState())
+	}
+	next, following := restored.Update(retry())
+	restored = next.(Model)
+	if following == nil {
+		t.Fatal("the message sent after recovery stayed queued")
+	}
+	next, _ = restored.Update(following())
+	restored = next.(Model)
+	if len(prompts) != 3 || prompts[2] != "Then summarize" || len(restored.queue) != 0 {
+		t.Fatalf("prompts=%q queue=%d", prompts, len(restored.queue))
+	}
+}

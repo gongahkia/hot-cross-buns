@@ -349,7 +349,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 			return Outcome{}, fmt.Errorf("load Work conversation: %w", err)
 		}
 		if request.Resume {
-			if conversation.HeadRevision != savedWork.Parent || conversation.SourcePath != savedWork.Source || conversation.SourceRefreshRequired != savedWork.SourceRefreshRequired {
+			if conversation.HeadRevision != savedWork.Parent || !SameSource(conversation.SourcePath, savedWork.Source) || conversation.SourceRefreshRequired != savedWork.SourceRefreshRequired {
 				return Outcome{}, fmt.Errorf("%w: the original chat revision or source changed", agent.ErrCheckpoint)
 			}
 			request.ParentRevisionID = savedWork.Parent

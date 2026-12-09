@@ -47,6 +47,35 @@ func validRequestIdentity(id string) bool {
 	return err == nil && len(value) == 16 && strings.ToLower(id) == id
 }
 
+// SameSource reports whether a chat's folder is the one a checkpoint saved.
+// Checkpoints store the symlink-resolved path from the source snapshot, while
+// an older chat may store the path as given (macOS /var is /private/var), so
+// a resolvable path that matches after resolution is the same folder. A path
+// that cannot be resolved never matches by resolution; identical paths,
+// including two empty ones, match as before.
+func SameSource(chat, saved string) bool {
+	if chat == saved {
+		return true
+	}
+	if chat == "" || saved == "" {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(chat)
+	return err == nil && resolved == saved
+}
+
+// samePath reports whether two existing paths name the same directory once
+// symlinks are resolved: the state folder may be reached through /var while
+// an opened Work reports /private/var.
+func samePath(a, b string) bool {
+	if a == b {
+		return a != ""
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
 func ReadSavedWork(state, conversation, request string) (SavedWork, agent.RunCheckpoint, error) {
 	var saved SavedWork
 	if state == "" || conversation == "" || !validRequestIdentity(request) {
@@ -104,7 +133,7 @@ func saveWorkBoundary(request Request, work workspace.Work, source snapshot.Mani
 
 func reopenSavedWork(request Request, s SavedWork, source snapshot.Manifest) (workspace.Work, error) {
 	work, err := workspace.OpenWork(s.Workspace)
-	if err != nil || work.ID != request.RunID || work.Source.Path() != source.Materialized || work.Path != s.Workspace ||
+	if err != nil || work.ID != request.RunID || !samePath(work.Source.Path(), source.Materialized) || !samePath(work.Path, s.Workspace) ||
 		work.Output.Path() != filepath.Join(work.Path, "output") || work.Scratch.Path() != filepath.Join(work.Path, "scratch") {
 		return workspace.Work{}, agent.ErrCheckpoint
 	}
@@ -121,7 +150,7 @@ func validateSavedHistory(record workhistory.Record, saved SavedWork, request Re
 	case record.PolicySHA256 != policy || saved.Policy != policy || saved.Scope != request.ResumeScope ||
 		saved.FilePolicyRevision != request.resumeFilePolicy:
 		return fmt.Errorf("%w: the original processing or permissions changed", agent.ErrCheckpoint)
-	case saved.Objective != request.Objective || saved.Source != request.SourcePath || saved.Mode != request.Mode:
+	case saved.Objective != request.Objective || !SameSource(request.SourcePath, saved.Source) || saved.Mode != request.Mode:
 		return fmt.Errorf("%w: the original request changed", agent.ErrCheckpoint)
 	}
 	return nil

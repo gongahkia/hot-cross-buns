@@ -112,6 +112,7 @@ func (m *Model) restoreRequests() {
 		}
 		item := m.restoredRequest(*r, options)
 		item.autoResume = wasRunning && item.resume
+		item.recovered = true
 		m.queue = append(m.queue, item)
 		m.queueSequence = max(m.queueSequence, r.Edit)
 	}
@@ -130,6 +131,20 @@ func (m *Model) restoreRequests() {
 		}
 	}
 	m.requestsRecovered = len(m.queue) > 0
+}
+
+// recoveryPending reports whether a message restored after a restart is still
+// waiting for the user, which pauses automatic sending of the queue.
+func (m Model) recoveryPending() bool {
+	if !m.requestsRecovered {
+		return false
+	}
+	for _, item := range m.queue {
+		if item.recovered {
+			return true
+		}
+	}
+	return false
 }
 
 func (m Model) restoredRequest(r worksession.Request, options RunOptions) queuedRun {

@@ -191,7 +191,7 @@ func workInteractiveConversationForGoal(startConversationID, goalID string) erro
 		ReviewRequestAccess:      reviewRequestAccess,
 		CanResumeWork: func(source, conversation, id, text string) bool {
 			saved, _, err := workrun.ReadSavedWork(stateDir, conversation, id)
-			return err == nil && saved.Source == source && saved.Objective == strings.TrimSpace(text)
+			return err == nil && workrun.SameSource(source, saved.Source) && saved.Objective == strings.TrimSpace(text)
 		},
 		RouteConversation: routeInteractiveConversation(stateDir),
 		BindConversationTask: func(parent, turn, source string, revision uint64) (worksession.DialogueTurn, worksession.Conversation, bool, error) {
@@ -822,7 +822,7 @@ func runInteractiveWorkGoal(source, conversationID, prompt, stateDir string, opt
 	var decisionOrigin, decisionReason, resumeID string
 	if options.ResumeCheckpoint {
 		saved, _, err := workrun.ReadSavedWork(stateDir, conversationID, options.RuntimeRequestID)
-		if err != nil || saved.Source != source || saved.Objective != strings.TrimSpace(prompt) {
+		if err != nil || !workrun.SameSource(source, saved.Source) || saved.Objective != strings.TrimSpace(prompt) {
 			return workapp.RunResult{ResumeRejected: true, Error: "The saved checkpoint is unavailable or the original scope changed."}
 		}
 		mode, contract, decisionOrigin, decisionReason, resumeID = saved.Mode, saved.Contract, saved.DecisionOrigin, saved.DecisionReason, saved.Run

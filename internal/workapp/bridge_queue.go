@@ -135,7 +135,7 @@ func (m Model) ApplyBridgeQueue(action BridgeQueueAction) (tea.Model, tea.Cmd) {
 		}
 		m.queueSequence++
 		m.queue[index].id, m.queue[index].prompt, m.queue[index].resume = m.queueSequence, text, false
-		m.queue[index].autoResume = false
+		m.queue[index].autoResume, m.queue[index].recovered = false, false
 	case "remove":
 		m.queue = append(m.queue[:index], m.queue[index+1:]...)
 	case "earlier":
@@ -190,6 +190,11 @@ func (m Model) ApplyBridgeQueue(action BridgeQueueAction) (tea.Model, tea.Cmd) {
 	if err := m.persistQueue(m.queue); err != nil {
 		m.queue = priorQueue
 		return fail(err.Error())
+	}
+	// Removing or editing the last message restored after a restart releases
+	// the queue; start the next one as a finished run would have.
+	if !m.running && !m.cancelling && len(m.queue) > 0 && m.config.Run != nil && !m.recoveryPending() && m.requestsIssue == "" && !m.queue[0].interrupted {
+		return m.runQueued(0)
 	}
 	return m, nil
 }
