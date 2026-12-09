@@ -86,6 +86,11 @@ export function updateActivityFacts(body, entry) {
   const key = JSON.stringify(entry);
   if (view.key === key) return;
   view.key = key;
+  if (entry.kind === 'reasoning') {
+    view.grouped = false; view.calls.clear();
+    body.replaceChildren(element('p', entry.text || '', 'activity-reasoning'));
+    return;
+  }
   if (!(entry.calls?.length > 1)) {
     view.grouped = false; view.calls.clear();
     body.replaceChildren(activityFacts(entry.calls?.[0] || entry));
@@ -145,6 +150,7 @@ export function activityView(key = '', { remember = true, autoExpand = true } = 
     else if (compacting) text = 'Compacting context';
     else if (current) text = activityEntryLabel(groupActivityEntries(latest.entries).find(entry => entry.calls?.some(call => call.id === current.id)) || current);
     else if (latest.entries?.at(-1)?.kind === 'text') text = 'Writing response';
+    else if (latest.entries?.at(-1)?.kind === 'reasoning') text = 'Thinking';
     const paused = waiting || current?.state === "waiting";
     const time = elapsed(latest.started_at, active ? new Date().toISOString() : latest.finished_at);
     const outcome = latest.state === 'failed' ? 'Work failed' : latest.state === 'stopped' ? 'Stopped' : 'Worked';
@@ -170,25 +176,26 @@ export function activityView(key = '', { remember = true, autoExpand = true } = 
       ids.add(entry.id);
       let row = rows.get(entry.id);
       if (!row) {
-        const node = element(entry.kind === 'tool' ? 'details' : 'div', undefined, 'activity-entry');
-        const head = element(entry.kind === 'tool' ? 'summary' : 'div', undefined, 'activity-entry-head');
+        const folds = entry.kind === 'tool' || entry.kind === 'reasoning';
+        const node = element(folds ? 'details' : 'div', undefined, 'activity-entry');
+        const head = element(folds ? 'summary' : 'div', undefined, 'activity-entry-head');
         const mark = element('span', undefined, 'activity-tool-icon');
         mark.setAttribute('aria-hidden', 'true');
         const title = element('span', undefined, 'activity-entry-label');
         const status = element('span', undefined, 'activity-entry-status');
         head.append(mark, title, status);
-        if (entry.kind === 'tool') head.append(disclosureIcon());
+        if (folds) head.append(disclosureIcon());
         const body = element('div', undefined, 'activity-entry-body');
         node.append(head, body);
         row = { node, title, status, mark, body, bodyKey: '' };
         rows.set(entry.id, row);
         list.append(node);
       }
-      row.title.textContent = entry.kind === 'tool' ? activityEntryLabel(entry) : entry.text || 'Working';
+      row.title.textContent = entry.kind === 'tool' ? activityEntryLabel(entry) : entry.kind === 'reasoning' ? (entry.state === 'running' && options.active ? 'Thinking…' : 'Thought') : entry.text || 'Working';
       row.status.textContent = entry.kind === 'tool' ? activityEntryStatus(entry) : '';
       row.node.dataset.state = options.active ? entry.state : entry.state === 'running' ? 'stopped' : entry.state;
       row.mark.dataset.active = String(options.active && entry.state === 'running' && !options.disconnected);
-      setBrandIcon(row.mark, entry.brand, activityIcon(entry.tool, entry.icon));
+      setBrandIcon(row.mark, entry.brand, entry.kind === 'reasoning' ? 'brain' : activityIcon(entry.tool, entry.icon));
       const bodyKey = JSON.stringify(entry);
       if (bodyKey !== row.bodyKey) {
         row.bodyKey = bodyKey;

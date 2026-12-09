@@ -98,12 +98,19 @@ func (t *Trace) Record(event agent.Event) {
 		t.Compacting = false
 	case agent.EventModelAttemptStarted, agent.EventTurnStarted:
 		t.closeText(at)
-	case agent.EventTextDelta, agent.EventText:
+	case agent.EventTextDelta, agent.EventText, agent.EventReasoningDelta:
 		if event.Text == "" {
 			return
 		}
+		kind := "text"
+		if event.Kind == agent.EventReasoningDelta {
+			kind = "reasoning"
+		}
+		if t.textIndex >= 0 && t.Entries[t.textIndex].Kind != kind {
+			t.closeText(at)
+		}
 		if t.textIndex < 0 {
-			t.textIndex = t.append(Entry{Kind: "text", State: "running", StartedAt: at})
+			t.textIndex = t.append(Entry{Kind: kind, State: "running", StartedAt: at})
 		}
 		if t.textIndex >= 0 {
 			t.Entries[t.textIndex].Text += t.text(event.Text)

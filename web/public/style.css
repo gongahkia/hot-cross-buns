@@ -1100,3 +1100,4 @@ span:is(.file-edit-target, .file-edit-active):empty::after {
 .phone-code strong { font-family: ui-monospace, monospace; font-size: 1.3rem; letter-spacing: .2em; }
 .phone-devices { list-style: none; padding: 0; }
 .phone-devices li { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .3rem 0; border-top: 1px solid var(--line); }
+.activity-reasoning { white-space: pre-wrap; color: var(--muted); font-style: italic; margin: .2rem 0; max-height: 14rem; overflow: auto; }

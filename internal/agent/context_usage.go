@@ -17,6 +17,21 @@ type ContextUsage struct {
 }
 type contextReporterKey struct{}
 
+type reasoningReporterKey struct{}
+
+// WithReasoningReporter lets a model report visible reasoning while a turn
+// runs. The runner turns each report into an EventReasoningDelta.
+func WithReasoningReporter(ctx context.Context, report func(string)) context.Context {
+	return context.WithValue(ctx, reasoningReporterKey{}, report)
+}
+
+// ReportReasoning sends visible reasoning text to the run's activity, if any.
+func ReportReasoning(ctx context.Context, text string) {
+	if report, _ := ctx.Value(reasoningReporterKey{}).(func(string)); report != nil && text != "" {
+		report(text)
+	}
+}
+
 func WithContextReporter(ctx context.Context, report func(ContextUsage)) context.Context {
 	return context.WithValue(ctx, contextReporterKey{}, report)
 }

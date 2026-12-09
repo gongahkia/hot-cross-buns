@@ -144,3 +144,16 @@ func TestPublicActivityRetainsOnlyHostOwnedBrandIdentity(t *testing.T) {
 		t.Fatal("unbounded brand projected")
 	}
 }
+
+func TestReasoningIsItsOwnEntryBetweenAnswerText(t *testing.T) {
+	at := time.Now()
+	trace := New(at)
+	trace.Record(agent.Event{Kind: agent.EventReasoningDelta, At: at, Text: "Check the "})
+	trace.Record(agent.Event{Kind: agent.EventReasoningDelta, At: at, Text: "calendar."})
+	trace.Record(agent.Event{Kind: agent.EventTextDelta, At: at, Text: "You are free."})
+	trace.Record(agent.Event{Kind: agent.EventReasoningDelta, At: at, Text: "Done."})
+	if len(trace.Entries) != 3 || trace.Entries[0].Kind != "reasoning" || trace.Entries[0].Text != "Check the calendar." ||
+		trace.Entries[0].State != "completed" || trace.Entries[1].Kind != "text" || trace.Entries[2].Kind != "reasoning" {
+		t.Fatalf("%+v", trace.Entries)
+	}
+}

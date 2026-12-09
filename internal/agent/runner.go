@@ -218,6 +218,9 @@ turnLoop:
 			streamedText = false
 			start := time.Now()
 			var firstText *float64
+			ctx := WithReasoningReporter(ctx, func(text string) {
+				r.emit(options.OnEvent, Event{Kind: EventReasoningDelta, At: now(), Step: step, Text: text})
+			})
 			if options.CompleteTurn != nil {
 				turn, err = options.CompleteTurn(WithContextReporter(ctx, options.OnContext), r.Model, request)
 			} else if model, ok := r.Model.(StreamingModel); ok {

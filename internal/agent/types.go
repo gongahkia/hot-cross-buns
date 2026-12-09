@@ -182,11 +182,14 @@ type VisualInputModel interface {
 type EventKind string
 
 const (
-	EventModelAttemptStarted      EventKind = "model_attempt_started"
-	EventModelAttemptFinished     EventKind = "model_attempt_finished"
-	EventProviderRetry            EventKind = "provider_retry"
-	EventTurnStarted              EventKind = "turn_started"
-	EventTextDelta                EventKind = "text_delta"
+	EventModelAttemptStarted  EventKind = "model_attempt_started"
+	EventModelAttemptFinished EventKind = "model_attempt_finished"
+	EventProviderRetry        EventKind = "provider_retry"
+	EventTurnStarted          EventKind = "turn_started"
+	EventTextDelta            EventKind = "text_delta"
+	// EventReasoningDelta carries reasoning a model chose to show, such as an
+	// ACP agent's thought chunks. It is never part of the answer.
+	EventReasoningDelta           EventKind = "reasoning_delta"
 	EventText                     EventKind = "text"
 	EventToolCalled               EventKind = "tool_called"
 	EventToolFinished             EventKind = "tool_finished"

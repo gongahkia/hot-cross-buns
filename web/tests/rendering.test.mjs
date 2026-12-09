@@ -425,6 +425,19 @@ test("public activity updates preserve nested disclosures and collapse on comple
   assert.equal(view.element.open, true);
 });
 
+test("an agent's visible reasoning folds into a Thinking row", () => {
+  const view = activityView("reasoning", { remember: false });
+  const start = "2026-11-22T01:00:00Z";
+  view.update({ state: "running", started_at: start, entries: [{ id: "r1", kind: "reasoning", text: "Check the calendar first.", state: "running" }] });
+  assert.equal(view.element.querySelector(".activity-label").textContent, "Thinking");
+  const row = view.element.querySelector(".activity-entry");
+  assert.equal(row.tagName, "DETAILS");
+  assert.equal(row.querySelector(".activity-entry-label").textContent, "Thinking…");
+  assert.match(row.querySelector(".activity-reasoning").textContent, /Check the calendar first\./);
+  view.update({ state: "completed", started_at: start, finished_at: "2026-11-22T01:00:09Z", entries: [{ id: "r1", kind: "reasoning", text: "Check the calendar first.", state: "completed" }] });
+  assert.equal(row.querySelector(".activity-entry-label").textContent, "Thought");
+});
+
 test("activity accurately distinguishes approval, disconnection, failure, and missing timing", () => {
   const view = activityView("states", { remember: false });
   const trace = { state: "running", entries: [{ id: "waiting", kind: "tool", tool: "web_fetch", state: "waiting" }] };
