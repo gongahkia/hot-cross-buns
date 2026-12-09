@@ -27,8 +27,9 @@ import { memorySync } from "../app-host/src/memory-sync.mjs";
 import { browserVoice } from "./voice-service.mjs";
 import { eventHooks } from './event-hooks.mjs';
 import * as backgroundService from './service.mjs';
+import { helper } from '../app-host/src/native.mjs';
 import { MAX_AUDIO_BYTES } from "../app-host/src/voice.mjs";
-import { announceReview, notificationProfile, openNotification, registerNotificationHost, retainedUpdate } from './notifications.mjs';
+import { announceReview, desktopNotify, notificationProfile, openNotification, registerNotificationHost, retainedUpdate } from './notifications.mjs';
 
 import brandCatalog from "../internal/branding/catalog.json" with { type: "json" };
 
@@ -212,6 +213,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
   const host = new Application({ ...options, env: { ...(options.env ?? process.env), HOT_CROSS_BUNS_UI_FRONTEND: 'web' } });
   let profile, notificationRegistration;
   const announcedReviews = new WeakMap();
+  const runningOwners = new WeakSet();
   const voice = browserVoice(host, voiceOptions);
   const hooks = eventHooks(host);
   const inspection = taskDetails(host);
@@ -376,6 +378,12 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       return {};
     }
     if (op === "background-service") return manageBackgroundService(body);
+    if (op === "desktop-notifications") {
+      if (!["status", "on", "off"].includes(body.action)) throw new RequestError(400, "Choose whether to show notifications.");
+      const output = await helper(host.binary, ["desktop-notifications", body.action], { maxBytes: 4096,
+        env: { ...host.env, HOT_CROSS_BUNS_INTERNAL_COMMANDS: "1", HOT_CROSS_BUNS_STATE_DIR: host.backendStateRoot } });
+      return { ...JSON.parse(output.toString("utf8")), supported: ["darwin", "linux", "win32"].includes(process.platform) };
+    }
     requireContext(context);
     switch (op) {
       case 'notification-open':
@@ -775,15 +783,25 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     return {};
   }
 
+  // Native notifications. The macOS helper app opens the exact review when
+  // clicked; elsewhere options.desktopNotify (web/main.mjs) shows a plain
+  // system notification. Tests inject neither, so they never notify.
   function broadcast() {
-    if (notificationRegistration && !closing) {
+    if (!closing) {
       for (const owner of host.sessions.workers) {
         const conversation = owner.state?.conversation_id;
         if (owner.closed || !conversation || !owner.state.desktop_notifications) continue;
+        const wasRunning = runningOwners.has(owner), running = !!owner.state.running;
+        if (running) runningOwners.add(owner); else runningOwners.delete(owner);
+        // A task that ends while no window is open would otherwise go unnoticed.
+        if (wasRunning && !running && !streams.size && options.desktopNotify) {
+          options.desktopNotify(owner.state.title || 'Task finished', 'Your task finished. Open Hot Cross Buns to see the result.');
+        }
         const review = reviewFor(owner.state, 'conversation:' + conversation);
         if (!review || announcedReviews.get(owner) === review.id) continue;
         announcedReviews.set(owner, review.id);
-        announceReview(options.notifications.executable, notificationRegistration, conversation, review.id);
+        if (notificationRegistration) announceReview(options.notifications.executable, notificationRegistration, conversation, review.id);
+        else if (options.desktopNotify) options.desktopNotify('Action needs review', 'Open Hot Cross Buns to review the proposed action.');
       }
     }
     if (!streams.size) return;

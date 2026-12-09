@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/gongahkia/hot-cross-buns/internal/inbox"
 )
@@ -66,5 +68,25 @@ func TestDesktopNotificationRetryUsesOnlyAdmittedUnreadUpdates(t *testing.T) {
 	retryJobNotifications(context.Background(), state, now.Add(time.Hour), send)
 	if calls != 1 {
 		t.Fatal("retry did not deduplicate successful OS handoff", calls)
+	}
+}
+
+func TestWindowsToastKeepsUntrustedTextOutOfTheScript(t *testing.T) {
+	payload := "'; Remove-Item C:\\ -Recurse; '\" $(calc)"
+	name, args, err := desktopNotificationCommand("windows", payload, payload)
+	if err != nil || name != "powershell.exe" || args[len(args)-2] != "-EncodedCommand" {
+		t.Fatal(name, args, err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(args[len(args)-1])
+	if err != nil || len(raw)%2 != 0 {
+		t.Fatal(err)
+	}
+	units := make([]uint16, len(raw)/2)
+	for i := range units {
+		units[i] = uint16(raw[2*i]) | uint16(raw[2*i+1])<<8
+	}
+	script := string(utf16.Decode(units))
+	if strings.Contains(script, "Remove-Item") || strings.Contains(script, "calc") || !strings.Contains(script, base64.StdEncoding.EncodeToString([]byte(payload))) {
+		t.Fatalf("untrusted text reached the script: %s", script)
 	}
 }

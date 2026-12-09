@@ -3,13 +3,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
+	"unicode/utf16"
 
+	"github.com/gongahkia/hot-cross-buns/internal/config"
 	"github.com/gongahkia/hot-cross-buns/internal/hostproc"
 	"github.com/gongahkia/hot-cross-buns/internal/inbox"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
@@ -66,6 +70,8 @@ func desktopNotificationCommand(platform, title, body string) (string, []string,
 		return "osascript", []string{"-e", "on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run", "--", body, "Hot Cross Buns: " + title}, nil
 	case "linux":
 		return "notify-send", []string{"--", "Hot Cross Buns: " + title, body}, nil
+	case "windows":
+		return "powershell.exe", []string{"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", windowsToastCommand("Hot Cross Buns: "+title, body)}, nil
 	default:
 		return "", nil, errors.New("desktop notifications are unavailable on this platform")
 	}
@@ -101,4 +107,50 @@ func desktopNotification(ctx context.Context, stateDir string, entry inbox.Entry
 	command := hostproc.CommandContext(ctx, name, args...)
 	command.WaitDelay = time.Second
 	return command.Run()
+}
+
+// windowsToastCommand builds a PowerShell toast script. Untrusted title and
+// body travel as base64 literals, which contain no quote characters, so they
+// cannot end a string and run commands. The AppUserModelID is PowerShell's own,
+// which Windows shows without a registered Start-menu shortcut.
+func windowsToastCommand(title, body string) string {
+	b64 := func(value string) string { return base64.StdEncoding.EncodeToString([]byte(value)) }
+	script := "$d={param($v)[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($v))};" +
+		"$t=& $d '" + b64(title) + "';$b=& $d '" + b64(body) + "';" +
+		"[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;" +
+		"$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);" +
+		"$n=$x.GetElementsByTagName('text');$n.Item(0).AppendChild($x.CreateTextNode($t))|Out-Null;$n.Item(1).AppendChild($x.CreateTextNode($b))|Out-Null;" +
+		"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))"
+	// -EncodedCommand takes UTF-16LE base64.
+	encoded := make([]byte, 0, len(script)*2)
+	for _, r := range utf16.Encode([]rune(script)) {
+		encoded = append(encoded, byte(r), byte(r>>8))
+	}
+	return base64.StdEncoding.EncodeToString(encoded)
+}
+
+// desktopNotificationSetting reads or changes Settings → Notifications for the
+// web host: "status", "on" or "off". It prints {"enabled":bool}.
+func desktopNotificationSetting(action string, out io.Writer) error {
+	store, err := config.DefaultStore()
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "on", "off":
+		if err := store.Update(func(settings *config.Settings) error {
+			settings.Notifications.Desktop = action == "on"
+			return nil
+		}); err != nil {
+			return err
+		}
+	case "status":
+	default:
+		return errors.New("desktop-notifications takes status, on or off")
+	}
+	settings, err := store.Load()
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(map[string]bool{"enabled": settings.Notifications.Desktop})
 }

@@ -34,3 +34,23 @@ Verified 9 December 2026 on macOS: the generated plist passes `plutil -lint`;
 the host started with a stripped environment and an isolated profile served
 its page; a second start reported the running address. Linux and Windows
 service files are unit-tested only.
+
+## Notifications
+
+**Settings → This device → Notifications** (on by default) controls native
+system notifications:
+
+- scheduled results (supervisor, `cmd/hot-cross-buns/desktop_notification.go`);
+- an action waiting for review;
+- a task that finishes while no Hot Cross Buns window is open.
+
+| System | Mechanism |
+| --- | --- |
+| macOS | the bundled `HCBNotifications.app` (opens the exact review or update when clicked); `osascript` when the helper is absent |
+| Linux | `notify-send` |
+| Windows | a PowerShell toast; title and body travel as base64 literals so untrusted text never becomes script |
+
+The web host notifies only through `options.desktopNotify`, which
+`web/main.mjs` supplies; test fixtures pass none or a recorder. A change to
+the setting applies to chats opened afterwards. Windows toasts are
+unit-tested and cross-compiled only.

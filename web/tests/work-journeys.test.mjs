@@ -874,3 +874,25 @@ test('process death after approved dispatch surfaces one uncertain receipt and r
     await app?.close();
   }
 });
+
+test('a task that finishes with no window open sends a native notification', {timeout:45000}, async () => {
+  const notified = [];
+  let resolveNotice;
+  const notice = new Promise(resolve => { resolveNotice = resolve; });
+  const app = await workJourneyFixture({settings:{notifications:{desktop:true}}, desktopNotify:(title, body) => { notified.push({title, body}); resolveNotice(); }});
+  let live;
+  try {
+    live = await events(app);
+    const initial = await live.until(s => s.state?.primary,'initial chat');
+    await send(app,initial.context,journeyPrompts.text);
+    await live.until(s => s.state?.running,'task started');
+    live.close();
+    live = undefined;
+    await Promise.race([notice, new Promise((_, reject) => setTimeout(() => reject(new Error('no notification')), 30000))]);
+    assert.equal(notified.length, 1);
+    assert.match(notified[0].body, /finished/);
+  } finally {
+    live?.close();
+    await app.close();
+  }
+});

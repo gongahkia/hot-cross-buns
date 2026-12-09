@@ -31,7 +31,28 @@ function backgroundToggle(request) {
   return box;
 }
 
-export function settingsView({ state = {}, scheduled = {}, navigate, backend, reactionMode = 'subtle', setReactionMode, backgroundService }) {
+function notificationToggle(request) {
+  const box = element('section', undefined, 'desktop-notifications');
+  const label = element('label');
+  const input = element('input'); input.type = 'checkbox'; input.disabled = true;
+  label.append(input, element('span', ' Notifications'));
+  const hint = element('p', 'Checking…', 'hint');
+  box.append(label, hint);
+  const show = value => {
+    input.checked = !!value.enabled; input.disabled = value.supported === false;
+    hint.textContent = value.supported === false ? 'Not available on this system.' : value.enabled
+      ? 'Shows a system notification when a task finishes with no window open, when an action needs your review, and for scheduled results. Takes effect in chats you open next.'
+      : 'Off. Results wait in the app until you open it.';
+  };
+  request({ action: 'status' }).then(show, error => { hint.textContent = error.message; });
+  input.addEventListener('change', () => {
+    input.disabled = true;
+    request({ action: input.checked ? 'on' : 'off' }).then(show, error => { hint.textContent = error.message; input.checked = !input.checked; input.disabled = false; });
+  });
+  return box;
+}
+
+export function settingsView({ state = {}, scheduled = {}, navigate, backend, reactionMode = 'subtle', setReactionMode, backgroundService, desktopNotifications }) {
   const root = element('section', undefined, 'settings-view');
   root.append(element('p', 'Your assistant, models, and local data.', 'hint'));
   const status = element('dl', undefined, 'view-facts');
@@ -61,6 +82,7 @@ export function settingsView({ state = {}, scheduled = {}, navigate, backend, re
   for (const [name, links] of groups) {
     root.append(element('h3', name));
     if (name === 'This device' && backgroundService) root.append(backgroundToggle(backgroundService));
+    if (name === 'This device' && desktopNotifications) root.append(notificationToggle(desktopNotifications));
     for (const item of links) root.append(action(...item));
   }
   if (setReactionMode) {

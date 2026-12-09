@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startWeb } from "./server.mjs";
+import { desktopNotify } from "./notifications.mjs";
 
 try { process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url))); }
 catch (error) { if (error.code !== 'ENOENT') throw new Error('Cannot load the local application environment.'); }
@@ -29,7 +30,7 @@ const notifications = process.platform === 'darwin' && existsSync(notifier) ? {
 } : undefined;
 let app;
 try {
-  app = await startWeb({ binary, workspace, userData, notifications, startScheduler: true, env }, port);
+  app = await startWeb({ binary, workspace, userData, notifications, desktopNotify, startScheduler: true, env }, port);
 } catch (error) {
   if (error?.code !== "EADDRINUSE") throw error;
   // The background service (make service-install) or another window already

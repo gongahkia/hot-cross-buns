@@ -67,6 +67,9 @@ func runRuntime(args []string, out io.Writer) error {
 	if len(args) == 2 && args[0] == "companion-control" && os.Getenv("HOT_CROSS_BUNS_COMPANION_CONTROL") == "1" && (args[1] == "check" || args[1] == "dispatch" || args[1] == "receipt") {
 		return companionControl(args[1], os.Stdin, out)
 	}
+	if len(args) == 2 && args[0] == "desktop-notifications" && os.Getenv("HOT_CROSS_BUNS_INTERNAL_COMMANDS") == "1" {
+		return desktopNotificationSetting(args[1], out)
+	}
 	if len(args) == 2 && args[0] == "control-access" && os.Getenv("HOT_CROSS_BUNS_INTERNAL_COMMANDS") == "1" {
 		return companionControlGrant(args[1], os.Stdin, out)
 	}

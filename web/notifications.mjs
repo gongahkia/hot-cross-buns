@@ -78,3 +78,34 @@ export async function openNotification(host, body, profile, reviewFor) {
     run: typeof update.conversation_id === 'string' && update.conversation_id !== origin,
     reply: opened && origin === update.origin_conversation_id } };
 }
+
+// Generic native notification for systems without the macOS helper app.
+// Untrusted text is passed as arguments (macOS, Linux) or as base64 literals
+// (Windows), never spliced into a script.
+export function desktopNotificationCommand(platform, title, body) {
+  title = 'Hot Cross Buns: ' + String(title).slice(0, 200);
+  body = String(body).slice(0, 500);
+  if (platform === 'darwin') return ['osascript', ['-e', 'on run argv\ndisplay notification (item 1 of argv) with title (item 2 of argv)\nend run', '--', body, title]];
+  if (platform === 'linux') return ['notify-send', ['--', title, body]];
+  if (platform === 'win32') {
+    const b64 = value => Buffer.from(value, 'utf8').toString('base64');
+    const script = "$d={param($v)[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($v))};" +
+      "$t=& $d '" + b64(title) + "';$b=& $d '" + b64(body) + "';" +
+      "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;" +
+      "$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);" +
+      "$n=$x.GetElementsByTagName('text');$n.Item(0).AppendChild($x.CreateTextNode($t))|Out-Null;$n.Item(1).AppendChild($x.CreateTextNode($b))|Out-Null;" +
+      "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))";
+    return ['powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')]];
+  }
+  return undefined;
+}
+
+export function desktopNotify(title, body, platform = process.platform) {
+  const command = desktopNotificationCommand(platform, title, body);
+  if (!command) return;
+  const child = spawn(command[0], command[1], { stdio: 'ignore', windowsHide: true });
+  const timeout = setTimeout(() => child.kill(), 5000);
+  timeout.unref();
+  child.on('error', () => {});
+  child.once('close', () => clearTimeout(timeout));
+}
