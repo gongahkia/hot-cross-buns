@@ -26,6 +26,7 @@ import { attachmentLimit, uploadLimits } from "../app-host/src/attachment-limits
 import { memorySync } from "../app-host/src/memory-sync.mjs";
 import { browserVoice } from "./voice-service.mjs";
 import { eventHooks } from './event-hooks.mjs';
+import * as backgroundService from './service.mjs';
 import { MAX_AUDIO_BYTES } from "../app-host/src/voice.mjs";
 import { announceReview, notificationProfile, openNotification, registerNotificationHost, retainedUpdate } from './notifications.mjs';
 
@@ -177,7 +178,36 @@ function projection(host, corrections) {
   };
 }
 
+// Settings → Run in the background. Tests inject options.backgroundService so
+// they never touch the real login items of the machine running them.
+function backgroundServiceManager(options) {
+  return options.backgroundService ?? {
+    spec: () => backgroundService.serviceSpec({ env: options.env ?? process.env }),
+    status: spec => backgroundService.status(spec),
+    install: spec => backgroundService.install(spec),
+    remove: spec => backgroundService.remove(spec),
+  };
+}
+
 export async function startWeb(options, port = 4317, voiceOptions = {}) {
+  const service = backgroundServiceManager(options);
+  const runningAsService = (options.env ?? process.env).HOT_CROSS_BUNS_WEB_SERVICE === "1";
+  async function manageBackgroundService(body) {
+    if (!["status", "install", "remove"].includes(body.action)) throw new RequestError(400, "Choose whether to run in the background.");
+    const spec = service.spec();
+    if (body.action === "install") await service.install(spec);
+    if (body.action === "remove") {
+      // Removing the service stops this very process when it is the service:
+      // answer first, then stop it.
+      if (runningAsService) {
+        setTimeout(() => { try { service.remove(spec); } catch (error) { console.error(error.message); } }, 500);
+        return { installed: false, running: true, service: true, stopping: true };
+      }
+      await service.remove(spec);
+    }
+    const value = await service.status(spec);
+    return { installed: value.installed, current: value.current, service: runningAsService, supported: ["darwin", "linux", "win32"].includes(spec.platform) };
+  }
   await buildBrowserDependencies();
   const host = new Application({ ...options, env: { ...(options.env ?? process.env), HOT_CROSS_BUNS_UI_FRONTEND: 'web' } });
   let profile, notificationRegistration;
@@ -345,6 +375,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       await host.sessions.restart();
       return {};
     }
+    if (op === "background-service") return manageBackgroundService(body);
     requireContext(context);
     switch (op) {
       case 'notification-open':

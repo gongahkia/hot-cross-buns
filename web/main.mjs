@@ -27,7 +27,16 @@ const notifications = process.platform === 'darwin' && existsSync(notifier) ? {
       'HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL', 'HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_EFFORT'].filter(key => env[key]).map(key => [key, env[key]])),
   },
 } : undefined;
-const app = await startWeb({ binary, workspace, userData, notifications, startScheduler: true, env }, port);
+let app;
+try {
+  app = await startWeb({ binary, workspace, userData, notifications, startScheduler: true, env }, port);
+} catch (error) {
+  if (error?.code !== "EADDRINUSE") throw error;
+  // The background service (make service-install) or another window already
+  // owns this port. Point the user at it instead of failing obscurely.
+  console.error(`Hot Cross Buns is already running at http://127.0.0.1:${port}. Open that address, or stop the background service with make service-remove.`);
+  process.exit(1);
+}
 console.log("Hot Cross Buns · " + app.url);
 let voicePopup;
 if (process.platform === 'darwin' && process.argv.includes('--voice-popup')) {

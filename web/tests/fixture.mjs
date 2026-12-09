@@ -117,7 +117,11 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
   if (designateMain && seededChats.length) await writeFile(join(root,'state','hot-cross-buns','conversations','primary.json'),JSON.stringify({version:1,conversation_id:seededChats[0].id}),{mode:0o600});
   for (const text of memories) await promisify(execFile)(binary, ["memory", "add", "--kind", "preference", text], { env, timeout: 5000 });
   let app;
-  const appOptions={binary,workspace,userData:join(root,'app'),env,startScheduler};
+  // Never touch the real login items of the machine running the tests.
+  const serviceState={installed:false};
+  const backgroundService={spec:()=>({platform:'darwin'}),status:async()=>({installed:serviceState.installed,current:serviceState.installed}),
+    install:async()=>{serviceState.installed=true;},remove:async()=>{serviceState.installed=false;}};
+  const appOptions={binary,workspace,userData:join(root,'app'),env,startScheduler,backgroundService};
   try {
     app = await startWeb(appOptions, 0, voiceOptions);
     if (startInSide) {

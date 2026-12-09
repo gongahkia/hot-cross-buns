@@ -6,7 +6,32 @@ function action(label, glyph, description, run) {
   const text = element('span'); text.append(element('strong', label), element('small', description));
   node.append(icon(glyph), text, icon('chevron-right')); node.addEventListener('click', run); return node;
 }
-export function settingsView({ state = {}, scheduled = {}, navigate, backend, reactionMode = 'subtle', setReactionMode }) {
+// "Run in the background": keeps Hot Cross Buns available after this window
+// closes, so scheduled work, triggers and notifications continue.
+function backgroundToggle(request) {
+  const box = element('section', undefined, 'background-service');
+  const label = element('label');
+  const input = element('input'); input.type = 'checkbox'; input.disabled = true;
+  label.append(input, element('span', ' Run in the background'));
+  const hint = element('p', 'Checking…', 'hint');
+  box.append(label, hint);
+  const show = value => {
+    input.checked = !!value.installed; input.disabled = value.supported === false;
+    hint.textContent = value.stopping ? 'Stopping the background service. Start Hot Cross Buns again from the app when you need it.'
+      : value.supported === false ? 'Not available on this system.'
+      : value.installed ? (value.service ? 'Running in the background while you are signed in. Closing this window keeps it available.'
+        : 'Starts at sign-in. It takes over after you close the window you started now.')
+      : 'Off. Hot Cross Buns stops when you close the window you started it from, and scheduled work waits.';
+  };
+  request({ action: 'status' }).then(show, error => { hint.textContent = error.message; });
+  input.addEventListener('change', () => {
+    input.disabled = true;
+    request({ action: input.checked ? 'install' : 'remove' }).then(show, error => { hint.textContent = error.message; input.checked = !input.checked; input.disabled = false; });
+  });
+  return box;
+}
+
+export function settingsView({ state = {}, scheduled = {}, navigate, backend, reactionMode = 'subtle', setReactionMode, backgroundService }) {
   const root = element('section', undefined, 'settings-view');
   root.append(element('p', 'Your assistant, models, and local data.', 'hint'));
   const status = element('dl', undefined, 'view-facts');
@@ -35,6 +60,7 @@ export function settingsView({ state = {}, scheduled = {}, navigate, backend, re
   ];
   for (const [name, links] of groups) {
     root.append(element('h3', name));
+    if (name === 'This device' && backgroundService) root.append(backgroundToggle(backgroundService));
     for (const item of links) root.append(action(...item));
   }
   if (setReactionMode) {
