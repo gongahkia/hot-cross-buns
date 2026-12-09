@@ -88,8 +88,13 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 	if !settings.LocalOnly() {
 		for _, entry := range acpInstalled() {
 			add(acpBrain, entry.ID)
-			for _, name := range acpCatalog(entry) {
+			for _, name := range acpCatalog(stateDir, entry) {
 				add(acpBrain, entry.ID+"/"+name)
+			}
+		}
+		for i := range choices {
+			if choices[i].Provider == acpBrain && choices[i].Label == choices[i].Model {
+				choices[i].Label = acpLabel(choices[i].Model)
 			}
 		}
 	}

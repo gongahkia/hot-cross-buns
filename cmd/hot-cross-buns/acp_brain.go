@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -38,35 +40,93 @@ func acpInstalled() []cliagent.ACPAgent {
 	return installed
 }
 
-// acpModelCache holds each agent's model list, filled in the background so
-// opening the model picker never waits on an agent.
-var acpModelCache struct {
-	sync.Mutex
-	models  map[string][]string
-	checked map[string]time.Time
+// The model list of each agent is cached on disk, so short-lived helper
+// processes can read what the long-lived backend fetched in the background.
+// Opening the model picker never waits on an agent.
+type acpModelCacheFile struct {
+	Version int                         `json:"version"`
+	Agents  map[string]acpModelCacheRow `json:"agents"`
 }
 
-func acpCatalog(a cliagent.ACPAgent) []string {
-	acpModelCache.Lock()
-	defer acpModelCache.Unlock()
-	if acpModelCache.models == nil {
-		acpModelCache.models, acpModelCache.checked = map[string][]string{}, map[string]time.Time{}
+type acpModelCacheRow struct {
+	Models  []string  `json:"models"`
+	Checked time.Time `json:"checked"`
+}
+
+var acpModelCacheMu sync.Mutex
+var acpRefreshing sync.Map
+
+func acpModelCachePath(stateDir string) string {
+	return filepath.Join(stateDir, "hot-cross-buns", "acp-models.json")
+}
+
+func readACPModelCache(stateDir string) acpModelCacheFile {
+	value := acpModelCacheFile{Version: 1, Agents: map[string]acpModelCacheRow{}}
+	if data, err := os.ReadFile(acpModelCachePath(stateDir)); err == nil {
+		var saved acpModelCacheFile
+		if json.Unmarshal(data, &saved) == nil && saved.Version == 1 && saved.Agents != nil {
+			value = saved
+		}
 	}
-	if time.Since(acpModelCache.checked[a.ID]) > 10*time.Minute {
-		acpModelCache.checked[a.ID] = time.Now()
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-			defer cancel()
-			models, err := cliagent.ACPModels(ctx, a)
-			if err != nil {
-				return
-			}
-			acpModelCache.Lock()
-			acpModelCache.models[a.ID] = models
-			acpModelCache.Unlock()
-		}()
+	return value
+}
+
+func writeACPModels(stateDir, agentID string, models []string, now time.Time) {
+	acpModelCacheMu.Lock()
+	defer acpModelCacheMu.Unlock()
+	value := readACPModelCache(stateDir)
+	value.Agents[agentID] = acpModelCacheRow{Models: models, Checked: now.UTC()}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return
 	}
-	return acpModelCache.models[a.ID]
+	path := acpModelCachePath(stateDir)
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	temporary := path + ".tmp"
+	if os.WriteFile(temporary, data, 0o600) == nil {
+		_ = os.Rename(temporary, path)
+	}
+}
+
+func acpCatalog(stateDir string, a cliagent.ACPAgent) []string {
+	if stateDir == "" {
+		return nil
+	}
+	acpModelCacheMu.Lock()
+	row := readACPModelCache(stateDir).Agents[a.ID]
+	acpModelCacheMu.Unlock()
+	if time.Since(row.Checked) > 10*time.Minute {
+		if _, running := acpRefreshing.LoadOrStore(a.ID, true); !running {
+			go func() {
+				defer acpRefreshing.Delete(a.ID)
+				ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+				defer cancel()
+				models, err := cliagent.ACPModels(ctx, a)
+				if err == nil {
+					writeACPModels(stateDir, a.ID, models, time.Now())
+				}
+			}()
+		}
+	}
+	return row.Models
+}
+
+// acpLabel is the picker label: "OpenCode" for the agent's default model,
+// "OpenCode · big-pickle" for one of its models.
+func acpLabel(name string) string {
+	a, model, found := cliagent.FindACPAgentByModel(name)
+	if !found {
+		return name
+	}
+	if model == "" {
+		return a.Name
+	}
+	if _, rest, ok := strings.Cut(model, "/"); ok && strings.HasPrefix(model, a.ID+"/") {
+		model = rest
+	}
+	return a.Name + " · " + model
 }
 
 func acpDefaultModel(config.Settings) string {

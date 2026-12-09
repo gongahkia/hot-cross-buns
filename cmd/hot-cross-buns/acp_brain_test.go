@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gongahkia/hot-cross-buns/internal/cliagent"
 	"github.com/gongahkia/hot-cross-buns/internal/config"
 )
 
@@ -37,6 +39,15 @@ func TestACPAgentsResolveOnlyWhenInstalledAndFlagHiddenReasoning(t *testing.T) {
 	}
 	if provider, model, err := resolveConfiguredProviderWith(settings, acpBrain, ""); err != nil || provider != acpBrain || model != "copilot" {
 		t.Fatal(provider, model, err)
+	}
+	if acpLabel("opencode/opencode/big-pickle") != "OpenCode · big-pickle" || acpLabel("copilot") != "GitHub Copilot CLI" {
+		t.Fatal(acpLabel("opencode/opencode/big-pickle"), acpLabel("copilot"))
+	}
+	state := t.TempDir()
+	writeACPModels(state, "copilot", []string{"gpt-x"}, time.Now())
+	a, _ := cliagent.FindACPAgent("copilot")
+	if got := acpCatalog(state, a); len(got) != 1 || got[0] != "gpt-x" {
+		t.Fatal("disk cache not read", got)
 	}
 	t.Setenv("HOT_CROSS_BUNS_ACP", "off")
 	if acpDefaultModel(settings) != "" || acpIssue(settings, "copilot") == nil {
