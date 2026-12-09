@@ -79,7 +79,7 @@ func TestChatCreatedExtensionInstallsOnlyReviewedBytesAndRunsSandboxed(t *testin
 	}
 	review := prepared.Preview.(ExtensionSetupReview)
 	if review.Hash == "" || len(review.Files) != 3 || review.Files[0].Path != "hot-cross-buns-extension.json" ||
-		!strings.HasPrefix(review.Files[2].Content, "#!/usr/bin/env python3\n") || review.Tools[0] != "extension_word-tools_word_count" {
+		!strings.HasPrefix(review.Files[2].Content, "#!/usr/bin/env python3\n") || review.Tools[0] != "extension_word_tools_word_count" {
 		t.Fatalf("review does not show the exact bundle: %+v", review)
 	}
 	if _, err := prepared.Apply(context.Background()); err != nil {
@@ -162,7 +162,7 @@ func TestChatExtensionUpdateShowsADiffKeepsThePreviousVersionAndResetsGrants(t *
 	t.Setenv("HOT_CROSS_BUNS_DATA_DIR", data)
 	c := appControllerForTest(t)
 	define := func(action, body string) workrun.AppChange {
-		return extensionChange(t, map[string]any{"action": action, "id": "greeter", "name": "Greeter", "tools": []map[string]any{{
+		return extensionChange(t, map[string]any{"action": action, "id": "greet-er", "name": "Greeter", "tools": []map[string]any{{
 			"name": "greet", "description": "Greet.", "language": "python",
 			"source": "import json, sys\njson.load(sys.stdin)\n" + body + "\nprint(json.dumps({\"content\": text}))\n",
 		}}})
@@ -189,8 +189,8 @@ func TestChatExtensionUpdateShowsADiffKeepsThePreviousVersionAndResetsGrants(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool := "extension_greeter_greet"
-	if err := grants.Grant(extensionaccess.Scope{Extension: "greeter", Hash: first.Hash, Tool: tool}); err != nil {
+	tool := "extension_greet_er_greet"
+	if err := grants.Grant(extensionaccess.Scope{Extension: "greet-er", Hash: first.Hash, Tool: tool}); err != nil {
 		t.Fatal(err)
 	}
 	inspected, _ := json.Marshal(must(c.inspectExtensions()))
@@ -224,7 +224,7 @@ func TestChatExtensionUpdateShowsADiffKeepsThePreviousVersionAndResetsGrants(t *
 		t.Fatal("accepted an update with no change")
 	}
 
-	rollback := apply(extensionChange(t, map[string]any{"action": "rollback", "id": "greeter"}))
+	rollback := apply(extensionChange(t, map[string]any{"action": "rollback", "id": "greet-er"}))
 	if rollback.Hash != first.Hash || rollback.FromHash != update.Hash {
 		t.Fatalf("%+v", rollback)
 	}
@@ -232,10 +232,10 @@ func TestChatExtensionUpdateShowsADiffKeepsThePreviousVersionAndResetsGrants(t *
 	if installed, _ := store.List(); len(installed) != 1 || installed[0].Hash != first.Hash {
 		t.Fatal("rollback did not restore the first version")
 	}
-	if err := grants.Grant(extensionaccess.Scope{Extension: "greeter", Hash: first.Hash, Tool: tool}); err != nil {
+	if err := grants.Grant(extensionaccess.Scope{Extension: "greet-er", Hash: first.Hash, Tool: tool}); err != nil {
 		t.Fatal(err)
 	}
-	apply(extensionChange(t, map[string]any{"action": "disable", "id": "greeter"}))
+	apply(extensionChange(t, map[string]any{"action": "disable", "id": "greet-er"}))
 	if policy, _ := grants.Get(); len(policy.Grants) != 0 {
 		t.Fatal("disable kept always-allowed tools")
 	}

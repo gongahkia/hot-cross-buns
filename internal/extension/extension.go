@@ -436,6 +436,11 @@ func (r Resolver) LoadCaptured(repository, identity string) (Set, error) {
 }
 
 func externalToolName(extensionID, toolName string) string {
+	return ToolName(extensionID, toolName)
+}
+
+// ToolName is the name the model sees for one extension tool.
+func ToolName(extensionID, toolName string) string {
 	return "extension_" + strings.ReplaceAll(extensionID, "-", "_") + "_" + toolName
 }
 

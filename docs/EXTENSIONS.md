@@ -245,6 +245,20 @@ Live check (isolated profile, `codex-cli/gpt-6-luna`, synthetic data):
 
 1. Chat created `word-tools`, and the review card showed the manifest,
    instructions and Python source with the hash.
-2. After approval, a later chat called `extension_word-tools_word_count`.
+2. After approval, a later chat called `extension_word_tools_word_count`.
 3. After the per-call approval, the chat answered "4 words, according to
    word_count" for "alpha beta gamma delta".
+
+Live check of always-allow, update and rollback (9 December 2026, fresh
+isolated profile, Pi `openai-codex/gpt-5.6-luna`, synthetic text):
+
+1. The first `word_count` call showed Decline, Allow once and Always allow
+   this tool. After Always allow, a second request ran with no card.
+2. Asked to make the tool also count characters, the model inspected the
+   extension and sent `update`. The card showed per-file diffs of the
+   manifest, instructions and script, and the hash being replaced.
+3. After approval, the next call asked for review again, and returned
+   "2 words, 11 characters".
+4. Asked to roll back, the model sent `rollback`. After approval, the
+   installed bundle was the original and the updated one was kept as the
+   previous version.

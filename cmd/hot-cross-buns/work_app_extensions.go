@@ -98,7 +98,7 @@ func (c hotCrossBunsAppController) inspectExtensions() (any, error) {
 	for _, item := range installed {
 		tools, allowed := []string{}, []string{}
 		for _, tool := range item.Manifest.Tools {
-			name := "extension_" + item.Manifest.ID + "_" + tool.Name
+			name := extension.ToolName(item.Manifest.ID, tool.Name)
 			tools = append(tools, name)
 			if grants.Allows(extensionaccess.Scope{Extension: item.Manifest.ID, Hash: item.Hash, Tool: name}) {
 				allowed = append(allowed, name)
@@ -263,7 +263,7 @@ func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, s
 			spec["timeout_seconds"] = tool.TimeoutSeconds
 		}
 		tools = append(tools, spec)
-		toolNames = append(toolNames, "extension_"+value.ID+"_"+tool.Name)
+		toolNames = append(toolNames, extension.ToolName(value.ID, tool.Name))
 	}
 	if len(tools) > 0 {
 		manifest["tools"] = tools
@@ -395,7 +395,7 @@ func (c hotCrossBunsAppController) prepareExtensionRollback(store extension.Stor
 	review := ExtensionSetupReview{Setting: "extension_setup", Action: "rollback", ID: id, Name: previous.Manifest.Name, Description: previous.Manifest.Description, Hash: previous.Hash, FromHash: current.Hash, Replaces: true, Files: extensionFileChanges(from, to),
 		Effect: "Restore the previous version of this extension. The current version is kept, so rolling back again undoes this. Tools you always allowed ask again."}
 	for _, tool := range previous.Manifest.Tools {
-		review.Tools = append(review.Tools, "extension_"+id+"_"+tool.Name)
+		review.Tools = append(review.Tools, extension.ToolName(id, tool.Name))
 	}
 	return workrun.AppMutation{Review: true, Summary: "Extension rolled back: " + id, Preview: review, Apply: func(ctx context.Context) (any, error) {
 		if err := ctx.Err(); err != nil {
