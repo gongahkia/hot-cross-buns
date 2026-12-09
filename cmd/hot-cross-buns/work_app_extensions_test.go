@@ -260,3 +260,55 @@ func must[T any](value T, err error) T {
 	}
 	return value
 }
+
+func TestChatExtensionExamplesRunBeforeInstallAndAFailureInstallsNothing(t *testing.T) {
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOT_CROSS_BUNS_DATA_DIR", data)
+	c := appControllerForTest(t)
+	define := func(source, expect string) workrun.AppChange {
+		return extensionChange(t, map[string]any{"action": "create", "id": "shout", "name": "Shout", "tools": []map[string]any{{
+			"name": "shout", "description": "Upper-case text.", "language": "python", "source": source,
+			"examples": []map[string]any{{"arguments": map[string]any{"text": "hi"}, "expect": expect}},
+		}}})
+	}
+	good := "import json, sys\nrequest = json.load(sys.stdin)\nprint(json.dumps({\"content\": request[\"arguments\"][\"text\"].upper()}))\n"
+	store, _ := extension.DefaultStore()
+	for _, broken := range []struct{ source, expect, want string }{
+		{"import json, sys, requests\n", "HI", "standard library"},
+		{"print('HI')\n", "HI", "print exactly one JSON object"},
+		{good, "LOUD", "does not contain"},
+	} {
+		prepared, err := c.Prepare(context.Background(), define(broken.source, broken.expect))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prepared.Preview.(ExtensionSetupReview).Checks) != 1 {
+			t.Fatal("review does not show the example")
+		}
+		if _, err := prepared.Apply(context.Background()); err == nil || !strings.Contains(err.Error(), "not installed") || !strings.Contains(err.Error(), broken.want) {
+			t.Fatalf("%q: %v", broken.source, err)
+		}
+		if installed, _ := store.List(); len(installed) != 0 {
+			t.Fatal("a failing example installed the extension")
+		}
+		if staged := stagedExtensionDrafts(t, store); len(staged) != 0 {
+			t.Fatal("a failing example left staged code", staged)
+		}
+	}
+	prepared, err := c.Prepare(context.Background(), define(good, "HI"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepared.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if installed, _ := store.List(); len(installed) != 1 {
+		t.Fatal("passing examples did not install")
+	}
+	if _, err := c.Prepare(context.Background(), extensionChange(t, map[string]any{"action": "create", "id": "x", "name": "x", "tools": []map[string]any{{"name": "t", "description": "d", "language": "python", "source": "pass", "examples": []map[string]any{{"arguments": "nope"}}}}})); err == nil {
+		t.Fatal("accepted non-object example arguments")
+	}
+}

@@ -57,6 +57,11 @@ func approvalMessage(interaction workrun.Interaction) message {
 		Replaces                                       bool   `json:"replaces_installed"`
 		Tools                                          []string
 		Files                                          []struct{ Path, Content, Change, Diff string }
+		Checks                                         []struct {
+			Tool      string
+			Arguments json.RawMessage
+			Expect    string
+		}
 	}
 	if interaction.Kind == "app_change" && json.Unmarshal(preview, &extensionSetup) == nil && extensionSetup.Setting == "extension_setup" {
 		titles := map[string]string{"create": "Install extension", "update": "Update extension", "rollback": "Roll back extension", "enable": "Enable extension", "disable": "Disable extension", "remove": "Remove extension"}
@@ -93,6 +98,17 @@ func approvalMessage(interaction workrun.Interaction) message {
 		}
 		if len(unchanged) > 0 {
 			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Unchanged", Value: strings.Join(unchanged, ", ")})
+		}
+		if len(extensionSetup.Checks) > 0 {
+			var lines []string
+			for _, check := range extensionSetup.Checks {
+				line := check.Tool + " " + string(check.Arguments)
+				if check.Expect != "" {
+					line += " → expects “" + check.Expect + "”"
+				}
+				lines = append(lines, line)
+			}
+			result.result.Sections = append(result.result.Sections, uisnapshot.ResultSection{Title: "Example calls run before install", Lines: lines})
 		}
 		result.result.Lines = []string{extensionSetup.Effect}
 		result.result.Footer = "Approve installs exactly these bytes. Disable, roll back or remove it later by asking in chat."

@@ -356,6 +356,23 @@ func (s Store) CommitPrepared(token, expectedHash string, replace bool) (Install
 	return published, nil
 }
 
+// PreparedBundle loads a staged bundle, still matching the reviewed hash,
+// without installing it.
+func (s Store) PreparedBundle(token, expectedHash string) (Installed, error) {
+	staging, err := s.preparedPath(token)
+	if err != nil {
+		return Installed{}, err
+	}
+	candidate, err := load(filepath.Join(staging, "bundle"), false)
+	if err != nil {
+		return Installed{}, err
+	}
+	if candidate.Hash != strings.TrimSpace(expectedHash) {
+		return Installed{}, errors.New("staged extension no longer matches the reviewed bundle hash")
+	}
+	return candidate, nil
+}
+
 // DiscardPrepared removes one staged bundle. Cancelling a review, navigating
 // away, and shutting the session down all discard staged executable code.
 func (s Store) DiscardPrepared(token string) error {

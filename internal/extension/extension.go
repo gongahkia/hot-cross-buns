@@ -294,21 +294,18 @@ func (t SidecarTool) Execute(ctx context.Context, arguments json.RawMessage) (ag
 	diagnostics := &boundedBuffer{limit: maxToolOutputBytes}
 	command.Stdout = output
 	command.Stderr = diagnostics
+	failure := func(kind, detail string) error {
+		return &ToolFailure{Extension: t.installed.Manifest.ID, Tool: t.specification.Name, Kind: kind, Detail: detail,
+			Stderr: tailLines(withoutShimNoise(diagnostics.String()), 20, 2000), Stdout: headText(output.String(), 600), Timeout: timeout}
+	}
 	if err := command.Run(); err != nil {
 		if errors.Is(runContext.Err(), context.DeadlineExceeded) {
-			return agent.ToolResult{}, fmt.Errorf("extension %q tool %q timed out", t.installed.Manifest.ID, t.specification.Name)
+			return agent.ToolResult{}, failure("timeout", "")
 		}
-		message := strings.TrimSpace(diagnostics.String() + "\n" + output.String())
-		if output.truncated || diagnostics.truncated {
-			message += " (output truncated)"
-		}
-		if message == "" {
-			return agent.ToolResult{}, fmt.Errorf("extension %q tool %q failed: %w", t.installed.Manifest.ID, t.specification.Name, err)
-		}
-		return agent.ToolResult{}, fmt.Errorf("extension %q tool %q failed: %s", t.installed.Manifest.ID, t.specification.Name, message)
+		return agent.ToolResult{}, failure("exit", err.Error())
 	}
 	if output.truncated {
-		return agent.ToolResult{}, fmt.Errorf("extension %q tool %q response exceeds %d bytes", t.installed.Manifest.ID, t.specification.Name, maxToolOutputBytes)
+		return agent.ToolResult{}, failure("too_large", fmt.Sprintf("stdout exceeds %d bytes", maxToolOutputBytes))
 	}
 	var response struct {
 		Content string `json:"content"`
@@ -316,13 +313,13 @@ func (t SidecarTool) Execute(ctx context.Context, arguments json.RawMessage) (ag
 	decoder := json.NewDecoder(strings.NewReader(output.String()))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&response); err != nil {
-		return agent.ToolResult{}, fmt.Errorf("decode extension %q tool response: %w", t.installed.Manifest.ID, err)
+		return agent.ToolResult{}, failure("bad_response", err.Error())
 	}
 	if err := requireEOF(decoder); err != nil {
-		return agent.ToolResult{}, fmt.Errorf("decode extension %q tool response: %w", t.installed.Manifest.ID, err)
+		return agent.ToolResult{}, failure("bad_response", err.Error())
 	}
 	if len(response.Content) > maxToolOutputBytes {
-		return agent.ToolResult{}, fmt.Errorf("extension %q tool %q content exceeds %d bytes", t.installed.Manifest.ID, t.specification.Name, maxToolOutputBytes)
+		return agent.ToolResult{}, failure("too_large", fmt.Sprintf("content exceeds %d bytes", maxToolOutputBytes))
 	}
 	return agent.ToolResult{Content: response.Content}, nil
 }
@@ -723,4 +720,105 @@ func (s Set) OwnedTools(root workspace.Root, policy ToolPolicy) []OwnedTool {
 		}
 	}
 	return result
+}
+
+// ToolFailure describes why an extension tool call failed, with the script's
+// own diagnostics and a hint for whoever fixes it.
+type ToolFailure struct {
+	Extension, Tool string
+	// Kind is timeout, exit, bad_response or too_large.
+	Kind    string
+	Detail  string
+	Stderr  string
+	Stdout  string
+	Timeout time.Duration
+}
+
+func (f *ToolFailure) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "extension %q tool %q ", f.Extension, f.Tool)
+	switch f.Kind {
+	case "timeout":
+		fmt.Fprintf(&b, "timed out after %s", f.Timeout)
+	case "exit":
+		b.WriteString("failed (" + f.Detail + ")")
+	case "bad_response":
+		b.WriteString("returned an invalid response (" + f.Detail + ")")
+	default:
+		b.WriteString("returned too much output (" + f.Detail + ")")
+	}
+	if f.Stderr != "" {
+		b.WriteString("\nstderr:\n" + f.Stderr)
+	}
+	if f.Stdout != "" && f.Kind != "too_large" {
+		b.WriteString("\nstdout:\n" + f.Stdout)
+	}
+	if hint := f.Hint(); hint != "" {
+		b.WriteString("\nhint: " + hint)
+	}
+	return b.String()
+}
+
+// Hint names the most likely fix.
+func (f *ToolFailure) Hint() string {
+	// macOS interpreter shims warn about their cache on every sandboxed run;
+	// that is noise, not the cause.
+	var meaningful []string
+	for _, line := range strings.Split(f.Stderr, "\n") {
+		if !strings.Contains(line, "xcrun_db") {
+			meaningful = append(meaningful, line)
+		}
+	}
+	lower := strings.ToLower(strings.Join(meaningful, "\n"))
+	switch {
+	case f.Kind == "timeout":
+		return "the script ran too long; it runs without network access, so a network call waits until the timeout"
+	case f.Kind == "bad_response":
+		return `print exactly one JSON object such as {"content": "..."} on stdout, and write any logging to stderr`
+	case strings.Contains(lower, "modulenotfounderror") || strings.Contains(lower, "cannot find module") || strings.Contains(lower, "no module named"):
+		return "only the language's standard library is available; packages cannot be installed"
+	case strings.Contains(lower, "operation not permitted") || strings.Contains(lower, "permission denied") || strings.Contains(lower, "read-only file system"):
+		return "the sandbox blocks file writes outside its temporary directory"
+	case strings.Contains(lower, "nodename nor servname") || strings.Contains(lower, "name or service not known") || strings.Contains(lower, "network is unreachable") || strings.Contains(lower, "urlopen error"):
+		return "the sandbox has no network access"
+	}
+	return ""
+}
+
+func tailLines(value string, lines, limit int) string {
+	value = strings.TrimSpace(value)
+	parts := strings.Split(value, "\n")
+	if len(parts) > lines {
+		value = "…\n" + strings.Join(parts[len(parts)-lines:], "\n")
+	}
+	if len(value) > limit {
+		value = "…" + value[len(value)-limit:]
+	}
+	return value
+}
+
+func headText(value string, limit int) string {
+	value = strings.TrimSpace(value)
+	if len(value) > limit {
+		value = value[:limit] + "…"
+	}
+	return value
+}
+
+// NewSet builds a tool surface from already validated bundles, such as a
+// staged bundle whose example calls run before it is installed.
+func NewSet(installed ...Installed) Set {
+	return Set{extensions: installed}
+}
+
+// withoutShimNoise drops macOS interpreter-shim cache warnings, which every
+// sandboxed python3 or node run may print and which never explain a failure.
+func withoutShimNoise(value string) string {
+	var kept []string
+	for _, line := range strings.Split(value, "\n") {
+		if !strings.Contains(line, "xcrun_db") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
 }

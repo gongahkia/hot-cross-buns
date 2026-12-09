@@ -29,6 +29,22 @@ type chatExtensionTool struct {
 	Language       string          `json:"language"`
 	Source         string          `json:"source"`
 	TimeoutSeconds int             `json:"timeout_seconds,omitempty"`
+	// Examples run in the sandbox after the user approves and before the
+	// bundle is installed. A failing example installs nothing.
+	Examples []chatExtensionExample `json:"examples,omitempty"`
+}
+
+type chatExtensionExample struct {
+	Arguments json.RawMessage `json:"arguments"`
+	Expect    string          `json:"expect,omitempty"`
+}
+
+// ExtensionCheck is one example call shown in the review and run before
+// install.
+type ExtensionCheck struct {
+	Tool      string          `json:"tool"`
+	Arguments json.RawMessage `json:"arguments"`
+	Expect    string          `json:"expect,omitempty"`
 }
 
 type chatExtensionChange struct {
@@ -53,6 +69,7 @@ type ExtensionSetupReview struct {
 	FromHash    string              `json:"from_bundle_sha256,omitempty"`
 	Tools       []string            `json:"tools,omitempty"`
 	Files       []ExtensionFileView `json:"files,omitempty"`
+	Checks      []ExtensionCheck    `json:"checks,omitempty"`
 	Effect      string              `json:"effect"`
 }
 
@@ -236,7 +253,18 @@ func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, s
 	}
 	var toolNames []string
 	var tools []map[string]any
+	var checks []ExtensionCheck
 	for _, tool := range value.Tools {
+		if len(tool.Examples) > 3 {
+			return workrun.AppMutation{}, fmt.Errorf("tool %q has more than 3 examples", tool.Name)
+		}
+		for _, example := range tool.Examples {
+			var object map[string]any
+			if json.Unmarshal(example.Arguments, &object) != nil || object == nil {
+				return workrun.AppMutation{}, fmt.Errorf("tool %q example arguments must be a JSON object", tool.Name)
+			}
+			checks = append(checks, ExtensionCheck{Tool: tool.Name, Arguments: example.Arguments, Expect: example.Expect})
+		}
 		interpreter, ok := chatExtensionInterpreters[tool.Language]
 		if !ok {
 			return workrun.AppMutation{}, fmt.Errorf("tool %q language must be python, node or shell", tool.Name)
@@ -294,7 +322,7 @@ func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, s
 	}
 	// Show the manifest first, then instructions and tools in written order.
 	files = append(files[len(files)-1:], files[:len(files)-1]...)
-	review := ExtensionSetupReview{Setting: "extension_setup", Action: "create", ID: prepared.ID, Name: prepared.Name, Description: prepared.Description, Hash: prepared.Hash, Replaces: prepared.AlreadyInstalled, Tools: toolNames, Files: files,
+	review := ExtensionSetupReview{Setting: "extension_setup", Action: "create", ID: prepared.ID, Name: prepared.Name, Description: prepared.Description, Hash: prepared.Hash, Replaces: prepared.AlreadyInstalled, Tools: toolNames, Files: files, Checks: checks,
 		Effect: "Install these exact files and enable the extension for future chats. Its instructions join the assistant's guidance. Each tool call asks for review and runs sandboxed without network access or file writes."}
 	if prepared.AlreadyInstalled {
 		current, err := installedExtension(store, value.ID)
@@ -319,8 +347,15 @@ func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, s
 	if prepared.AlreadyInstalled {
 		summary = "Extension updated: " + prepared.ID
 	}
+	if len(checks) > 0 {
+		review.Effect += " Before installing, HCB runs the example calls below in the same sandbox; if one fails, nothing is installed."
+	}
 	return workrun.AppMutation{Review: true, Summary: summary, Preview: review, Discard: discard, Apply: func(ctx context.Context) (any, error) {
 		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := runExtensionChecks(ctx, store, prepared.Token, prepared.Hash, prepared.ID, checks); err != nil {
+			discard()
 			return nil, err
 		}
 		installed, err := store.CommitPrepared(prepared.Token, prepared.Hash, value.Replace)
@@ -596,4 +631,51 @@ func splitLines(value string) []string {
 		return nil
 	}
 	return strings.Split(strings.TrimSuffix(value, "\n"), "\n")
+}
+
+// runExtensionChecks runs reviewed example calls against the staged bundle,
+// sandboxed like any tool call, before anything is installed.
+func runExtensionChecks(ctx context.Context, store extension.Store, token, hash, id string, checks []ExtensionCheck) error {
+	if len(checks) == 0 {
+		return nil
+	}
+	bundle, err := store.PreparedBundle(token, hash)
+	if err != nil {
+		return err
+	}
+	empty, err := os.MkdirTemp("", "hcb-extension-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(empty)
+	root, err := workspace.Open(empty)
+	if err != nil {
+		return err
+	}
+	policy := extension.ToolPolicy{Sandbox: sandbox.DefaultPolicy(), Approve: func(context.Context, string, string) error { return nil }}
+	tools := map[string]workrun.ExtensionTool{}
+	for _, owned := range extension.NewSet(bundle).OwnedTools(root, policy) {
+		tools[owned.Tool.Definition().Name] = workrun.ExtensionTool{Extension: owned.Extension, Hash: owned.Hash, Tool: owned.Tool}
+	}
+	for index, check := range checks {
+		tool, ok := tools[extension.ToolName(id, check.Tool)]
+		if !ok {
+			return fmt.Errorf("example %d names unknown tool %q", index+1, check.Tool)
+		}
+		result, err := tool.Tool.Execute(ctx, check.Arguments)
+		if err != nil {
+			return fmt.Errorf("not installed: example %d (%s %s) failed: %w. Fix the tool and send the extension again for review", index+1, check.Tool, check.Arguments, err)
+		}
+		if check.Expect != "" && !strings.Contains(result.Content, check.Expect) {
+			return fmt.Errorf("not installed: example %d (%s %s) returned %q, which does not contain %q. Fix the tool and send the extension again for review", index+1, check.Tool, check.Arguments, clipText(result.Content, 500), check.Expect)
+		}
+	}
+	return nil
+}
+
+func clipText(value string, limit int) string {
+	if len(value) > limit {
+		return value[:limit] + "…"
+	}
+	return value
 }

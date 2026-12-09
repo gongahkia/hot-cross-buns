@@ -3,6 +3,7 @@ package extension
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -459,5 +460,36 @@ func TestReplacementKeepsOnePreviousVersionAndRollbackSwaps(t *testing.T) {
 	}
 	if _, ok, _ := store.Previous("versioned"); ok {
 		t.Fatal("remove left the previous version behind")
+	}
+}
+
+func TestToolFailuresCarryDiagnosticsAndAHint(t *testing.T) {
+	source := writeExtension(t, `{"version":1,"id":"failing","name":"Failing","tools":[
+  {"name":"chatty","description":"d","parameters":{"type":"object"},"command":["bin/chatty"]},
+  {"name":"crash","description":"d","parameters":{"type":"object"},"command":["bin/crash"]}]}`, map[string]fileSpec{
+		"bin/chatty": {contents: "#!/bin/sh\necho starting\nprintf '%s\\n' '{\"content\":\"x\"}'\n", mode: 0o755},
+		"bin/crash":  {contents: "#!/bin/sh\necho 'ModuleNotFoundError: No module named requests' >&2\nexit 1\n", mode: 0o755},
+	})
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed, err := store.Install(source, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := NewSet(installed).Tools(root, ToolPolicy{Sandbox: sandbox.Policy{Mode: sandbox.Off}, Approve: func(context.Context, string, string) error { return nil }})
+	_, err = tools[0].Execute(context.Background(), json.RawMessage(`{}`))
+	var failure *ToolFailure
+	if !errors.As(err, &failure) || failure.Kind != "bad_response" || failure.Stdout == "" || !strings.Contains(err.Error(), "print exactly one JSON object") {
+		t.Fatalf("bad response: %v", err)
+	}
+	_, err = tools[1].Execute(context.Background(), json.RawMessage(`{}`))
+	if !errors.As(err, &failure) || failure.Kind != "exit" || !strings.Contains(failure.Stderr, "ModuleNotFoundError") || !strings.Contains(err.Error(), "standard library") {
+		t.Fatalf("crash: %v", err)
 	}
 }

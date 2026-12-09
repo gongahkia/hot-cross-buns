@@ -21,6 +21,7 @@ export function settingsView({ state = {}, scheduled = {}, navigate, backend, re
       ['Web search', 'search', 'Choose a search service and check its access.', () => backend('/search')],
       ['Memory & privacy', 'brain', 'Chat learning, earlier-chat retrieval, and recall settings.', () => backend('/memory')],
       ['Skills and routines', 'book-open', 'Inspect saved procedures and manage future availability.', () => backend('/routines')],
+      ['Extensions', 'code', 'Installed extensions, always-allowed tools, versions, and recent failures.', () => backend('/extensions')],
       ['Scheduled tasks', 'calendar-days', 'Recurring checks and ongoing responsibilities.', () => navigate('/scheduled')],
     ]],
     ['This device', [

@@ -13,6 +13,7 @@ const pages = new Map([
   ['attention', ['Overview', '/overview', true]],
   ['what needs me', ['Overview', '/overview', true]],
   ['skills and routines', ['Skills and routines', '/routines']],
+  ['extensions', ['Extensions', '/extensions']],
   ['web search', ['Web search', '/search']],
   ['browser access', ['Browser access', '/browser']],
   ['computer access', ['Computer access', '/computer']],

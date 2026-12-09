@@ -3,9 +3,11 @@ package workrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/extensionaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
 
@@ -88,5 +90,30 @@ func TestEnabledExtensionToolsStartListed(t *testing.T) {
 	}
 	if names := initialWorkTools(surface, true); len(names) != 0 {
 		t.Fatalf("compact context listed extension tools: %v", names)
+	}
+}
+
+type failingTool struct{}
+
+func (failingTool) Definition() agent.ToolDefinition {
+	return agent.ToolDefinition{Name: "extension_demo_fail"}
+}
+func (failingTool) Execute(context.Context, json.RawMessage) (agent.ToolResult, error) {
+	return agent.ToolResult{}, errors.New("script crashed")
+}
+
+func TestFailedExtensionCallsAreRecordedForSettings(t *testing.T) {
+	state := t.TempDir()
+	request := Request{StateDir: state, ForegroundApp: true, ApproveExtensionCall: func(context.Context, ExtensionReview) (string, error) { return "once", nil },
+		ExtensionTools: func(workspace.Root) []ExtensionTool {
+			return []ExtensionTool{{Extension: "demo", Hash: "sha256:x", Tool: failingTool{}}}
+		}}
+	if _, err := extensionTools(request, workspace.Root{})[0].Execute(context.Background(), json.RawMessage(`{"q":1}`)); err == nil {
+		t.Fatal("failure hidden")
+	}
+	store, _ := extensionaccess.Open(state)
+	failures, err := store.Failures("demo")
+	if err != nil || len(failures) != 1 || failures[0].Error != "script crashed" || failures[0].Arguments != `{"q":1}` || failures[0].Hash != "sha256:x" {
+		t.Fatal(failures, err)
 	}
 }

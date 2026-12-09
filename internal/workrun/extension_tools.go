@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/extensionaccess"
@@ -44,7 +45,7 @@ func (t reviewedExtensionTool) Execute(ctx context.Context, arguments json.RawMe
 		return agent.ToolResult{}, err
 	}
 	if policy.Allows(t.scope) {
-		return t.inner.Execute(ctx, arguments)
+		return t.run(ctx, store, arguments)
 	}
 	if t.request.ApproveExtensionCall == nil || !t.request.ForegroundApp {
 		return agent.ToolResult{}, errors.New("this extension tool needs review in the foreground Hot Cross Buns app; the user can always allow it there")
@@ -67,7 +68,17 @@ func (t reviewedExtensionTool) Execute(ctx context.Context, arguments json.RawMe
 	default:
 		return agent.ToolResult{}, errors.New("invalid extension permission choice")
 	}
-	return t.inner.Execute(ctx, arguments)
+	return t.run(ctx, store, arguments)
+}
+
+// run executes the sidecar and keeps a record of failures for the user's
+// Extensions settings page. Cancellation is not a failure of the tool.
+func (t reviewedExtensionTool) run(ctx context.Context, store extensionaccess.Store, arguments json.RawMessage) (agent.ToolResult, error) {
+	result, err := t.inner.Execute(ctx, arguments)
+	if err != nil && ctx.Err() == nil {
+		_ = store.RecordFailure(extensionaccess.Failure{At: time.Now().UTC(), Extension: t.scope.Extension, Hash: t.scope.Hash, Tool: t.scope.Tool, Arguments: string(arguments), Error: err.Error()})
+	}
+	return result, err
 }
 
 // extensionTools exposes enabled extension tools. Foreground chat offers

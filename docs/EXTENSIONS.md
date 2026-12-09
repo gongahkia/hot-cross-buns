@@ -181,6 +181,14 @@ the user approves:
    installed and points the model to `update`.
 4. `enable`, `disable` and `remove` each go through the same review card.
 
+Each tool may carry up to three `examples` (`{arguments, expect?}`). The
+review card lists them. After the user approves, and before anything is
+installed, HCB runs them against the staged bundle under the same sandbox as
+a real call, with an empty temporary folder as the workspace. A failing
+example, or a result that does not contain `expect`, installs nothing and
+discards the staged copy. The error goes back to the model with the
+diagnostics below so it can fix the tool and send it for review again.
+
 The request value is capped at 16 KiB, the existing app-update limit. Ids must
 match `^[a-z0-9][a-z0-9-]{0,47}$`.
 
@@ -227,12 +235,41 @@ network, and no writes to the user's files. Only stdout is parsed as the JSON
 response. Stderr (for example macOS `xcrun` shim warnings) is kept separately
 and appears only in failure messages.
 
+### Debugging failures
+
+A failed tool call returns a structured error (`extension.ToolFailure`): the
+kind (`timeout`, `exit`, `bad_response`, `too_large`), the last 20 lines of
+stderr, the start of stdout and a hint for the likely fix. Hints cover
+response-format errors, missing packages, blocked network access and blocked
+file writes. macOS interpreter-shim cache warnings (`xcrun_db`) are dropped,
+because sandboxed runs print them every time.
+
+Each failed call in a run is also kept in
+`<state>/hot-cross-buns/extension-permissions/failures.json`. That covers
+the 20 most recent per extension, with arguments clipped to 500 bytes and
+errors to 4,000. The log stays on this device. Cancelled calls are not
+recorded.
+
+### Settings → Extensions
+
+The settings page (`/extensions`, also "open extensions" in chat) lists each
+installed extension with its state, tool count, always-allowed tools and
+recent failures. An extension's page shows:
+
+- its tools and whether each asks or is always allowed;
+- the installed and previous version hashes, and which files differ;
+- its instructions;
+- its recent failures.
+
+Its actions are Enable or Disable, Stop always allowing a tool, Roll back to
+the previous version, Clear failure history and Remove. Every action carries
+the bundle hash the page was showing. If the extension changed in the
+meantime, the action is refused and the user is asked to open it again.
+
 ### Known limits
 
 - The onboarding conversation (`desktop.introduction` not finished) is a
   separate path and does not see extension tools.
-- Grants can be inspected and dropped from chat (`disable`) but not yet from a
-  Settings page.
 - Tools cannot use the network or keep their own data between calls.
 - The sandbox resolves real paths. Tests that place the data directory under a
   symlinked temp path (macOS `/var` → `/private/var`) must use
@@ -262,3 +299,16 @@ isolated profile, Pi `openai-codex/gpt-5.6-luna`, synthetic text):
 4. Asked to roll back, the model sent `rollback`. After approval, the
    installed bundle was the original and the updated one was kept as the
    previous version.
+
+Live check of the settings page and install checks (9 December 2026, same
+profile):
+
+1. "open extensions" opened the page. Word Tools showed as enabled with one
+   tool. Its page showed the installed and previous hashes, the three
+   differing files, and Disable, Roll back and Remove.
+2. Asked for a `page-title` tool that downloads a URL, the model first
+   declined, citing the sandbox's lack of network access. Told to try anyway,
+   it sent an example for https://example.com, which the review card listed.
+3. After approval, the example failed with the Python traceback ending in
+   `nodename nor servname`. Nothing was installed. The model reported that
+   the tool cannot work without network access.

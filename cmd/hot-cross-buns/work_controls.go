@@ -28,6 +28,8 @@ func workControlsWithConnections(stateDir string, connections *connectionControl
 		switch family {
 		case "routines":
 			return routineControl(ctx, stateDir, action, args)
+		case "extensions":
+			return extensionControl(ctx, stateDir, action, args)
 		case "check-timing":
 			return checkTimingControl(ctx, stateDir, action, args)
 		case "search":
