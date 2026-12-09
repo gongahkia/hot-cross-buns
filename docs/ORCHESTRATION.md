@@ -52,7 +52,12 @@ JavaScript `exec` tool. A turn that offers HCB tools therefore enables Codex's
 code-mode host, a V8 isolate without file system or network access, so those
 calls can reach HCB. Turns without HCB tools keep it disabled. Tool turns also
 opt into Codex's raw response events, which report each sample's token usage
-before a call ends the turn. The `cli_codex` specialist remains available for delegated
+before a call ends the turn. One Codex turn may take up to 10 minutes
+(`codexTurnTimeoutSeconds`): when the router hands Work to Codex as the worker,
+a reasoning model writing a whole file or tool in one turn routinely needs
+several minutes, and the earlier 150-second bound failed such runs. The
+selected model still orchestrates; the router may choose a configured worker
+from another provider unless the run is pinned. The `cli_codex` specialist remains available for delegated
 assignments. [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Current CLI adapters](SUBAGENTS_AND_CLI_INTEROP.md)
 
 ### Use a signed-in Codex CLI

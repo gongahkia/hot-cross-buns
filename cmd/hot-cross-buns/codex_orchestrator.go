@@ -76,9 +76,15 @@ func codexEngine(name string) (cliagent.CodexModel, error) {
 	}
 	return cliagent.CodexModel{Effort: effort, Config: cliagent.Config{
 		Kind: "codex", AuthMode: "codex_login", CodexHome: home, Executable: path,
-		Model: name, TimeoutSeconds: 150,
+		Model: name, TimeoutSeconds: codexTurnTimeoutSeconds,
 	}}, nil
 }
+
+// codexTurnTimeoutSeconds bounds one Codex CLI turn. The same engine serves
+// as a Work worker, where a reasoning model writing a whole file or tool in
+// one turn routinely needs several minutes; 150 seconds failed such runs.
+// The user can still stop a run at any time, and run budgets still apply.
+const codexTurnTimeoutSeconds = 600
 
 func configuredCodexOrchestrator(name string) (cliagent.CodexModel, error) {
 	name = strings.TrimSpace(name)
