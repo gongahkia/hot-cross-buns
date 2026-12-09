@@ -1089,3 +1089,14 @@ span:is(.file-edit-target, .file-edit-active):empty::after {
 .update-card .quiet-missed[hidden] { display: none; }
 .update-card .quiet-missed textarea { width: 100%; font: inherit; }
 .update-card .update-verdict { margin: .35rem 0; }
+.pair-page { max-width: 26rem; }
+.pair-page form { display: grid; gap: .5rem; margin-top: 1rem; }
+.pair-page input { font-size: 1.1rem; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: .5rem; }
+.pair-page #pair-code { letter-spacing: .2em; text-transform: uppercase; font-family: ui-monospace, monospace; }
+.pair-page button { min-height: 2.75rem; border-radius: 999px; border: 0; font-weight: 600; margin-top: .5rem; }
+.phone-access { margin-top: 1rem; }
+.phone-access h3 { font-size: .9rem; margin: 0 0 .4rem; }
+.phone-steps { padding-left: 1.2rem; font-size: .82rem; color: var(--muted); }
+.phone-code strong { font-family: ui-monospace, monospace; font-size: 1.3rem; letter-spacing: .2em; }
+.phone-devices { list-style: none; padding: 0; }
+.phone-devices li { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .3rem 0; border-top: 1px solid var(--line); }

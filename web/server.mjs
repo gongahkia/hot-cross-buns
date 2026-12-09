@@ -29,6 +29,7 @@ import { eventHooks } from './event-hooks.mjs';
 import * as backgroundService from './service.mjs';
 import { helper } from '../app-host/src/native.mjs';
 import { MAX_AUDIO_BYTES } from "../app-host/src/voice.mjs";
+import { phoneAccess, pairableOrigin } from './phone.mjs';
 import { announceReview, desktopNotify, notificationProfile, openNotification, registerNotificationHost, retainedUpdate } from './notifications.mjs';
 
 import brandCatalog from "../internal/branding/catalog.json" with { type: "json" };
@@ -56,6 +57,8 @@ const assets = new Map([
   ["/brands.mjs", ["brands.mjs", "text/javascript; charset=utf-8"]],
   ...brandCatalog.map(brand => ["/brands/" + brand.file, ["brands/" + brand.file, "image/png"]]),
   ["/", ["index.html", "text/html; charset=utf-8"]],
+  ["/pair", ["pair.html", "text/html; charset=utf-8"]],
+  ["/pair.mjs", ["pair.mjs", "text/javascript; charset=utf-8"]],
   ["/style.css", ["style.css", "text/css; charset=utf-8"]],
   ["/client.mjs", ["client.mjs", "text/javascript; charset=utf-8"]],
   ["/chats.mjs", ["chats.mjs", "text/javascript; charset=utf-8"]],
@@ -209,6 +212,40 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     }
     const value = await service.status(spec);
     return { installed: value.installed, current: value.current, service: runningAsService, supported: ["darwin", "linux", "win32"].includes(spec.platform) };
+  }
+  const phone = phoneAccess(options.userData);
+  let phoneServer;
+  async function syncPhoneListener() {
+    const value = await phone.status();
+    if (value.enabled && !phoneServer && !closing) {
+      const listener = createServer(handler(true));
+      listener.requestTimeout = 30000;
+      listener.headersTimeout = 10000;
+      await new Promise((resolve, reject) => {
+        listener.once('error', reject);
+        listener.listen(options.phonePort ?? value.port, '127.0.0.1', resolve);
+      });
+      phoneServer = listener;
+    } else if (!value.enabled && phoneServer) {
+      const listener = phoneServer;
+      phoneServer = undefined;
+      listener.closeAllConnections?.();
+      await new Promise(resolve => listener.close(resolve));
+    }
+    return { ...value, listening: phoneServer ? phoneServer.address().port : undefined };
+  }
+  async function managePhoneAccess(body) {
+    if (body.action === 'on' || body.action === 'off') await phone.setEnabled(body.action === 'on');
+    else if (body.action === 'pair') await phone.startPairing();
+    else if (body.action === 'remove') {
+      if (typeof body.id !== 'string') throw new RequestError(400, 'Choose a device to remove.');
+      await phone.remove(body.id);
+    } else if (body.action !== 'status') throw new RequestError(400, 'Choose a phone access action.');
+    try { return await syncPhoneListener(); }
+    catch (error) {
+      if (error.code === 'EADDRINUSE') throw new RequestError(409, `Port ${(await phone.status()).port} is in use, so phone access could not start.`);
+      throw error;
+    }
   }
   await buildBrowserDependencies();
   const host = new Application({ ...options, env: { ...(options.env ?? process.env), HOT_CROSS_BUNS_UI_FRONTEND: 'web' } });
@@ -379,6 +416,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       return {};
     }
     if (op === "background-service") return manageBackgroundService(body);
+    if (op === "phone-access") return managePhoneAccess(body);
     if (op === "desktop-notifications") {
       if (!["status", "on", "off"].includes(body.action)) throw new RequestError(400, "Choose whether to show notifications.");
       const output = await helper(host.binary, ["desktop-notifications", body.action], { maxBytes: 4096,
@@ -815,12 +853,55 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
   }
   host.on("change", broadcast);
 
-  const server = createServer(async (req, res) => {
+  // Requests on the phone listener need a paired device; everything that acts
+  // on the laptop itself stays on the local listener.
+  const laptopOnly = new Set(['background-service', 'desktop-notifications', 'phone-access', 'reconnect']);
+  async function phoneGate(req, res) {
+    const device = await phone.authorize(req.headers.cookie);
+    if (device) return { device, origin: device.origin };
+    const path = new URL(req.url, 'http://phone.invalid').pathname;
+    if (req.method === 'GET' && ['/pair', '/pair.mjs', '/style.css'].includes(path)) return { origin: '' };
+    if (req.method === 'POST' && path === '/api/pair') {
+      const from = req.headers.origin;
+      if (req.headers['content-type'] !== 'application/json' || req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin' || !pairableOrigin(from)) {
+        throw new RequestError(403, 'Open Hot Cross Buns through your private HTTPS address to pair.');
+      }
+      let body;
+      try { body = JSON.parse(await readBody(req, 2048)); } catch { throw new RequestError(400, 'Enter the code shown on your laptop.'); }
+      let token;
+      try { token = await phone.pair(body?.code, body?.name, from); }
+      catch (error) { throw new RequestError(403, error.message); }
+      res.writeHead(200, { ...headers, 'Content-Type': 'application/json; charset=utf-8', 'Set-Cookie': phone.cookie(token, from) });
+      res.end(JSON.stringify({ paired: true }));
+      return;
+    }
+    if (req.method === 'GET' && (path === '/' || !path.startsWith('/api/'))) {
+      res.writeHead(303, { ...headers, Location: '/pair' });
+      res.end();
+      return;
+    }
+    throw new RequestError(401, 'Pair this device from Settings on your laptop.');
+  }
+  const handler = remote => async (req, res) => {
     try {
-      const expected = "127.0.0.1:" + server.address().port;
-      if (req.headers.host !== expected) throw new RequestError(421, "Open the local address printed by the server.");
-      const origin = "http://" + expected;
+      let origin;
+      if (remote) {
+        const gate = await phoneGate(req, res);
+        if (!gate) return;
+        origin = gate.origin;
+        if (!gate.device) {
+          const asset = assets.get(new URL(req.url, 'http://phone.invalid').pathname);
+          const data = await readFile(new URL("./public/" + asset[0], import.meta.url));
+          res.writeHead(200, { ...headers, "Content-Type": asset[1] });
+          return res.end(data);
+        }
+      } else {
+        const expected = "127.0.0.1:" + server.address().port;
+        if (req.headers.host !== expected) throw new RequestError(421, "Open the local address printed by the server.");
+        origin = "http://" + expected;
+      }
       const url = new URL(req.url, origin);
+      if (remote && (url.pathname === '/api/notification-profile' || url.pathname.startsWith('/events/'))) throw new RequestError(404, "This page does not exist.");
       if (req.method === 'GET' && req.url === '/api/notification-profile') return json(res, 200, { profile });
       const eventPath = /^\/events\/([a-zA-Z0-9][a-zA-Z0-9_-]{0,95})$/.exec(url.pathname);
       if (req.method === 'POST' && eventPath) {
@@ -903,6 +984,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
         let body;
         try { body = JSON.parse(await readBody(req, 256 * 1024)); }
         catch (error) { if (error.status) throw error; throw new RequestError(400, "Invalid JSON."); }
+        if (remote && laptopOnly.has(body?.op)) throw new RequestError(403, "Change this on your laptop.");
         // Network probes are read-only and must not delay composer or task actions.
         const result = ['technical-activity', 'local-app-status', 'agent-changes'].includes(body?.op)
           ? await action(body)
@@ -946,7 +1028,8 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       if (res.headersSent) { res.end(); return; }
       json(res, error.status || (error.code ? 503 : 400), { error: error.code ? "The local host could not complete this action." : error.message });
     }
-  });
+  };
+  const server = createServer(handler(false));
   server.requestTimeout = 30000;
   server.headersTimeout = 10000;
   try {
@@ -956,6 +1039,8 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       server.once("error", reject);
       server.listen(port, "127.0.0.1", resolve);
     });
+    try { await syncPhoneListener(); }
+    catch (error) { console.error('Phone access could not start: ' + (error.code === 'EADDRINUSE' ? 'its port is in use.' : error.message)); }
     if (options.notifications) {
       try {
         notificationRegistration = await registerNotificationHost(host, server.address(), profile, options.notifications.launch);
@@ -971,12 +1056,14 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
   }
   return {
     url: "http://127.0.0.1:" + server.address().port,
+    get phoneUrl() { return phoneServer ? "http://127.0.0.1:" + phoneServer.address().port : undefined; },
     get backendProcessId() { return host.backend?.closed ? undefined : host.backend?.processId; },
     async close() {
       closing = true;
       voice.close();
       host.off("change", broadcast);
       const finished = new Promise(resolve => server.close(resolve));
+      if (phoneServer) { phoneServer.closeAllConnections?.(); await new Promise(resolve => phoneServer.close(resolve)); }
       for (const stream of streams) stream.end();
       await finished;
       await tail;

@@ -1,0 +1,78 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { phoneAccess, pairableOrigin, cookieValue } from '../phone.mjs';
+
+test('pairing codes are single use, expire, and lock after five wrong tries', async () => {
+  let clock = 1_000_000;
+  const access = phoneAccess(await mkdtemp(join(tmpdir(), 'hcb-phone-')), { now: () => clock });
+  await assert.rejects(access.startPairing(), /Turn on phone access/);
+  await access.setEnabled(true);
+  const { pairing } = await access.startPairing();
+  assert.match(pairing.code, /^[A-Z2-9]{8}$/);
+  await assert.rejects(access.pair(pairing.code, 'Phone', 'http://evil.example'), /private HTTPS/);
+  for (let i = 0; i < 5; i++) await assert.rejects(access.pair('WRONGCOD', 'Phone', 'https://laptop.ts.net'), /not right|Start pairing/);
+  await assert.rejects(access.pair(pairing.code, 'Phone', 'https://laptop.ts.net'), /Start pairing/);
+  const second = (await access.startPairing()).pairing;
+  clock += 11 * 60 * 1000;
+  await assert.rejects(access.pair(second.code, 'Phone', 'https://laptop.ts.net'), /Start pairing/);
+  const third = (await access.startPairing()).pairing;
+  const token = await access.pair(third.code.toLowerCase(), 'Pixel', 'https://laptop.ts.net');
+  await assert.rejects(access.pair(third.code, 'Again', 'https://laptop.ts.net'), /Start pairing/);
+  const device = await access.authorize('other=1; hcb_device=' + token);
+  assert.equal(device.name, 'Pixel');
+  assert.equal(device.origin, 'https://laptop.ts.net');
+  assert.equal(await access.authorize('hcb_device=nope'), undefined);
+  const listed = await access.status();
+  assert.ok(!JSON.stringify(listed).includes(token) && listed.devices.length === 1);
+  await access.setEnabled(false);
+  assert.equal(await access.authorize('hcb_device=' + token), undefined, 'turning phone access off blocks paired devices');
+  await access.setEnabled(true);
+  await access.remove(listed.devices[0].id);
+  assert.equal(await access.authorize('hcb_device=' + token), undefined);
+  assert.equal(pairableOrigin('http://127.0.0.1:4318'), true);
+  assert.equal(pairableOrigin('https://laptop.ts.net/path'), false);
+  assert.equal(cookieValue('a=b; hcb_device=x=y'), 'x=y');
+});
+
+test('the phone listener needs a paired device and keeps laptop settings local', { timeout: 60000 }, async () => {
+  const { fixture } = await import('./fixture.mjs');
+  const app = await fixture();
+  try {
+    const local = body => fetch(app.url + '/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: app.url }, body: JSON.stringify({ op: 'phone-access', ...body }) }).then(r => r.json());
+    assert.equal((await local({ action: 'status' })).enabled, false);
+    assert.equal(app.phoneUrl, undefined);
+    const on = await local({ action: 'on' });
+    assert.ok(on.listening && app.phoneUrl);
+    const phone = app.phoneUrl;
+    const home = await fetch(phone + '/', { redirect: 'manual' });
+    assert.equal(home.status, 303);
+    assert.equal(home.headers.get('location'), '/pair');
+    assert.equal((await fetch(phone + '/pair')).status, 200);
+    assert.equal((await fetch(phone + '/api/events')).status, 401);
+    assert.equal((await fetch(phone + '/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: phone }, body: '{"op":"stop"}' })).status, 401);
+    const { pairing } = await local({ action: 'pair' });
+    const pair = code => fetch(phone + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: phone }, body: JSON.stringify({ code, name: 'Test phone' }) });
+    assert.equal((await pair('AAAAAAAA')).status, 403);
+    const paired = await pair(pairing.code);
+    assert.equal(paired.status, 200);
+    const cookie = paired.headers.get('set-cookie').split(';')[0];
+    assert.match(paired.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
+    const asPhone = (body, origin = phone) => fetch(phone + '/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie }, body: JSON.stringify(body) });
+    assert.equal((await fetch(phone + '/', { headers: { Cookie: cookie } })).status, 200);
+    assert.equal((await asPhone({ op: 'phone-access', action: 'status' })).status, 403, 'pairing is managed on the laptop');
+    assert.equal((await asPhone({ op: 'background-service', action: 'remove' })).status, 403);
+    assert.equal((await asPhone({ op: 'review-queue' }, 'https://evil.example')).status, 403, 'another site cannot use the cookie');
+    const events = await fetch(phone + '/api/events', { headers: { Cookie: cookie } });
+    assert.equal(events.status, 200);
+    await events.body.cancel();
+    const { devices } = await local({ action: 'status' });
+    assert.equal(devices[0].name, 'Test phone');
+    await local({ action: 'remove', id: devices[0].id });
+    assert.equal((await fetch(phone + '/api/events', { headers: { Cookie: cookie } })).status, 401);
+    await local({ action: 'off' });
+    assert.equal(app.phoneUrl, undefined);
+  } finally { await app.close(); }
+});

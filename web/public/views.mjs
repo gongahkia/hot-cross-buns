@@ -52,7 +52,58 @@ function notificationToggle(request) {
   return box;
 }
 
-export function settingsView({ state = {}, scheduled = {}, navigate, backend, reactionMode = 'subtle', setReactionMode, backgroundService, desktopNotifications }) {
+export function phonePanel(request) {
+  const box = element('section', undefined, 'phone-access');
+  box.append(element('h3', 'Your phone'));
+  const label = element('label');
+  const input = element('input'); input.type = 'checkbox'; input.disabled = true;
+  label.append(input, element('span', ' Allow phone access'));
+  const hint = element('p', 'Checking…', 'hint');
+  const steps = element('ol', undefined, 'phone-steps');
+  const pairing = element('div', undefined, 'phone-pairing');
+  const devices = element('ul', undefined, 'phone-devices');
+  box.append(label, hint, steps, pairing, devices);
+  const act = body => request(body).then(show, error => { hint.textContent = error.message; input.disabled = false; });
+  function show(value) {
+    input.checked = !!value.enabled; input.disabled = false;
+    hint.textContent = value.enabled
+      ? (value.listening ? `Listening privately on this laptop (port ${value.listening}). Only paired devices can use it.` : 'On, but not listening yet.')
+      : 'Off. Hot Cross Buns is only reachable from this laptop.';
+    steps.replaceChildren();
+    pairing.replaceChildren();
+    devices.replaceChildren();
+    if (!value.enabled) return;
+    for (const text of ['Install Tailscale on this laptop and your phone, and sign in to both with the same account.',
+      `On this laptop, run: tailscale serve --bg ${value.listening || value.port}`,
+      'On your phone, open the https://…ts.net address Tailscale prints, then pair below.']) steps.append(element('li', text));
+    if (value.pairing) {
+      const code = element('p', undefined, 'phone-code');
+      code.append(element('span', 'Code: '), element('strong', value.pairing.code));
+      const minutes = Math.max(1, Math.round((value.pairing.expires - Date.now()) / 60000));
+      pairing.append(code, element('p', `Enter it on your phone within ${minutes} min. It works once.`, 'hint'));
+    } else {
+      const pair = element('button', 'Pair a phone', 'quiet');
+      pair.type = 'button';
+      pair.addEventListener('click', () => { pair.disabled = true; act({ action: 'pair' }); });
+      pairing.append(pair);
+    }
+    for (const device of value.devices) {
+      const item = element('li');
+      const seen = device.seen ? ' · last used ' + new Date(device.seen).toLocaleDateString() : '';
+      const remove = element('button', 'Remove', 'quiet');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', 'Remove ' + device.name);
+      remove.addEventListener('click', () => { remove.disabled = true; act({ action: 'remove', id: device.id }); });
+      item.append(element('span', device.name + seen), remove);
+      devices.append(item);
+    }
+  }
+  request({ action: 'status' }).then(show, error => { hint.textContent = error.message; });
+  input.addEventListener('change', () => { input.disabled = true; act({ action: input.checked ? 'on' : 'off' }); });
+  return box;
+}
+
+export function settingsView({ state = {}, scheduled = {}, navigate, backend, reactionMode = 'subtle', setReactionMode, backgroundService, desktopNotifications, phoneAccess }) {
   const root = element('section', undefined, 'settings-view');
   root.append(element('p', 'Your assistant, models, and local data.', 'hint'));
   const status = element('dl', undefined, 'view-facts');
@@ -83,6 +134,7 @@ export function settingsView({ state = {}, scheduled = {}, navigate, backend, re
     root.append(element('h3', name));
     if (name === 'This device' && backgroundService) root.append(backgroundToggle(backgroundService));
     if (name === 'This device' && desktopNotifications) root.append(notificationToggle(desktopNotifications));
+    if (name === 'This device' && phoneAccess) root.append(phonePanel(phoneAccess));
     for (const item of links) root.append(action(...item));
   }
   if (setReactionMode) {

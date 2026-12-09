@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Pair this phone · Hot Cross Buns</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/pair.mjs"></script>
+</head>
+<body>
+  <main class="paper pair-page">
+    <h1><span aria-hidden="true">🍞</span> Pair this phone</h1>
+    <p>On your laptop, open Hot Cross Buns, go to <strong>Settings → Your phone</strong> and choose <strong>Pair a phone</strong>. Enter the code it shows.</p>
+    <form id="pair-form">
+      <label for="pair-code">Pairing code</label>
+      <input id="pair-code" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" inputmode="text" maxlength="12" required>
+      <label for="pair-name">Name for this device</label>
+      <input id="pair-name" name="name" maxlength="60" placeholder="My phone">
+      <button type="submit" class="approval-primary">Pair</button>
+      <p id="pair-status" role="status"></p>
+    </form>
+  </main>
+</body>
+</html>

@@ -121,7 +121,7 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
   const serviceState={installed:false};
   const backgroundService={spec:()=>({platform:'darwin'}),status:async()=>({installed:serviceState.installed,current:serviceState.installed}),
     install:async()=>{serviceState.installed=true;},remove:async()=>{serviceState.installed=false;}};
-  const appOptions={binary,workspace,userData:join(root,'app'),env,startScheduler,backgroundService,desktopNotify};
+  const appOptions={binary,workspace,userData:join(root,'app'),env,startScheduler,backgroundService,desktopNotify,phonePort:0};
   try {
     app = await startWeb(appOptions, 0, voiceOptions);
     if (startInSide) {
@@ -140,7 +140,7 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
     throw error;
   }
   return {
-    get url() {return app.url;}, payloads, workspace, seededChats, draftFile, historyCache: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns/cache/conversations-v1.sqlite'),
+    get url() {return app.url;}, get phoneUrl() {return app.phoneUrl;}, payloads, workspace, seededChats, draftFile, historyCache: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns/cache/conversations-v1.sqlite'),
     traceDirectory: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns', 'traces'),
     get backendProcessId() {return app.backendProcessId;},
     crashBackend(pid = app.backendProcessId) {
