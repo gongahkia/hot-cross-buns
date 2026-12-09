@@ -155,3 +155,66 @@ the run sandbox already permits writes; any resulting worktree change remains
 subject to Hot Cross Buns's final diff, verifier, and explicit patch handoff review.
 Hot Cross Buns rejects symlinks and non-regular files in every extension bundle, and
 rehashes a bundle before reading its guidance or launching its sidecar.
+
+## Chat-created extensions (prototype)
+
+Hot Cross Buns can write its own extensions from a normal chat, in the spirit of
+a self-extending harness. Asking, for example, "make yourself an extension
+called word-tools with a python tool word_count" leads the chat model to call
+`hot_cross_buns_app_update` with `setting: "extension_setup"`
+(`action: create|enable|disable|remove`). `hot_cross_buns_app_inspect` with
+topic `extensions` lists what is installed.
+
+Creation follows the existing extension lifecycle. Nothing is installed until
+the user approves:
+
+1. HCB writes a draft bundle to a temporary directory. The bundle holds the
+   manifest, `prompts/instructions.md` and one `tools/<name>.<py|js|sh>` script
+   per tool. HCB adds the interpreter line itself (`python3`, `node` or `sh`).
+2. `Store.PrepareSource` hashes the draft. The inline approval card shows every
+   file verbatim and the bundle SHA-256.
+3. If the user declines, the prepared copy is discarded. If they approve,
+   `CommitPrepared` installs exactly the reviewed bytes, and the extension is
+   enabled in the profile settings. If an extension with that id is already
+   installed, the request needs `replace: true`.
+4. `enable`, `disable` and `remove` each go through the same review card.
+
+The request value is capped at 16 KiB, the existing app-update limit. Ids must
+match `^[a-z0-9][a-z0-9-]{0,47}$`.
+
+### Using an installed extension in chat
+
+In foreground chat, the guidance of each enabled global extension is appended
+to the system prompt. That guidance is labelled as user-reviewed and cannot
+widen permissions. Each tool is exposed as `extension_<id>_<tool>`. The first
+eight are listed up front, not deferred behind `discover_tools`, so the model
+can see them.
+
+Before every call, the user sees an inline "Run extension tool" card with the
+exact arguments. If they decline, the model gets a refusal as the tool result.
+If there is no review channel (for example in a background run), the call
+fails. The sidecar uses the protocol above under `sandbox.DefaultPolicy()`:
+no network, and no writes to the user's files. Only stdout is parsed as the
+JSON response. Stderr (for example macOS `xcrun` shim warnings) is kept
+separately and appears only in failure messages.
+
+### Known limits
+
+- Foreground chat only. Scheduled and background runs do not load
+  chat-created tools yet.
+- The onboarding conversation (`desktop.introduction` not finished) is a
+  separate path and does not see extension tools.
+- The sandbox resolves real paths. Tests that place the data directory under a
+  symlinked temp path (macOS `/var` → `/private/var`) must use
+  `filepath.EvalSymlinks` first. The default `~/.local/share` location is not
+  affected.
+- Scripts should use only the standard library, because there is no network
+  access for installing packages.
+
+Live check (isolated profile, `codex-cli/gpt-6-luna`, synthetic data):
+
+1. Chat created `word-tools`, and the review card showed the manifest,
+   instructions and Python source with the hash.
+2. After approval, a later chat called `extension_word-tools_word_count`.
+3. After the per-call approval, the chat answered "4 words, according to
+   word_count" for "alpha beta gamma delta".

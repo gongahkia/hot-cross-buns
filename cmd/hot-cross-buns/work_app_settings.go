@@ -30,6 +30,8 @@ func (c hotCrossBunsAppController) prepareSettings(ctx context.Context, change w
 		return c.prepareConnectionSetup(change)
 	case "mcp_setup":
 		return c.prepareMCPSetup(change)
+	case "extension_setup":
+		return c.prepareExtensionSetup(ctx, change)
 	case "memory_sync":
 		return c.prepareMemorySync(change)
 	case "work_effort":

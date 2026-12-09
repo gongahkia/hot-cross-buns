@@ -938,6 +938,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 		}{change, mutation})
 	}
 	surface = append(surface, applicationTools(e.App, request)...)
+	surface = append(surface, extensionTools(request, work.Source)...)
 	if chatMCP := newChatMCP(e.App, request, connectorPolicy); chatMCP != nil {
 		defer chatMCP.Close()
 		surface = append(surface, chatMCP)

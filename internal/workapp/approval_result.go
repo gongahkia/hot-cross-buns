@@ -3,6 +3,7 @@ package workapp
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -48,6 +49,45 @@ func approvalMessage(interaction workrun.Interaction) message {
 		result.result.Preview = nil
 		result.result.Fields = []uisnapshot.Field{{Label: "Server", Value: review.Connection.Server}, {Label: "Tool", Value: review.Tool}, {Label: "Project", Value: review.Connection.Repository}, {Label: "Arguments", Value: string(review.Arguments)}}
 		result.result.Footer = "Always allow includes reads and actions from this exact server in this project until revoked in Settings → Permissions. Changed configuration or executable needs fresh approval. Task mode, access boundaries and action receipts still apply."
+	}
+	var extensionSetup struct {
+		Setting, Action, ID, Name, Description, Effect string
+		Hash                                           string `json:"bundle_sha256"`
+		Replaces                                       bool   `json:"replaces_installed"`
+		Tools                                          []string
+		Files                                          []struct{ Path, Content string }
+	}
+	if interaction.Kind == "app_change" && json.Unmarshal(preview, &extensionSetup) == nil && extensionSetup.Setting == "extension_setup" {
+		titles := map[string]string{"create": "Install extension", "enable": "Enable extension", "disable": "Disable extension", "remove": "Remove extension"}
+		result.result.Title = titles[extensionSetup.Action] + ": " + extensionSetup.ID
+		result.result.Summary = extensionSetup.Description
+		result.result.Preview = nil
+		result.result.Fields = []uisnapshot.Field{{Label: "Extension", Value: extensionSetup.ID}}
+		if extensionSetup.Name != "" {
+			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Name", Value: extensionSetup.Name})
+		}
+		if len(extensionSetup.Tools) > 0 {
+			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Tools", Value: strings.Join(extensionSetup.Tools, ", ")})
+		}
+		if extensionSetup.Hash != "" {
+			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Bundle SHA-256", Value: extensionSetup.Hash})
+		}
+		if extensionSetup.Replaces {
+			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Replaces", Value: "the installed extension with this id"})
+		}
+		for _, file := range extensionSetup.Files {
+			result.result.Sections = append(result.result.Sections, uisnapshot.ResultSection{Title: file.Path, Markdown: codeFence(file.Path, file.Content)})
+		}
+		result.result.Lines = []string{extensionSetup.Effect}
+		result.result.Footer = "Approve installs exactly these bytes. Disable or remove it later by asking in chat."
+	}
+	var extensionCall workrun.ExtensionReview
+	if interaction.Kind == "app_change" && json.Unmarshal(preview, &extensionCall) == nil && extensionCall.Kind == "extension_call" {
+		result.result.Title = "Run extension tool: " + extensionCall.Extension
+		result.result.Summary = extensionCall.Effect
+		result.result.Preview = nil
+		result.result.Fields = []uisnapshot.Field{{Label: "Tool", Value: extensionCall.Tool}, {Label: "Arguments", Value: string(extensionCall.Arguments)}}
+		result.result.Footer = "Allows this call once."
 	}
 	var consolidation struct {
 		Setting, Action, Effect string
@@ -144,4 +184,23 @@ func approvalMessage(interaction workrun.Interaction) message {
 		result.result.Footer = "Allow once applies to this change. Always allow scheduling lets HCB manage saved tasks until revoked in Settings → Permissions. Task execution keeps its separate file, account and action permissions."
 	}
 	return result
+}
+
+// codeFence shows reviewed file bytes verbatim. The fence is longer than any
+// backtick run in the file, so file content cannot close it early.
+func codeFence(path, content string) string {
+	longest, run := 0, 0
+	for _, r := range content {
+		if r == '`' {
+			run++
+			if run > longest {
+				longest = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", max(3, longest+1))
+	language := map[string]string{".py": "python", ".js": "javascript", ".sh": "sh", ".json": "json", ".md": "markdown"}[filepath.Ext(path)]
+	return fence + language + "\n" + strings.TrimRight(content, "\n") + "\n" + fence
 }

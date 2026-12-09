@@ -289,14 +289,17 @@ func (t SidecarTool) Execute(ctx context.Context, arguments json.RawMessage) (ag
 	defer prepared.Cleanup()
 	command := prepared.Command
 	command.Stdin = bytes.NewReader(request)
+	// The response is stdout only; diagnostics on stderr (including platform
+	// interpreter shims) are reported on failure and never parsed.
+	diagnostics := &boundedBuffer{limit: maxToolOutputBytes}
 	command.Stdout = output
-	command.Stderr = output
+	command.Stderr = diagnostics
 	if err := command.Run(); err != nil {
 		if errors.Is(runContext.Err(), context.DeadlineExceeded) {
 			return agent.ToolResult{}, fmt.Errorf("extension %q tool %q timed out", t.installed.Manifest.ID, t.specification.Name)
 		}
-		message := strings.TrimSpace(output.String())
-		if output.truncated {
+		message := strings.TrimSpace(diagnostics.String() + "\n" + output.String())
+		if output.truncated || diagnostics.truncated {
 			message += " (output truncated)"
 		}
 		if message == "" {
@@ -678,4 +681,40 @@ func projectExtensionDirectory(repository string) (string, bool, error) {
 		return "", false, errors.New("project extensions directory must be a real directory")
 	}
 	return directory, true, nil
+}
+
+// LoadInstalled resolves only the user's enabled, installed extensions. Chat
+// has no repository, so project extensions and their trust never apply.
+func (r Resolver) LoadInstalled() (Set, error) {
+	if r.store.path == "" {
+		return Set{}, nil
+	}
+	global, err := r.store.List()
+	if err != nil {
+		return Set{}, err
+	}
+	var loaded []Installed
+	for _, installed := range global {
+		if r.enabled[installed.Manifest.ID] {
+			loaded = append(loaded, installed)
+		}
+	}
+	return Set{extensions: loaded}, nil
+}
+
+// OwnedTool pairs a sidecar tool with the extension that declares it.
+type OwnedTool struct {
+	Extension string
+	Tool      agent.Tool
+}
+
+// OwnedTools is Tools with each tool's declaring extension.
+func (s Set) OwnedTools(root workspace.Root, policy ToolPolicy) []OwnedTool {
+	var result []OwnedTool
+	for _, installed := range s.extensions {
+		for _, specification := range installed.Manifest.Tools {
+			result = append(result, OwnedTool{Extension: installed.Manifest.ID, Tool: SidecarTool{installed: installed, specification: specification, root: root, policy: policy}})
+		}
+	}
+	return result
 }

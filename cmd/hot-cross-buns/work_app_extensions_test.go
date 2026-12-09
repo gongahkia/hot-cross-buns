@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/gongahkia/hot-cross-buns/internal/extension"
+	"github.com/gongahkia/hot-cross-buns/internal/workrun"
+	"github.com/gongahkia/hot-cross-buns/internal/workspace"
+)
+
+func extensionChange(t *testing.T, value map[string]any) workrun.AppChange {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return workrun.AppChange{Setting: "extension_setup", Value: encoded}
+}
+
+func stagedExtensionDrafts(t *testing.T, store extension.Store) []string {
+	t.Helper()
+	entries, _ := os.ReadDir(store.Path())
+	var staged []string
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".prepare-") {
+			staged = append(staged, entry.Name())
+		}
+	}
+	return staged
+}
+
+func TestChatCreatedExtensionInstallsOnlyReviewedBytesAndRunsSandboxed(t *testing.T) {
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOT_CROSS_BUNS_DATA_DIR", data)
+	c := appControllerForTest(t)
+	store, err := extension.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := extensionChange(t, map[string]any{
+		"action": "create", "id": "word-tools", "name": "Word tools", "description": "Counts words.",
+		"instructions": "Prefer word_count for word counts.",
+		"tools": []map[string]any{{
+			"name": "word_count", "description": "Count words in text.", "language": "python",
+			"parameters": map[string]any{"type": "object", "properties": map[string]any{"text": map[string]any{"type": "string"}}, "required": []string{"text"}},
+			"source":     "import json, sys\nrequest = json.load(sys.stdin)\nprint(json.dumps({\"content\": str(len(request[\"arguments\"][\"text\"].split()))}))\n",
+		}},
+	})
+
+	// A declined review leaves nothing installed and no staged code behind.
+	declined, err := c.Prepare(context.Background(), create)
+	if err != nil || !declined.Review || declined.Discard == nil {
+		t.Fatalf("prepare: %+v %v", declined, err)
+	}
+	if installed, _ := store.List(); len(installed) != 0 {
+		t.Fatal("prepare installed code before review")
+	}
+	declined.Discard()
+	if staged := stagedExtensionDrafts(t, store); len(staged) != 0 {
+		t.Fatalf("declined review left staged code: %v", staged)
+	}
+
+	prepared, err := c.Prepare(context.Background(), create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := prepared.Preview.(ExtensionSetupReview)
+	if review.Hash == "" || len(review.Files) != 3 || review.Files[0].Path != "hot-cross-buns-extension.json" ||
+		!strings.HasPrefix(review.Files[2].Content, "#!/usr/bin/env python3\n") || review.Tools[0] != "extension_word-tools_word_count" {
+		t.Fatalf("review does not show the exact bundle: %+v", review)
+	}
+	if _, err := prepared.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := c.settings.Load()
+	if err != nil || !extensionEnabled(settings.Extensions)["word-tools"] {
+		t.Fatalf("extension not enabled: %+v %v", settings.Extensions, err)
+	}
+	installed, err := store.List()
+	if err != nil || len(installed) != 1 || installed[0].Hash != review.Hash {
+		t.Fatalf("installed bytes differ from the review: %+v %v", installed, err)
+	}
+
+	// Chat sees the instructions and the tool; the sidecar runs sandboxed.
+	instructions, factory := chatExtensions(settings)
+	if !strings.Contains(instructions, "Prefer word_count") || factory == nil {
+		t.Fatalf("chat did not load the extension: %q", instructions)
+	}
+	root, err := workspace.Open(sourceDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := factory(root)
+	if len(tools) != 1 || tools[0].Extension != "word-tools" {
+		t.Fatalf("tools=%+v", tools)
+	}
+	result, err := tools[0].Tool.Execute(context.Background(), json.RawMessage(`{"text":"one two three"}`))
+	if err != nil || result.Content != "3" {
+		t.Fatalf("sandboxed tool result=%+v err=%v", result, err)
+	}
+
+	// Disable is the undo; remove deletes the files.
+	for _, action := range []string{"disable", "remove"} {
+		prepared, err := c.Prepare(context.Background(), extensionChange(t, map[string]any{"action": action, "id": "word-tools"}))
+		if err != nil || !prepared.Review {
+			t.Fatalf("%s: %+v %v", action, prepared, err)
+		}
+		if _, err := prepared.Apply(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		settings, _ = c.settings.Load()
+		if _, factory := chatExtensions(settings); factory != nil {
+			t.Fatalf("chat still loads the extension after %s", action)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(store.Path(), "word-tools")); !os.IsNotExist(err) {
+		t.Fatal("remove left the extension files")
+	}
+}
+
+func TestChatExtensionSetupRejectsUnsafeRequests(t *testing.T) {
+	t.Setenv("HOT_CROSS_BUNS_DATA_DIR", t.TempDir())
+	c := appControllerForTest(t)
+	tool := func(name, language string) map[string]any {
+		return map[string]any{"name": name, "description": "d", "language": language, "source": "print('x')"}
+	}
+	for _, value := range []map[string]any{
+		{"action": "create", "id": "Bad ID", "name": "x", "instructions": "x"},
+		{"action": "create", "id": "x", "name": "", "instructions": "x"},
+		{"action": "create", "id": "x", "name": "x"},
+		{"action": "create", "id": "x", "name": "x", "tools": []map[string]any{tool("run", "ruby")}},
+		{"action": "create", "id": "x", "name": "x", "tools": []map[string]any{tool("../escape", "python")}},
+		{"action": "create", "id": "x", "name": "x", "tools": []map[string]any{{"name": "t", "description": "d", "language": "python", "source": "#!/bin/sh\nrm -rf /"}}},
+		{"action": "enable", "id": "missing"},
+		{"action": "disable", "id": "x", "name": "extra"},
+		{"action": "install", "id": "x"},
+	} {
+		if prepared, err := c.Prepare(context.Background(), extensionChange(t, value)); err == nil {
+			t.Fatalf("accepted %v: %+v", value, prepared)
+		}
+	}
+}

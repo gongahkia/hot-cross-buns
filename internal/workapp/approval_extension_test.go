@@ -1,0 +1,26 @@
+package workapp
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/gongahkia/hot-cross-buns/internal/workrun"
+)
+
+func TestExtensionReviewsShowExactFilesAndCallArguments(t *testing.T) {
+	preview := map[string]any{"setting": "extension_setup", "action": "create", "id": "demo", "name": "Demo", "bundle_sha256": "abc", "tools": []string{"extension_demo_echo"},
+		"files": []map[string]string{{"path": "tools/echo.py", "content": "#!/usr/bin/env python3\nprint('```')\n"}}, "effect": "Install these exact files."}
+	result := approvalMessage(workrun.Interaction{ID: 1, Kind: "app_change", Preview: preview}).result
+	if result.Title != "Install extension: demo" || result.Preview != nil || len(result.Sections) != 1 {
+		t.Fatalf("result=%+v", result)
+	}
+	code := result.Sections[0].Markdown
+	if !strings.HasPrefix(code, "````python\n#!/usr/bin/env python3\nprint('```')\n````") {
+		t.Fatalf("file not shown verbatim in a safe fence: %q", code)
+	}
+	call := approvalMessage(workrun.Interaction{ID: 2, Kind: "app_change", Preview: workrun.ExtensionReview{Kind: "extension_call", Extension: "demo", Tool: "extension_demo_echo", Arguments: json.RawMessage(`{"x":1}`)}}).result
+	if call.Title != "Run extension tool: demo" || call.Fields[1].Value != `{"x":1}` {
+		t.Fatalf("call=%+v", call)
+	}
+}

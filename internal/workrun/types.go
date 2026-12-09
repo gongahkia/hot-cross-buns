@@ -108,20 +108,23 @@ type Request struct {
 	DisableChatHistory       bool
 	ApproveMCPCall           func(context.Context, mcpaccess.Review) (string, error)
 	ApproveAppChange         func(context.Context, any) (bool, error)
-	ApproveScheduleChange    func(context.Context, scheduleaccess.Review) (string, error)
-	OnAppChange              func(AppChange)
-	AfterAppRun              func(AppChange, AppMutation)
-	queueAppChange           func(AppChange, AppMutation)
-	DisabledRoles            []string
-	RoleConfiguration        map[string]orchestrator.RoleConfiguration
-	OnSupervisor             func(*orchestrator.Supervisor)
-	TraceWorkflow            string
-	TraceParent              string
-	OTLPEndpoint             string
-	Limits                   agent.Limits
-	Budget                   *agent.Budget
-	WebOrigins               []string
-	ScheduledWebPage         *tools.PublicPage `json:"-"`
+	// ExtensionTools returns the user's enabled extension tools for the run's
+	// source root. Foreground chat wraps each call in a review.
+	ExtensionTools        func(workspace.Root) []ExtensionTool
+	ApproveScheduleChange func(context.Context, scheduleaccess.Review) (string, error)
+	OnAppChange           func(AppChange)
+	AfterAppRun           func(AppChange, AppMutation)
+	queueAppChange        func(AppChange, AppMutation)
+	DisabledRoles         []string
+	RoleConfiguration     map[string]orchestrator.RoleConfiguration
+	OnSupervisor          func(*orchestrator.Supervisor)
+	TraceWorkflow         string
+	TraceParent           string
+	OTLPEndpoint          string
+	Limits                agent.Limits
+	Budget                *agent.Budget
+	WebOrigins            []string
+	ScheduledWebPage      *tools.PublicPage `json:"-"`
 	// ApproveWebAccess reviews an additional read-only grant for this task.
 	// Only the foreground owner can supply it; it is never retained as a grant.
 	ApproveWebAccess        func(context.Context, WebAccessReview) (bool, error)

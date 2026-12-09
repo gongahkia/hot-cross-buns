@@ -371,9 +371,21 @@ func initialWorkTools(surface []agent.Tool, compact bool) []string {
 		common[name] = true
 	}
 	names := []string{}
+	extensions := 0
 	for _, tool := range surface {
-		if name := tool.Definition().Name; common[name] {
+		name := tool.Definition().Name
+		if common[name] {
 			names = append(names, name)
+			continue
+		}
+		// The user installed these tools to use them; a few stay listed
+		// instead of depending on discovery. More are found on demand.
+		if decorated, ok := tool.(activityIconTool); ok {
+			tool = decorated.Tool
+		}
+		if _, extension := tool.(reviewedExtensionTool); extension && !compact && extensions < 8 {
+			names = append(names, name)
+			extensions++
 		}
 	}
 	return names
