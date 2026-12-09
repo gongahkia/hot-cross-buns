@@ -24,7 +24,7 @@ type ChatMemory struct {
 }
 
 func (m ChatMemory) Tools() []agent.Tool {
-	return []agent.Tool{rememberChat{m}, forgetChat{m}, proposeMemory{m}}
+	return []agent.Tool{rememberChat{m}, forgetChat{m}, proposeMemory{m}, archivedMemory{m}}
 }
 
 var rememberIntent = regexp.MustCompile(`(?i)\b(remember|save (?:this|that)|keep (?:this|that) in mind|don.t forget)\b`)
@@ -239,4 +239,46 @@ func (m ChatMemory) review(ctx context.Context, preview any) error {
 		return errors.New("memory change declined; nothing was changed")
 	}
 	return ctx.Err()
+}
+
+// archivedMemory lists or restores memories that daily upkeep moved aside
+// (exact duplicates and long-expired entries). Restoring only moves a record
+// back; it never changes its text.
+type archivedMemory struct{ ChatMemory }
+
+func (archivedMemory) Definition() agent.ToolDefinition {
+	return agent.ToolDefinition{Name: "memory_archive", Description: "List memories that daily upkeep archived (exact duplicates and memories expired for over 30 days), or restore one when the user asks. Omit id to list; give an archived id to restore it.", Parameters: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","maxLength":64}}}`)}
+}
+
+func (t archivedMemory) Execute(ctx context.Context, raw json.RawMessage) (agent.ToolResult, error) {
+	if err := ctx.Err(); err != nil {
+		return agent.ToolResult{}, err
+	}
+	var a struct{ ID string }
+	if err := decodeArguments(raw, &a); err != nil {
+		return agent.ToolResult{}, err
+	}
+	if a.ID == "" {
+		records, err := t.Store.ArchivedMemories()
+		if err != nil {
+			return agent.ToolResult{}, err
+		}
+		var visible []map[string]any
+		for _, record := range records {
+			if record.GoalID != "" && record.GoalID != t.GoalID {
+				continue
+			}
+			visible = append(visible, map[string]any{"id": record.ID, "kind": record.Kind, "text": record.Text, "updated": record.UpdatedAt})
+			if len(visible) == 50 {
+				break
+			}
+		}
+		content, err := success(map[string]any{"archived": visible})
+		return agent.ToolResult{Content: content}, err
+	}
+	if err := t.Store.RestoreArchived(a.ID); err != nil {
+		return agent.ToolResult{}, err
+	}
+	content, err := success(map[string]any{"restored": a.ID})
+	return agent.ToolResult{Content: content}, err
 }

@@ -55,6 +55,7 @@ func workRecallStatus(ctx context.Context, stateDir string) (workapp.RecallStatu
 			}
 		}
 	}
+	status.MemoryUpkeepDetail = memoryUpkeepDetail(stateDir)
 	status.LearnFromChats = settings.Desktop.LearnsFromChats()
 	status.ReferToChats = settings.Desktop.RefersToChats()
 	status.Retrieval = "Basic word matching works without a download. Enhanced recall uses " + provider + "; unavailable embeddings fall back to basic matching."

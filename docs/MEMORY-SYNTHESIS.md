@@ -67,3 +67,17 @@ rejection through retries and restarts.
 Exact matching establishes source identity and freshness. The separate pass
 provides a model judgment about support, which can still be wrong. Users can inspect, correct, snooze
 or forget generated notes, or choose Review first for manual acceptance.
+
+## Daily upkeep
+
+Separately from synthesis, the supervisor runs a lossless upkeep pass at most
+once a day (`internal/memory/upkeep.go`, `runDueMemoryUpkeep`):
+
+- exact duplicates (same kind, scope, subject and text, ignoring case, spacing
+  and trailing punctuation) keep the most recently confirmed or updated copy;
+- memories expired for more than 30 days leave the store.
+
+Moved records go byte for byte to `memory-upkeep-archive/` beside the memory
+store. Unlike forgetting, upkeep records no withdrawal and blocks no subject.
+Memory & privacy shows the last run and archive size; the chat tool
+`memory_archive` lists archived memories and restores one on request.

@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/config"
+	"github.com/gongahkia/hot-cross-buns/internal/memory"
 	"github.com/gongahkia/hot-cross-buns/internal/memorysynthesis"
 	"github.com/gongahkia/hot-cross-buns/internal/state"
 	sharedusage "github.com/gongahkia/hot-cross-buns/internal/usage"
@@ -95,6 +98,60 @@ func memorySynthesisLoop(ctx context.Context, stateDir string) {
 			return
 		case now := <-ticker.C:
 			_ = runDueMemorySynthesis(ctx, stateDir, now)
+			_, _ = runDueMemoryUpkeep(stateDir, now)
 		}
 	}
+}
+
+// memoryUpkeepInterval spaces lossless memory compaction (duplicates and
+// long-expired entries move to a restorable archive) to once a day.
+const memoryUpkeepInterval = 24 * time.Hour
+
+type memoryUpkeepStatus struct {
+	Version int                 `json:"version"`
+	LastRun time.Time           `json:"last_run"`
+	Report  memory.UpkeepReport `json:"report"`
+}
+
+func memoryUpkeepStatusPath(stateDir string) string {
+	return filepath.Join(stateDir, "hot-cross-buns", "memory-upkeep.json")
+}
+
+// runDueMemoryUpkeep runs at most once per interval and records what it moved.
+func runDueMemoryUpkeep(stateDir string, now time.Time) (bool, error) {
+	path := memoryUpkeepStatusPath(stateDir)
+	var status memoryUpkeepStatus
+	if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &status) == nil && now.Sub(status.LastRun) < memoryUpkeepInterval && !status.LastRun.After(now) {
+		return false, nil
+	}
+	release, err := state.Guard(stateDir, false)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	store, err := memory.Open(stateDir)
+	if err != nil {
+		return false, err
+	}
+	report, err := store.Upkeep()
+	status = memoryUpkeepStatus{Version: 1, LastRun: now.UTC(), Report: report}
+	data, marshalErr := json.Marshal(status)
+	if marshalErr == nil {
+		_ = writePrivateFile(path, data)
+	}
+	return true, err
+}
+
+func memoryUpkeepDetail(stateDir string) string {
+	detail := "Once a day, exact duplicate memories and memories expired for over 30 days move to a restorable archive. Nothing is deleted, and topics stay remembered."
+	var status memoryUpkeepStatus
+	if data, err := os.ReadFile(memoryUpkeepStatusPath(stateDir)); err == nil && json.Unmarshal(data, &status) == nil && !status.LastRun.IsZero() {
+		detail += fmt.Sprintf(" Last run %s: %d duplicates and %d expired archived.", status.LastRun.Local().Format("2 Jan 15:04"), len(status.Report.Duplicates), len(status.Report.Expired))
+	}
+	if store, err := memory.Open(stateDir); err == nil {
+		if archived, err := store.ArchivedMemories(); err == nil && len(archived) > 0 {
+			detail += fmt.Sprintf(" %d memories are in the archive; ask in chat to restore one.", len(archived))
+		}
+	}
+	return detail
 }

@@ -368,3 +368,30 @@ func TestHistorySearchAcceptsShortAndCombiningScriptTerms(t *testing.T) {
 		}
 	}
 }
+
+func TestArchivedMemoryToolListsAndRestoresUpkeepArchive(t *testing.T) {
+	s, err := memory.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.Add("preference", "Likes tea.", "", "chat", time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := s.Upkeep()
+	if err != nil || len(report.Duplicates) != 1 {
+		t.Fatal(report, err)
+	}
+	tool := archivedMemory{ChatMemory{Store: s}}
+	listed, err := tool.Execute(context.Background(), json.RawMessage(`{}`))
+	if err != nil || !strings.Contains(listed.Content, report.Duplicates[0]) {
+		t.Fatal(listed.Content, err)
+	}
+	if _, err := tool.Execute(context.Background(), json.RawMessage(`{"id":"`+report.Duplicates[0]+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load(report.Duplicates[0]); err != nil {
+		t.Fatal("not restored", err)
+	}
+}
