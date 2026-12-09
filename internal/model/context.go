@@ -27,6 +27,18 @@ func ContextPolicy(provider, name string) agent.ContextPolicy {
 			p.OutputReserve = 32768
 		}
 	}
+	// The Codex CLI route serves its own model catalogue. Use the default
+	// window the signed-in CLI reports for these exact IDs, not the larger
+	// opt-in maximum; Codex applies its own effective-window margin.
+	if provider == "codex-cli" {
+		switch name {
+		case "gpt-6-luna", "gpt-5.6-luna":
+			p.Window = 272000
+			p.Encoding = "o200k_base"
+			p.OutputReserve = 32768
+			p.Source = "Codex CLI reported model limit"
+		}
+	}
 	if provider == "anthropic" {
 		switch name {
 		case "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-5", "claude-sonnet-4-6", "claude-opus-4-6":
