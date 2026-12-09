@@ -451,6 +451,10 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .inline-approval-actions .icon-button { width: 2.5rem; height: 2.5rem; }
 .inline-approval-actions .icon-button svg { width: 1rem; height: 1rem; }
 .inline-approval-scope { margin: 0 .25rem .3rem; color: var(--muted); }
+.inline-approval-actions .approval-choice { min-height: 2.5rem; padding: 0 .9rem; border-radius: 999px; border: 1px solid var(--line); font-size: .82rem; font-weight: 600; }
+.inline-approval-rule { margin: 0 .25rem .3rem; }
+.inline-approval .link-button { background: none; border: 0; padding: 0 .25rem; color: var(--muted); text-decoration: underline; font-size: .75rem; cursor: pointer; }
+@media (max-width: 640px) { .inline-approval-actions { width: 100%; } .inline-approval-actions .approval-choice { flex: 1 1 auto; } }
 .inline-approval-details { max-height: min(16rem, 30dvh); overflow: auto; scrollbar-width: thin; padding: .15rem .25rem .25rem; }
 .inline-approval-details p { margin: .4rem 0; }
 .inline-approval-details h3 { font-size: inherit; }

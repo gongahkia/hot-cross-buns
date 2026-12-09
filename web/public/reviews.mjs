@@ -88,6 +88,17 @@ export function describeResult(result) {
   return content;
 }
 
+const alwaysAsks = new Set(['action', 'browser', 'desktop']);
+
+// What "Always allow" covers for this review, or '' when it always asks.
+export function alwaysScope(review) {
+  if (review.permission) return 'Allow this access to this folder without asking';
+  if (review.scheduling) return 'Allow schedule changes without asking';
+  if (review.mcp) return 'Allow calls to this MCP server without asking';
+  if (review.extension) return 'Run this tool of this extension version without asking, including in scheduled tasks';
+  return review.remember || '';
+}
+
 export function inlineApproval({ choose, correct }) {
   const root = element('section', undefined, 'inline-approval');
   root.hidden = true;
@@ -112,14 +123,25 @@ export function inlineApproval({ choose, correct }) {
   details.tabIndex = 0;
   details.setAttribute('aria-label', 'Request details');
   toggle.setAttribute('aria-controls', details.id);
-  root.append(header, scope, details);
+  const rule = element('p', undefined, 'inline-approval-rule hint');
+  rule.hidden = true;
+  root.append(header, scope, rule, details);
   let id, context;
+  const corrections = [];
 
   function expand(open) {
     details.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
   }
   toggle.addEventListener('click', () => expand(details.hidden));
+
+  function textButton(label, run, primary = false, description) {
+    const button = element('button', label, primary ? 'approval-choice approval-primary' : 'approval-choice');
+    button.type = 'button';
+    if (description) button.title = description;
+    button.addEventListener('click', run);
+    return button;
+  }
 
   function actionButton(label, iconName, run, primary = false, description) {
     const button = element('button', undefined, 'quiet icon-button');
@@ -140,6 +162,8 @@ export function inlineApproval({ choose, correct }) {
     root.hidden = !review;
     actions.replaceChildren();
     details.replaceChildren();
+    for (const fix of corrections.splice(0)) fix.remove();
+    rule.hidden = true;
     if (!review) return;
 
     const result = review.result;
@@ -162,22 +186,24 @@ export function inlineApproval({ choose, correct }) {
       details.append(raw);
     }
 
-    const scoped = review.permission || review.scheduling || review.mcp || review.extension;
+    // Every review offers the same choices: Decline, Allow once and, where it
+    // is safe, Always allow. Full details stay one tap away.
     const decide = (approved, choice) => () => choose(review, owner, approved, choice);
-    if (!scoped && review.canCorrect) actions.append(actionButton('Request correction', 'pencil', () => correct(review, owner)));
-    actions.append(actionButton('Decline', 'x', decide(false)),
-      actionButton(scoped ? 'Allow once' : 'Approve this action', 'check', decide(true, scoped ? 'once' : undefined), true));
-    if (review.permission) {
-      actions.append(
-        actionButton('Always for this folder', 'folder-check', decide(true, 'always'), false, 'Save the requested access for this folder for future tasks.'),
-        actionButton('Full filesystem access', 'shield-check', decide(true, 'full'), false, 'Save read, create, update, and delete access across the accessible filesystem for future tasks.'),
-      );
-    } else if (review.scheduling) {
-      actions.append(actionButton('Always allow scheduling', 'calendar-days', decide(true, 'always')));
-    } else if (review.mcp) {
-      actions.append(actionButton('Always allow this MCP', 'shield-check', decide(true, 'always')));
-    } else if (review.extension) {
-      actions.append(actionButton('Always allow this tool', 'shield-check', decide(true, 'always'), false, 'Run this tool of this exact extension version without asking, including in scheduled tasks. A changed extension asks again.'));
+    const always = alwaysScope(review);
+    const suggest = always && review.repeats >= 3;
+    actions.append(textButton('Decline', decide(false)),
+      textButton('Allow once', decide(true, always ? 'once' : undefined), !suggest));
+    if (always) actions.append(textButton('Always allow', decide(true, 'always'), suggest, always));
+    rule.textContent = suggest ? `You've allowed this ${review.repeats} times. ${always}.`
+      : always ? 'Always allow: ' + always + '.'
+      : alwaysAsks.has(review.kind) ? 'This always asks, because it sends, publishes or controls your browser or computer.' : '';
+    rule.hidden = !rule.textContent;
+    if (review.canCorrect) {
+      const fix = element('button', 'Request a correction instead', 'link-button');
+      fix.type = 'button';
+      fix.addEventListener('click', () => correct(review, owner));
+      rule.after(fix);
+      corrections.push(fix);
     }
     expand(!scope.textContent);
   }
@@ -190,7 +216,7 @@ export function inlineApproval({ choose, correct }) {
   }
 
   function setEnabled(enabled) {
-    for (const button of actions.children) button.disabled = !enabled;
+    for (const button of [...actions.children, ...corrections]) button.disabled = !enabled;
   }
 
   return { element: root, update, reveal, setEnabled };

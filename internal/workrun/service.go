@@ -17,6 +17,7 @@ import (
 
 	"github.com/gongahkia/hot-cross-buns/internal/action"
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/approvalgrant"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
 	"github.com/gongahkia/hot-cross-buns/internal/cliagent"
 	"github.com/gongahkia/hot-cross-buns/internal/extensionaccess"
@@ -139,6 +140,12 @@ type Interaction struct {
 	ID      int    `json:"id"`
 	Kind    string `json:"kind"`
 	Preview any    `json:"preview"`
+	// Remember describes what "Always allow" covers for kinds without their
+	// own permission store; empty means this review always asks.
+	Remember string `json:"remember,omitempty"`
+	// Repeats counts earlier "Allow once" answers for the same scope, so the
+	// app can offer to stop asking.
+	Repeats int `json:"repeats,omitempty"`
 }
 
 // InteractionRecord is the retained state of a foreground decision. A pending
@@ -321,7 +328,7 @@ func (o *Operation) respond(id int, digest string, approved bool, choices ...str
 		return errors.New("pending interaction preview changed")
 	}
 	if len(choices) > 0 {
-		valid := pending.interaction.Kind == "file_access" && fileaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "schedule_change" && scheduleaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "mcp_call" && mcpaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "extension_call" && extensionaccess.ValidChoice(choices[0])
+		valid := pending.interaction.Kind == "file_access" && fileaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "schedule_change" && scheduleaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "mcp_call" && mcpaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "extension_call" && extensionaccess.ValidChoice(choices[0]) || pending.interaction.Remember != "" && approvalgrant.ValidChoice(choices[0])
 		if pending.choice == nil || !valid || len(choices) != 1 || !approved {
 			return errors.New("invalid permission choice for this review")
 		}
@@ -375,7 +382,31 @@ func (s Service) start(ctx context.Context, request Request, execute func(contex
 		lockOnce.Do(func() { liveLock, lockErr = acquireInteractionRunLock(request.StateDir, request.RunID) })
 		return lockErr
 	}
+	var askWith func(ctx context.Context, kind string, preview any, remember string, repeats int, choices ...*string) (bool, error)
 	ask := func(ctx context.Context, kind string, preview any, choices ...*string) (bool, error) {
+		scope, label, rememberable := rememberScope(kind, preview)
+		if !rememberable || len(choices) > 0 {
+			return askWith(ctx, kind, preview, "", 0, choices...)
+		}
+		grants, err := approvalgrant.Open(request.StateDir)
+		if err != nil {
+			return askWith(ctx, kind, preview, "", 0)
+		}
+		if grants.Allows(kind, scope) {
+			return true, nil
+		}
+		choice := "once"
+		approved, err := askWith(ctx, kind, preview, label, grants.Repeats(kind, scope), &choice)
+		if err == nil && approved {
+			if choice == "always" {
+				_ = grants.Add(kind, scope, label, time.Now())
+			} else {
+				_, _ = grants.NoteOnce(kind, scope, time.Now())
+			}
+		}
+		return approved, err
+	}
+	askWith = func(ctx context.Context, kind string, preview any, remember string, repeats int, choices ...*string) (bool, error) {
 		if err := ensureLiveLock(); err != nil {
 			return false, err
 		}
@@ -383,7 +414,7 @@ func (s Service) start(ctx context.Context, request Request, execute func(contex
 		o.next++
 		id := o.next
 		response := make(chan bool, 1)
-		interaction := Interaction{id, kind, preview}
+		interaction := Interaction{ID: id, Kind: kind, Preview: preview, Remember: remember, Repeats: repeats}
 		digest, err := InteractionDigest(interaction)
 		if err != nil {
 			o.mu.Unlock()

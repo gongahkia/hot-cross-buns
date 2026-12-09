@@ -34,9 +34,9 @@ test('filesystem choices stay inline when activity and exact request details are
  assert.equal(progress.element.querySelector('.progress-label').textContent, 'Needs you');
  progress.element.querySelector('.composer-progress').open = false;
  const actions = [...approval.element.querySelectorAll('.inline-approval-actions button')];
- assert.deepEqual(actions.map(button => button.getAttribute('aria-label')), ['Decline', 'Allow once', 'Always for this folder', 'Full filesystem access']);
- assert.ok(actions.every(button => !button.textContent && button.querySelector('svg') && button.title));
+ assert.deepEqual(actions.map(button => button.textContent), ['Decline', 'Allow once', 'Always allow']);
  assert.equal(actions.find(button => button.classList.contains('approval-primary')), actions[1]);
+ assert.match(approval.element.querySelector('.inline-approval-rule').textContent, /this folder/);
  assert.match(approval.element.querySelector('.inline-approval-scope').textContent, /write · \/workspace\/notes/);
  const details = approval.element.querySelector('.inline-approval-details');
  assert.equal(details.hidden, true);
@@ -54,7 +54,7 @@ test('filesystem choices stay inline when activity and exact request details are
  assert.equal(details.hidden, true);
  for (const button of actions) button.click();
  assert.deepEqual(decisions, [[review.id, options.context, false, undefined], [review.id, options.context, true, 'once'],
-  [review.id, options.context, true, 'always'], [review.id, options.context, true, 'full']]);
+  [review.id, options.context, true, 'always']]);
  approval.update(undefined, options.context);
  progress.update(undefined, options);
  assert.equal(progress.element.hidden, true);
@@ -67,22 +67,35 @@ test('inline scheduling, MCP and generic approvals preserve their choices', () =
   choose: (review, owner, approved, choice) => decisions.push([review.id, approved, choice]),
   correct: (review, owner) => corrections.push([review.id, owner]),
  });
- for (const [id, always] of [['scheduling', 'Always allow scheduling'], ['mcp', 'Always allow this MCP']]) {
+ for (const [id, always] of [['scheduling', /schedule changes/], ['mcp', /MCP server/]]) {
   approval.update({ id, [id]: true, result: { title: 'Review', summary: 'Request summary' } }, 'chat');
   const actions = [...approval.element.querySelectorAll('.inline-approval-actions button')];
-  assert.deepEqual(actions.map(button => button.title), ['Decline', 'Allow once', always]);
+  assert.deepEqual(actions.map(button => button.textContent), ['Decline', 'Allow once', 'Always allow']);
+  assert.match(approval.element.querySelector('.inline-approval-rule').textContent, always);
   for (const button of actions) button.click();
   assert.deepEqual(decisions.splice(0), [[id, false, undefined], [id, true, 'once'], [id, true, 'always']]);
  }
- approval.update({ id: 'generic', canCorrect: true, result: { title: 'Review', preview: { destination: 'Example' } } }, 'chat');
+ approval.update({ id: 'generic', kind: 'action', canCorrect: true, result: { title: 'Review', preview: { destination: 'Example' } } }, 'chat');
  assert.equal(approval.element.querySelector('.inline-approval-details').hidden, false);
  const actions = [...approval.element.querySelectorAll('.inline-approval-actions button')];
- assert.deepEqual(actions.map(button => button.title), ['Request correction', 'Decline', 'Approve this action']);
+ assert.deepEqual(actions.map(button => button.textContent), ['Decline', 'Allow once']);
+ assert.match(approval.element.querySelector('.inline-approval-rule').textContent, /always asks/);
+ const fix = approval.element.querySelector('.link-button');
  approval.setEnabled(false);
- actions[2].click();
+ actions[1].click();
+ fix.click();
  assert.deepEqual(decisions, []);
+ assert.deepEqual(corrections, []);
  approval.setEnabled(true);
  for (const button of actions) button.click();
+ fix.click();
  assert.deepEqual(corrections, [['generic', 'chat']]);
  assert.deepEqual(decisions, [['generic', false, undefined], ['generic', true, undefined]]);
+ approval.update({ id: 'command', kind: 'command', remember: 'Run `git status` without asking', repeats: 3, result: { title: 'Review', summary: 'git status' } }, 'chat');
+ const offered = [...approval.element.querySelectorAll('.inline-approval-actions button')];
+ assert.deepEqual(offered.map(button => button.textContent), ['Decline', 'Allow once', 'Always allow']);
+ assert.equal(offered.find(button => button.classList.contains('approval-primary')), offered[2]);
+ assert.match(approval.element.querySelector('.inline-approval-rule').textContent, /allowed this 3 times/);
+ offered[2].click();
+ assert.deepEqual(decisions.at(-1), ['command', true, 'always']);
 });

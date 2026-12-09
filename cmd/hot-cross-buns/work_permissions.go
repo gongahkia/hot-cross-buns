@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/gongahkia/hot-cross-buns/internal/approvalgrant"
 	"github.com/gongahkia/hot-cross-buns/internal/config"
 	"github.com/gongahkia/hot-cross-buns/internal/fileaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/jobs"
@@ -52,6 +54,27 @@ func permissionControl(ctx context.Context, stateDir, operation string, args []s
 	mcpStore, err := mcpaccess.Open(stateDir)
 	if err != nil {
 		return workapp.ControlScreen{}, err
+	}
+	grants, err := approvalgrant.Open(stateDir)
+	if err != nil {
+		return workapp.ControlScreen{}, err
+	}
+	if operation == "allowed-revoke" || operation == "allowed-revoke-all" {
+		if operation == "allowed-revoke-all" {
+			err = grants.RevokeAll()
+		} else if len(args) != 2 {
+			return workapp.ControlScreen{}, errors.New("refresh permissions before revoking")
+		} else if scope, decodeErr := hex.DecodeString(args[1]); decodeErr != nil {
+			return workapp.ControlScreen{}, errors.New("refresh permissions before revoking")
+		} else {
+			err = grants.Revoke(args[0], string(scope))
+		}
+		if err != nil {
+			return workapp.ControlScreen{}, err
+		}
+		notice = "Removed from Allowed. Hot Cross Buns asks again next time."
+		operation = "status"
+		args = nil
 	}
 	if operation == "mcp-revoke" {
 		if len(args) != 4 {
@@ -203,6 +226,21 @@ func permissionControl(ctx context.Context, stateDir, operation string, args []s
 		screen.Actions = append(screen.Actions, workapp.ControlAction{Label: "Ask before calls to " + grant.Server, Action: "mcp-revoke", Args: []string{strconv.FormatUint(mcpPolicy.Revision, 10), grant.Repository, grant.Hash, grant.Server}})
 	}
 	screen.Panel.Blocks = append(screen.Panel.Blocks, uisnapshot.Block{Title: "MCP servers", Lines: mcpLines})
+	allowed, err := grants.List()
+	if err != nil {
+		return workapp.ControlScreen{}, err
+	}
+	allowedLines := []string{"Things you chose Always allow for in a review. Sends, publishing, account changes, browser and computer control, and changes that remove or delete always ask."}
+	if len(allowed) == 0 {
+		allowedLines = append(allowedLines, "Nothing yet.")
+	}
+	for _, grant := range allowed {
+		allowedLines = append(allowedLines, grant.Label)
+		screen.Actions = append(screen.Actions, workapp.ControlAction{Label: "Ask again: " + grant.Label, Action: "allowed-revoke", Args: []string{grant.Kind, hex.EncodeToString([]byte(grant.Scope))}})
+	}
+	if len(allowed) > 1 {
+		screen.Actions = append(screen.Actions, workapp.ControlAction{Label: "Ask again for everything in Allowed", Action: "allowed-revoke-all"})
+	}
 	schedulePolicy, err := scheduling.Get()
 	if err != nil {
 		return workapp.ControlScreen{}, err
@@ -212,6 +250,7 @@ func permissionControl(ctx context.Context, stateDir, operation string, args []s
 		scheduleMode = "Always allow scheduling"
 	}
 	screen.Panel.Blocks = append([]uisnapshot.Block{{Title: "Scheduled tasks", Lines: []string{scheduleMode, "Allow once approves only the exact proposed change. Always allow lets HCB create, edit, pause, resume and cancel saved tasks until revoked. This does not grant file, account, computer or external-action permissions. Returning to Ask affects future management, not tasks already scheduled."}}}, screen.Panel.Blocks...)
+	screen.Panel.Blocks = append([]uisnapshot.Block{{Title: "Allowed", Lines: allowedLines}}, screen.Panel.Blocks...)
 	if schedulePolicy.Always {
 		screen.Actions = append(screen.Actions, workapp.ControlAction{Label: "Ask before schedule changes", Action: "schedule-ask", Args: []string{strconv.FormatUint(schedulePolicy.Revision, 10)}})
 	} else {

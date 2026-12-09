@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/gongahkia/hot-cross-buns/internal/approvalgrant"
 	"github.com/gongahkia/hot-cross-buns/internal/extensionaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/fileaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/mcpaccess"
@@ -146,6 +147,10 @@ type BridgeApproval struct {
 	ID           int    `json:"id"`
 	Token        string `json:"token"`
 	MessageIndex int    `json:"message_index"`
+	// Remember is what "Always allow" covers; empty when this kind always asks
+	// or has its own permission store.
+	Remember string `json:"remember,omitempty"`
+	Repeats  int    `json:"repeats,omitempty"`
 }
 
 // BridgeExternal asks the frontend to give the terminal to a process. The
@@ -438,7 +443,7 @@ func (m Model) BridgeState() BridgeState {
 				break
 			}
 		}
-		state.PendingApproval = &BridgeApproval{Kind: m.interaction.Kind, ID: m.interaction.ID, Token: m.bridgeApprovalToken(), MessageIndex: index}
+		state.PendingApproval = &BridgeApproval{Kind: m.interaction.Kind, ID: m.interaction.ID, Token: m.bridgeApprovalToken(), MessageIndex: index, Remember: m.interaction.Remember, Repeats: m.interaction.Repeats}
 	}
 	return state
 }
@@ -474,7 +479,7 @@ func (m Model) RespondBridgeApproval(id int, token string, approved bool, choice
 		command = "/approve"
 	}
 	if len(choices) > 0 && choices[0] != "" {
-		valid := m.interaction.Kind == "file_access" && fileaccess.ValidChoice(choices[0]) || m.interaction.Kind == "schedule_change" && scheduleaccess.ValidChoice(choices[0]) || m.interaction.Kind == "mcp_call" && mcpaccess.ValidChoice(choices[0]) || m.interaction.Kind == "extension_call" && extensionaccess.ValidChoice(choices[0])
+		valid := m.interaction.Kind == "file_access" && fileaccess.ValidChoice(choices[0]) || m.interaction.Kind == "schedule_change" && scheduleaccess.ValidChoice(choices[0]) || m.interaction.Kind == "mcp_call" && mcpaccess.ValidChoice(choices[0]) || m.interaction.Kind == "extension_call" && extensionaccess.ValidChoice(choices[0]) || m.interaction.Remember != "" && approvalgrant.ValidChoice(choices[0])
 		if !approved || !valid || len(choices) != 1 {
 			m.bridgeNotice = "Invalid permission choice for this review"
 			return m, nil
