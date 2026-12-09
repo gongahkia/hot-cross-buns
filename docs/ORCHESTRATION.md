@@ -55,25 +55,39 @@ opt into Codex's raw response events, which report each sample's token usage
 before a call ends the turn. The `cli_codex` specialist remains available for delegated
 assignments. [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Current CLI adapters](SUBAGENTS_AND_CLI_INTEROP.md)
 
-### Run the Codex CLI pilot
+### Use a signed-in Codex CLI
 
-Use an installed Codex CLI with a ChatGPT login and a model available to that
-account. The pilot uses the existing CLI isolation on macOS and Linux. It reads
-the private file-based login in the active `CODEX_HOME` and stages it only for the
-child process. The launch environment sets the model and reasoning effort.
+Sign in to an installed Codex CLI with a ChatGPT login (`codex login`). On
+macOS and Linux, HCB then lists the Codex models in the composer's model picker
+under **Codex**, alongside API-key and local providers, and runs them through
+the same HCB tool and approval loop. No environment switch is needed.
+Local-only inference mode hides them, because Codex uses hosted inference.
+
+Listing the models never starts Codex. HCB checks only that the binary is on
+its PATH and that the active `CODEX_HOME` holds a private ChatGPT login. The
+list is the models HCB knows the context window for, plus any others the CLI
+reported the last time HCB asked. HCB asks Codex (`model/list`) in the
+background only when a Codex run starts, at most every ten minutes. It stages
+the login only for the child process.
+
+Optional launch settings remain for evaluation:
+`HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL` picks the default model and adds it
+to the picker. `HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_EFFORT` sets the reasoning
+effort for interactive and scheduled inference.
 
 ```sh
 codex login status
-HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL=gpt-6-luna \
-  HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_EFFORT=xhigh make run
+HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_EFFORT=xhigh make run
 ```
 
-In the browser, open **Models → Orchestrator**. Choose **Allow cloud inference**
-if needed, then select **Cloud models → gpt-6-luna · Codex**. The pilot handles
-text chat, foreground Work, and Work dispatched by HCB's local scheduler. It
-uses the launch environment's reasoning effort for both interactive and
-scheduled inference. Choose a route with image or native PDF support when a
-task needs those inputs.
+The route handles text chat, foreground Work, and Work dispatched by HCB's
+local scheduler. Choose a route with image or native PDF support when a task
+needs those inputs.
+
+On 9 December 2026, with Codex CLI 0.174.0 and no environment switch, an
+isolated profile listed all eight Codex models. After selecting
+`gpt-6.2-sol`, a chat request called a user-installed extension tool through
+HCB's per-call review and answered with its result.
 
 On 2 December 2026, Codex CLI 0.172.0 on macOS used a ChatGPT Pro login
 to run GPT-6 Luna at `xhigh` from the HCB browser without an API key.

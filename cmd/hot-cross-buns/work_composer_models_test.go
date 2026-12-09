@@ -2,11 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gongahkia/hot-cross-buns/internal/auth"
 	"github.com/gongahkia/hot-cross-buns/internal/config"
+	"github.com/gongahkia/hot-cross-buns/internal/model"
 )
 
 func TestComposerModelsKeepAliasesSeparateFromIdentityAndHidePrivateConfiguration(t *testing.T) {
@@ -118,5 +121,72 @@ func TestSavedCloudModelsRemainSelectableAfterSwitchingProviders(t *testing.T) {
 	}
 	if err := defaults.SetDefaults("openai", "custom-first"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A signed-in Codex CLI appears like any other configured provider, without
+// an environment switch and without starting Codex to list it.
+func TestComposerModelsDiscoverSignedInCodexWithoutStartingIt(t *testing.T) {
+	bin, home := t.TempDir(), t.TempDir()
+	marker := filepath.Join(t.TempDir(), "started")
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\ntouch "+marker+"\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL", "")
+	store, err := config.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := config.Default()
+	settings.InferenceMode = "allow_cloud"
+	if err := store.Save(settings); err != nil {
+		t.Fatal(err)
+	}
+	codex := func() map[string]string {
+		choices, err := workComposerModels(store, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]string{}
+		for _, choice := range choices {
+			if choice.Provider == codexOrchestrator {
+				found[choice.Model] = choice.Unavailable
+			}
+		}
+		return found
+	}
+	if len(codex()) != 0 {
+		t.Fatal("listed Codex without a ChatGPT login")
+	}
+	login := `{"auth_mode":"chatgpt","tokens":{"access_token":"fixture-token"}}`
+	if err := os.WriteFile(filepath.Join(home, "auth.json"), []byte(login), 0600); err != nil {
+		t.Fatal(err)
+	}
+	found := codex()
+	if issue, ok := found["gpt-6.2-sol"]; !ok || issue != "" || len(found) != len(model.CodexCLIModels()) {
+		t.Fatal("signed-in Codex models are not selectable", found)
+	}
+	if codexOrchestratorModel() != "gpt-6.2-sol" {
+		t.Fatal("unexpected default Codex model", codexOrchestratorModel())
+	}
+	defaults := workModelDefaults{settings: store}
+	if err := defaults.SetDefaults(codexOrchestrator, "gpt-6-luna"); err != nil {
+		t.Fatal(err)
+	}
+	if saved, _ := store.Load(); saved.Defaults != (config.Defaults{Provider: codexOrchestrator, Model: "gpt-6-luna"}) {
+		t.Fatal("Codex selection was not saved", saved.Defaults)
+	}
+	settings, _ = store.Load()
+	settings.InferenceMode = "local_only"
+	if err := store.Save(settings); err != nil {
+		t.Fatal(err)
+	}
+	if len(codex()) != 0 {
+		t.Fatal("local-only mode listed a hosted Codex model")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("listing models started Codex")
 	}
 }

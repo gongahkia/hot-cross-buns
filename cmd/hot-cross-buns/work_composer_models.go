@@ -63,8 +63,19 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 			add(id, model.EffectiveModel(provider, settings.Defaults.Model))
 		}
 	}
-	if name := codexOrchestratorModel(); name != "" && !settings.LocalOnly() {
-		add(codexOrchestrator, name)
+	// A signed-in Codex CLI is a subscription brain like any other provider:
+	// its models run through the same HCB tool loop. Listing them reads only
+	// the binary, the login file and the last reported catalogue.
+	if !settings.LocalOnly() && codexAvailable() {
+		for _, name := range codexChoices() {
+			add(codexOrchestrator, name)
+		}
+		if settings.Defaults.Provider == codexOrchestrator && strings.TrimSpace(settings.Defaults.Model) != "" {
+			add(codexOrchestrator, strings.TrimSpace(settings.Defaults.Model))
+		}
+		if name := strings.TrimSpace(os.Getenv("HOT_CROSS_BUNS_CODEX_ORCHESTRATOR_MODEL")); name != "" {
+			add(codexOrchestrator, name)
+		}
 	}
 	for _, provider := range settings.CustomProviders {
 		if settings.LocalOnly() && !localInferenceEndpoint(provider, provider.BaseURL) {

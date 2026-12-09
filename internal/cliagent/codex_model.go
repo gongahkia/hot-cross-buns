@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -64,6 +65,78 @@ func (m CodexModel) AccountPlan(ctx context.Context) (string, error) {
 	}
 	return result.Account.Plan, nil
 }
+
+// CodexCatalogModel is one model the signed-in Codex CLI offers in its picker.
+type CodexCatalogModel struct {
+	ID          string
+	DisplayName string
+	Default     bool
+}
+
+// ListModels asks the signed-in Codex CLI for the models it offers to this
+// login, excluding hidden ones. Only identities and labels are returned.
+func (m CodexModel) ListModels(ctx context.Context) ([]CodexCatalogModel, error) {
+	if err := m.CheckLogin(); err != nil {
+		return nil, err
+	}
+	wire, closeProcess, err := m.open(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	defer closeProcess()
+	if err := initializeCodexModel(ctx, wire); err != nil {
+		return nil, err
+	}
+	var models []CodexCatalogModel
+	cursor := ""
+	for page := 0; page < 8; page++ {
+		params := map[string]any{"includeHidden": false}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		raw, err := wire.Call(ctx, "model/list", params)
+		if err != nil {
+			return nil, errors.New("Codex could not list its models")
+		}
+		var result struct {
+			Data []struct {
+				ID          string `json:"id"`
+				Model       string `json:"model"`
+				DisplayName string `json:"displayName"`
+				Hidden      bool   `json:"hidden"`
+				IsDefault   bool   `json:"isDefault"`
+			} `json:"data"`
+			NextCursor *string `json:"nextCursor"`
+		}
+		if json.Unmarshal(raw, &result) != nil {
+			return nil, errors.New("Codex returned an unreadable model list")
+		}
+		for _, item := range result.Data {
+			id := strings.TrimSpace(item.Model)
+			if id == "" {
+				id = strings.TrimSpace(item.ID)
+			}
+			if item.Hidden || !codexModelIDPattern.MatchString(id) || len(models) >= 64 {
+				continue
+			}
+			label := strings.TrimSpace(item.DisplayName)
+			if label == "" || len(label) > 128 || strings.ContainsAny(label, "\r\n") {
+				label = id
+			}
+			models = append(models, CodexCatalogModel{ID: id, DisplayName: label, Default: item.IsDefault})
+		}
+		if result.NextCursor == nil || *result.NextCursor == "" {
+			break
+		}
+		cursor = *result.NextCursor
+	}
+	if len(models) == 0 {
+		return nil, errors.New("Codex reported no models for this login")
+	}
+	return models, nil
+}
+
+var codexModelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 func (m CodexModel) Complete(ctx context.Context, request agent.TurnRequest) (agent.Turn, error) {
 	if err := ctx.Err(); err != nil {

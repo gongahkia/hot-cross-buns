@@ -14,7 +14,7 @@ availability still depends on the task's permissions and inference settings.
 
 This guide covers the current delegated adapters. For an already signed-in
 Codex CLI as the main assistant, see the
-[orchestrator pilot](ORCHESTRATION.md#run-the-codex-cli-pilot).
+[main assistant route](ORCHESTRATION.md#use-a-signed-in-codex-cli).
 
 ## Create a specialist in conversation
 

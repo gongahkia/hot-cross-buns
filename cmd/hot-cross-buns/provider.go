@@ -111,6 +111,7 @@ func newNativeExecutorConfiguration(providerName, modelName, baseURL string) (na
 		if err != nil {
 			return nativeExecutorConfiguration{}, err
 		}
+		refreshCodexCatalogSoon()
 		return executorConfigurationWithExtensions(cloudCodexModel{engine}, settings, providerName+"/"+engine.Config.Model)
 	}
 	custom, found := configuredCustomProvider(settings, providerName)
