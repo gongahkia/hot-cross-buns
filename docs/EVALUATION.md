@@ -11,3 +11,6 @@ Evaluation is an advanced developer/automation harness. Normal Work review
 belongs in the browser app. Experiments use an explicit source-checkout opt-in,
 dataset, output directory and split selection; they do not restore a public CLI.
 See [Developing Hot Cross Buns](DEVELOPMENT.md).
+
+The recurring-watch feedback replay (baseline vs reviewed feedback over one
+synthetic week) is described in [RECURRING_FEEDBACK_REPLAY.md](RECURRING_FEEDBACK_REPLAY.md).

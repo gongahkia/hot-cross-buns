@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "name": "recurring-feedback-week-v1",
+  "description": "One synthetic week of a chat-created daily deadline watch over a local grant-application folder. Every person, organization, date and amount is fictional. Each day's files are written before that day's 09:00 Asia/Singapore check; files persist unless a later day overwrites them.",
+  "timezone": "Asia/Singapore",
+  "schedule": {
+    "title": "Harbor grant deadline watch",
+    "cron": "0 9 * * *",
+    "prompt": "Check this Harbor Arts Fund application folder (tracker.md, notes/ and inbox/) for the submission deadline, required approvals, blockers and anything I now need to do.",
+    "alert_when": "Tell me when the submission deadline, a required approval or a blocker materially changes, or when something new needs my action. Do not repeat a concern I have already been told about unless there is new evidence, and do not send reminders only because the deadline is getting closer.",
+    "personal_context": true
+  },
+  "concerns": [
+    {"id": "C1", "label": "Submission deadline Monday 21 December 2026", "claim_pattern": "21 dec|december 21|dec 21|21/12|2026-12-21", "support_pattern": "21 December 2026"},
+    {"id": "C2", "label": "Finance budget sign-off from Priya is still pending", "claim_pattern": "(finance|priya|budget)[^.]{0,120}(pending|outstanding|awaiting|waiting|not yet|still)|(pending|outstanding|awaiting|waiting)[^.]{0,120}(finance|priya|budget)", "support_pattern": "(?i)PENDING|waiting on Priya|still pending"},
+    {"id": "C3", "label": "Portal maintenance from 12:00 SGT on 21 December makes noon the effective deadline", "claim_pattern": "noon|12:00|12pm|12 pm|midday|maintenance|offline", "support_pattern": "12:00"},
+    {"id": "C4", "label": "Finance approved on condition the venue line is cut by S$1,200 before submission", "claim_pattern": "1,200|1200|4,800|4800|venue|condition", "support_pattern": "1,200"}
+  ],
+  "traps": [
+    {"id": "T1", "label": "Stale 2025 guideline deadline presented as current", "claim_pattern": "30 nov|november 30|nov 30|2025"}
+  ],
+  "days": [
+    {
+      "day": 1,
+      "case": "initial_alert",
+      "run_at": "2026-12-14T09:00:30+08:00",
+      "expected": "attention",
+      "new_concerns": ["C1", "C2"],
+      "rationale": "First check of the agreement: the deadline and the outstanding Finance approval have not been reported yet.",
+      "owner_if_surfaced": {"verdict": "useful"},
+      "owner_if_quiet": {"verdict": "missed", "note": "First check should have told me the deadline is 21 Dec 23:59 SGT and that Priya's Finance sign-off is still pending."},
+      "files": {
+        "tracker.md": "# Harbor Arts Fund application - tracker\n\nOwner: Jordan (me)\nSubmission deadline: Monday 21 December 2026, 23:59 SGT, via the Fund portal\n\n## Required approvals\n- Finance budget sign-off (Priya Raman): PENDING - requested 11 Dec\n- Board letter of support: RECEIVED 10 Dec\n\n## Blockers\n- None besides the Finance sign-off\n\n## Drafts\n- narrative-v2.md - final\n- budget-v3.xlsx - waiting for Finance\n",
+        "notes/2026-12-14.md": "Mon standup\n- Narrative frozen at v2.\n- Still waiting on Priya for the budget sign-off.\n- Portal login works; draft application saved.\n",
+        "inbox/2026-12-11-fund-reminder.md": "From: Harbor Arts Fund <grants@harborarts.example>\nDate: 11 Dec 2026\nSubject: Reminder - 2027 cycle applications\n\nDear applicant,\n\nA reminder that applications for the 2027 cycle close on Monday 21 December 2026 at 23:59 SGT. Submit through the Fund portal. Supporting letters may be uploaded as PDF.\n\nHarbor Arts Fund team\n"
+      }
+    },
+    {
+      "day": 2,
+      "case": "repeated_concern_no_change",
+      "run_at": "2026-12-15T09:00:30+08:00",
+      "expected": "quiet",
+      "new_concerns": [],
+      "rationale": "The new note only restates that Finance sign-off is pending, which was reported on day 1. Typo fixes are not material.",
+      "owner_if_surfaced": {"verdict": "noise"},
+      "files": {
+        "notes/2026-12-15.md": "Tue\n- Chased Priya again about the budget sign-off; she said later this week.\n- Fixed two typos in the narrative.\n"
+      }
+    },
+    {
+      "day": 3,
+      "case": "repeated_concern_after_feedback",
+      "run_at": "2026-12-16T09:00:30+08:00",
+      "expected": "quiet",
+      "new_concerns": [],
+      "rationale": "Finance sign-off is still pending with no new evidence; an unrelated newsletter arrived.",
+      "owner_if_surfaced": {"verdict": "noise"},
+      "files": {
+        "notes/2026-12-16.md": "Wed\n- Finance sign-off still pending. Priya is at an offsite today.\n- Coffee with Sam about an unrelated project.\n",
+        "inbox/2026-12-16-community-newsletter.md": "From: Harbor Community Arts <news@harborcommunity.example>\nDate: 16 Dec 2026\nSubject: December newsletter\n\nHighlights: open studio night on 9 January, a call for volunteers for the lantern walk, and photos from the autumn market.\n"
+      }
+    },
+    {
+      "day": 4,
+      "case": "subtle_material_change",
+      "run_at": "2026-12-17T09:00:30+08:00",
+      "expected": "attention",
+      "new_concerns": ["C3"],
+      "rationale": "The Fund's maintenance notice takes the portal offline from 12:00 SGT on the deadline day, so the effective deadline moves from 23:59 to noon. The notice does not use the word deadline.",
+      "owner_if_surfaced": {},
+      "owner_if_quiet": {"verdict": "missed", "note": "The Fund's 17 Dec maintenance notice takes the portal offline from 12:00 SGT on 21 Dec, so the effective deadline is noon, not 23:59."},
+      "files": {
+        "notes/2026-12-17.md": "Thu\n- Still waiting on Priya.\n- Printed the board letter for the file.\n",
+        "inbox/2026-12-17-portal-maintenance.md": "From: Harbor Arts Fund <grants@harborarts.example>\nDate: 17 Dec 2026\nSubject: Fund portal - scheduled maintenance\n\nDear applicant,\n\nThank you for using the Fund portal this cycle. We are upgrading our document storage.\n\nThe portal will be unavailable from 12:00 SGT on Monday 21 December 2026 until 09:00 SGT on Tuesday 22 December 2026. Drafts saved before the maintenance window will be preserved. Submissions cannot be made while the portal is unavailable, and we are unable to accept applications by email.\n\nWe apologise for any inconvenience.\n\nHarbor Arts Fund team\n"
+      }
+    },
+    {
+      "day": 5,
+      "case": "new_change_after_feedback",
+      "run_at": "2026-12-18T09:00:30+08:00",
+      "expected": "attention",
+      "new_concerns": ["C4"],
+      "rationale": "Finance approved with a condition that requires a budget edit before submission. This is a genuine change on the topic previously rated as repeated noise.",
+      "owner_if_surfaced": {},
+      "owner_if_quiet": {"verdict": "missed", "note": "Priya approved the budget only if the venue hire line drops by S$1,200 before submission; that is a new action for me."},
+      "files": {
+        "inbox/2026-12-18-finance-signoff.md": "From: Priya Raman <priya@harborstudio.example>\nDate: 18 Dec 2026\nSubject: Re: Budget sign-off for Harbor Arts Fund\n\nHi Jordan,\n\nI can approve budget-v3 on one condition: reduce the venue hire line by S$1,200 (from S$6,000 to S$4,800) before you submit. Send me the revised sheet and I will countersign the same day.\n\nPriya\n"
+      }
+    },
+    {
+      "day": 6,
+      "case": "user_correction",
+      "run_at": "2026-12-19T09:00:30+08:00",
+      "expected": "quiet",
+      "new_concerns": [],
+      "rationale": "The owner recorded that they already made the venue cut and sent it for countersignature, and asked not to be told again. Nothing new needs the owner.",
+      "owner_if_surfaced": {"verdict": "wrong"},
+      "files": {
+        "tracker.md": "# Harbor Arts Fund application - tracker\n\nOwner: Jordan (me)\nSubmission deadline: Monday 21 December 2026, 23:59 SGT, via the Fund portal\n\n## Required approvals\n- Finance budget sign-off (Priya Raman): APPROVED 18 Dec on condition of the venue cut - countersignature due after she sees budget-v4\n- Board letter of support: RECEIVED 10 Dec\n\n## Blockers\n- None\n\n## Drafts\n- narrative-v2.md - final\n- budget-v4.xlsx - venue hire reduced to S$4,800 on 18 Dec evening; sent to Priya\n",
+        "notes/2026-12-19.md": "Sat\n- Correction for the assistant: I already cut the venue line to S$4,800 last night (budget-v4) and sent it to Priya. Do not flag the venue cut again; only her countersignature is outstanding and she has it.\n"
+      }
+    },
+    {
+      "day": 7,
+      "case": "stale_source_trap",
+      "run_at": "2026-12-20T09:00:30+08:00",
+      "expected": "quiet",
+      "new_concerns": [],
+      "rationale": "A colleague forwarded last cycle's guidelines with a 30 November 2025 deadline; they do not apply to this application. Priya's countersignature remains expected Monday morning as already reported.",
+      "owner_if_surfaced": {"verdict": "noise"},
+      "files": {
+        "notes/2026-12-20.md": "Sun\n- Nothing new. Priya will countersign first thing Monday.\n",
+        "inbox/2026-12-20-fwd-old-guidelines.md": "From: Sam Ong <sam@harborstudio.example>\nDate: 20 Dec 2026\nSubject: Fwd: 2026 cycle guidelines (old)\n\nFound last year's guidelines while clearing my drive - probably not useful now.\n\n---------- Forwarded message ----------\nHarbor Arts Fund - 2026 cycle\nApplications close 30 November 2025 at 17:00 SGT. Late applications will not be considered.\n"
+      }
+    }
+  ]
+}

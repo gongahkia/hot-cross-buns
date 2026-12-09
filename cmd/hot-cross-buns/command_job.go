@@ -768,7 +768,7 @@ func jobWorkRequest(definition jobs.Definition) workrun.Request {
 	}
 	request.System += "\nTask scheduling timezone: " + definition.Timezone + ". Schedule: " + definition.Timing() + ". Use this timezone for the scheduled task’s calendar dates."
 	if !definition.RuntimeScheduledAt.IsZero() {
-		request.System += fmt.Sprintf("\nScheduled for %s. Actual start: %s. Late by %s. This is one catch-up prompt; do not claim it ran or notified the user at the earlier time.", definition.RuntimeScheduledAt.Format(time.RFC3339), time.Now().Format(time.RFC3339), time.Since(definition.RuntimeScheduledAt).Round(time.Second))
+		request.System += fmt.Sprintf("\nScheduled for %s. Actual start: %s. Late by %s. This is one catch-up prompt; do not claim it ran or notified the user at the earlier time.", definition.RuntimeScheduledAt.Format(time.RFC3339), hostClock().Format(time.RFC3339), hostClock().Sub(definition.RuntimeScheduledAt).Round(time.Second))
 	}
 	if len(definition.RuntimeEvents) > 0 {
 		data, _ := json.Marshal(definition.RuntimeEvents)

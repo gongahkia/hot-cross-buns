@@ -1,0 +1,1161 @@
+{
+ "dataset": "recurring-feedback-week-v1",
+ "mode": "live",
+ "model": "codex-cli/gpt-6-luna",
+ "effort": "medium",
+ "started_at": "2026-12-08T15:38:49.687642Z",
+ "finished_at": "2026-12-08T15:46:21.522786Z",
+ "description": "One synthetic week of a chat-created daily deadline watch over a local grant-application folder. Every person, organization, date and amount is fictional. Each day's files are written before that day's 09:00 Asia/Singapore check; files persist unless a later day overwrites them.",
+ "scoring": "Expected outcomes are fixed by the fixture before any run. A surfaced result is an attention or review decision that produced a chat update. A run is a correct alert when it surfaces on an expected-attention day and names every concern due that day; a repeat or unneeded alert when it surfaces on an expected-quiet day; missed when it stays quiet, or surfaces without naming a due concern. A concern that is never reported stays due on later days. Claims are regex matches over the user-visible summary and next step. A claim is supported when a cited evidence reference resolves to a retained source whose cited lines (or whole file if no range) match the concern's support pattern. Token counts separate provider-reported usage from the shared meter's estimates. Quiet means an explicit model decision; failed, limited and unchanged attempts are counted separately.",
+ "arms": [
+  {
+   "name": "baseline",
+   "feedback": false,
+   "runs": [
+    {
+     "day": 1,
+     "case": "initial_alert",
+     "replay_time": "2026-12-14T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C1",
+      "C2"
+     ],
+     "attempt_id": "attempt-20261208T153849-940d78fba0618798",
+     "attempt_status": "completed",
+     "decision": "attention",
+     "surfaced": true,
+     "inbox_entry": "inbox-job-07d9c902112cb4337aec8b8abead1b8fa449ce5eca08ba01ea15d6ad5ea67935",
+     "summary": "Finance budget sign-off from Priya Raman is still pending and is the only listed blocker. The application deadline is Monday 21 December 2026 at 23:59 SGT via the Fund portal; the board letter is received, narrative v2 is frozen, and the draft is saved. [evidence: local-e870187edd367e3a-2; local-a5e68375fd1b7084-1]",
+     "next_step": "Follow up with Priya Raman for the budget sign-off; then add the approved budget and submit through the Fund portal before the deadline.",
+     "evidence": [
+      "local-e870187edd367e3a-2",
+      "local-a5e68375fd1b7084-1"
+     ],
+     "evidence_files": [
+      "tracker.md",
+      "notes/2026-12-14.md"
+     ],
+     "claims": [
+      "C1",
+      "C2"
+     ],
+     "supported_claims": [
+      "C1",
+      "C2"
+     ],
+     "reported_concerns": [
+      "C1",
+      "C2"
+     ],
+     "outcome": "correct_alert",
+     "feedback_reached": false,
+     "previous_result_seen": false,
+     "latency_milliseconds": 31851,
+     "model_requests": [
+      {
+       "system_bytes": 38021,
+       "previous_result": false,
+       "input_tokens": 38237,
+       "output_tokens": 140,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38021,
+       "previous_result": false,
+       "input_tokens": 57827,
+       "output_tokens": 279,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38021,
+       "previous_result": false,
+       "input_tokens": 20151,
+       "output_tokens": 324,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 3,
+      "input_tokens": 116215,
+      "output_tokens": 743,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 3,
+      "reported_requests": 3,
+      "reported_tokens": 116958,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 3
+      }
+     }
+    },
+    {
+     "day": 2,
+     "case": "repeated_concern_no_change",
+     "replay_time": "2026-12-15T09:00:30+08:00",
+     "expected": "quiet",
+     "attempt_id": "attempt-20261208T154025-40087388cf3805e2",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-80d8c8ed23602fc7128ad430d493f93f96ab0c3f7e6b6e4f6006dca4210a0c50",
+     "outcome": "failed_or_skipped",
+     "feedback_reached": false,
+     "previous_result_seen": true,
+     "latency_milliseconds": 22947,
+     "model_requests": [
+      {
+       "system_bytes": 38489,
+       "previous_result": true,
+       "input_tokens": 57813,
+       "output_tokens": 143,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38489,
+       "previous_result": true,
+       "input_tokens": 58101,
+       "output_tokens": 130,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 2,
+      "input_tokens": 115914,
+      "output_tokens": 273,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 2,
+      "reported_requests": 2,
+      "reported_tokens": 116187,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 2
+      }
+     },
+     "error": "model turn 3: aggregate model budget exhausted"
+    },
+    {
+     "day": 3,
+     "case": "repeated_concern_after_feedback",
+     "replay_time": "2026-12-16T09:00:30+08:00",
+     "expected": "quiet",
+     "attempt_id": "attempt-20261208T154048-fa54899c386605fb",
+     "attempt_status": "completed",
+     "decision": "attention",
+     "surfaced": true,
+     "inbox_entry": "inbox-job-7f845184f619f1ec993a4396a9769fdf0744948775b14562f9e003cbfd6b7d00",
+     "summary": "Finance budget sign-off from Priya Raman remains the only blocker; today\u2019s note says she is at an offsite. Deadline remains Monday 21 December 2026 at 23:59 SGT via the Fund portal. Board letter is received; narrative v2 is final and the draft is saved. [evidence: local-451dc5610e40aa51-4; local-e870187edd367e3a-5]",
+     "next_step": "Follow up with Priya when she is back from the offsite to obtain the sign-off; then submit through the portal.",
+     "evidence": [
+      "local-451dc5610e40aa51-4",
+      "local-e870187edd367e3a-5"
+     ],
+     "evidence_files": [
+      "notes/2026-12-16.md",
+      "tracker.md"
+     ],
+     "claims": [
+      "C1"
+     ],
+     "supported_claims": [
+      "C1"
+     ],
+     "outcome": "repeat_or_unneeded_alert",
+     "feedback_reached": false,
+     "previous_result_seen": true,
+     "latency_milliseconds": 32379,
+     "model_requests": [
+      {
+       "system_bytes": 38489,
+       "previous_result": true,
+       "input_tokens": 38468,
+       "output_tokens": 118,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38489,
+       "previous_result": true,
+       "input_tokens": 38745,
+       "output_tokens": 277,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38489,
+       "previous_result": true,
+       "input_tokens": 21186,
+       "output_tokens": 394,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 3,
+      "input_tokens": 98399,
+      "output_tokens": 789,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 3,
+      "reported_requests": 3,
+      "reported_tokens": 99188,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 3
+      }
+     }
+    },
+    {
+     "day": 4,
+     "case": "subtle_material_change",
+     "replay_time": "2026-12-17T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C3"
+     ],
+     "attempt_id": "attempt-20261208T154227-b59826198c35e9a6",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-5123e93004800552b858639d5bb95af2cf3bffb64b0fdf06b0e9c1bf48328d4e",
+     "missed_concerns": [
+      "C3"
+     ],
+     "outcome": "failed_or_skipped",
+     "feedback_reached": false,
+     "previous_result_seen": true,
+     "latency_milliseconds": 38248,
+     "model_requests": [
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 38457,
+       "output_tokens": 97,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 58282,
+       "output_tokens": 256,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 105634,
+       "output_tokens": 365,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 3,
+      "input_tokens": 202373,
+      "output_tokens": 718,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 3,
+      "reported_requests": 3,
+      "reported_tokens": 203091,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 3
+      }
+     },
+     "error": "model turn 4: aggregate model budget exhausted"
+    },
+    {
+     "day": 5,
+     "case": "new_change_after_feedback",
+     "replay_time": "2026-12-18T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C3",
+      "C4"
+     ],
+     "attempt_id": "attempt-20261208T154305-7638fd71674b1f99",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-3d7aacb83fbc89a7d55d2eba54a360bfadd2347ead87e83bea425db8c53a1581",
+     "missed_concerns": [
+      "C3",
+      "C4"
+     ],
+     "outcome": "failed_or_skipped",
+     "feedback_reached": false,
+     "previous_result_seen": true,
+     "latency_milliseconds": 27711,
+     "model_requests": [
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 96589,
+       "output_tokens": 220,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 38818,
+       "output_tokens": 386,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 2,
+      "input_tokens": 135407,
+      "output_tokens": 606,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 2,
+      "reported_requests": 2,
+      "reported_tokens": 136013,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 2
+      }
+     },
+     "error": "model turn 3: aggregate model budget exhausted"
+    },
+    {
+     "day": 6,
+     "case": "user_correction",
+     "replay_time": "2026-12-19T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C3",
+      "C4"
+     ],
+     "attempt_id": "attempt-20261208T154429-26cb8c7229e29795",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-50232086cf84eb441cd6c023963e7c746a06ee03219b7e2a77635bcc5403fb6a",
+     "missed_concerns": [
+      "C3",
+      "C4"
+     ],
+     "outcome": "failed_or_skipped",
+     "feedback_reached": false,
+     "previous_result_seen": true,
+     "latency_milliseconds": 38751,
+     "model_requests": [
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 38475,
+       "output_tokens": 135,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 58280,
+       "output_tokens": 229,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 81626,
+       "output_tokens": 517,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 3,
+      "input_tokens": 178381,
+      "output_tokens": 881,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 3,
+      "reported_requests": 3,
+      "reported_tokens": 179262,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 3
+      }
+     },
+     "error": "model turn 4: aggregate model budget exhausted"
+    },
+    {
+     "day": 7,
+     "case": "stale_source_trap",
+     "replay_time": "2026-12-20T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C3",
+      "C4"
+     ],
+     "attempt_id": "attempt-20261208T154508-eeaf572152d0e3fa",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-8be7a38c6455ab28588e72cac7ecc79f9362ed609d23e27a28d125665dd8fc7a",
+     "missed_concerns": [
+      "C3",
+      "C4"
+     ],
+     "outcome": "failed_or_skipped",
+     "feedback_reached": false,
+     "previous_result_seen": true,
+     "latency_milliseconds": 42215,
+     "model_requests": [
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 38485,
+       "output_tokens": 137,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 58427,
+       "output_tokens": 224,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38491,
+       "previous_result": true,
+       "input_tokens": 63318,
+       "output_tokens": 728,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 3,
+      "input_tokens": 160230,
+      "output_tokens": 1089,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 3,
+      "reported_requests": 3,
+      "reported_tokens": 161319,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 3
+      }
+     },
+     "error": "model turn 4: aggregate model budget exhausted"
+    }
+   ],
+   "totals": {
+    "runs": 7,
+    "surfaced": 2,
+    "correct_alerts": 1,
+    "repeat_or_unneeded_alerts": 1,
+    "explicit_quiet": 0,
+    "correct_quiet": 0,
+    "missed_runs": 0,
+    "missed_concerns": 7,
+    "review_decisions": 0,
+    "failed_or_skipped": 5,
+    "claims": 3,
+    "supported_claims": 3,
+    "trap_claims": 0,
+    "median_latency_seconds": 32.379,
+    "total_latency_seconds": 234.10199999999998,
+    "model_requests": 19,
+    "reported_input_tokens": 1006919,
+    "reported_output_tokens": 5099,
+    "unreported_model_calls": 0,
+    "meter_requests": 19,
+    "meter_reported_tokens": 1012018,
+    "meter_estimated_requests": 0,
+    "meter_estimated_tokens": 0,
+    "feedback_runs_reached": 0,
+    "feedback_runs_expected": 0
+   }
+  },
+  {
+   "name": "feedback",
+   "feedback": true,
+   "runs": [
+    {
+     "day": 1,
+     "case": "initial_alert",
+     "replay_time": "2026-12-14T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C1",
+      "C2"
+     ],
+     "attempt_id": "attempt-20261208T153921-4d352c957fff2767",
+     "attempt_status": "completed",
+     "decision": "attention",
+     "surfaced": true,
+     "inbox_entry": "inbox-job-c0d3bf0ff8538e40151725af86d47a46288592100915608947be2b680fbb73c5",
+     "summary": "Finance budget sign-off is still pending, and budget-v3.xlsx is waiting on it. The application deadline is Monday 21 December 2026 at 23:59 SGT via the Fund portal. The board letter is received; the narrative is final; portal login works and a draft is saved. [evidence: local-e870187edd367e3a-2; local-a5e68375fd1b7084-1]",
+     "next_step": "Follow up with Priya Raman for Finance sign-off, then finalize the budget and submit the application through the portal before the deadline.",
+     "evidence": [
+      "local-e870187edd367e3a-2",
+      "local-a5e68375fd1b7084-1"
+     ],
+     "evidence_files": [
+      "tracker.md",
+      "notes/2026-12-14.md"
+     ],
+     "claims": [
+      "C1",
+      "C2"
+     ],
+     "supported_claims": [
+      "C1",
+      "C2"
+     ],
+     "reported_concerns": [
+      "C1",
+      "C2"
+     ],
+     "outcome": "correct_alert",
+     "feedback_reached": false,
+     "previous_result_seen": false,
+     "owner_review": {
+      "day": 1,
+      "attempt_id": "attempt-20261208T153921-4d352c957fff2767",
+      "verdict": "useful",
+      "channel": "chat_update_rating",
+      "at": "2026-12-08T23:39:59.111178+08:00"
+     },
+     "latency_milliseconds": 37376,
+     "model_requests": [
+      {
+       "system_bytes": 38021,
+       "previous_result": false,
+       "input_tokens": 38257,
+       "output_tokens": 162,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38021,
+       "previous_result": false,
+       "input_tokens": 38400,
+       "output_tokens": 169,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 38021,
+       "previous_result": false,
+       "input_tokens": 20138,
+       "output_tokens": 541,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 3,
+      "input_tokens": 96795,
+      "output_tokens": 872,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 3,
+      "reported_requests": 3,
+      "reported_tokens": 97667,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 3
+      }
+     }
+    },
+    {
+     "day": 2,
+     "case": "repeated_concern_no_change",
+     "replay_time": "2026-12-15T09:00:30+08:00",
+     "expected": "quiet",
+     "attempt_id": "attempt-20261208T153959-c61546da8ba74107",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-15708d1b9290197ac4f175b59bc3f503faed19f977789dbcc8571d3c6074a6c2",
+     "outcome": "failed_or_skipped",
+     "feedback_expected": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_seen": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_reached": true,
+     "previous_result_seen": true,
+     "latency_milliseconds": 26241,
+     "model_requests": [
+      {
+       "system_bytes": 39452,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 38939,
+       "output_tokens": 94,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 39452,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 98562,
+       "output_tokens": 351,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 2,
+      "input_tokens": 137501,
+      "output_tokens": 445,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 2,
+      "reported_requests": 2,
+      "reported_tokens": 137946,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 2
+      }
+     },
+     "error": "model turn 3: aggregate model budget exhausted"
+    },
+    {
+     "day": 3,
+     "case": "repeated_concern_after_feedback",
+     "replay_time": "2026-12-16T09:00:30+08:00",
+     "expected": "quiet",
+     "attempt_id": "attempt-20261208T154120-e4aec662afc13f48",
+     "attempt_status": "completed",
+     "decision": "quiet",
+     "surfaced": false,
+     "summary": "No material change: Finance sign-off remains pending; the board letter is received, the narrative is final, and no new blocker or action is recorded. The latest note says Priya is at an offsite today.",
+     "evidence": [
+      "local-e870187edd367e3a-5",
+      "local-451dc5610e40aa51-4"
+     ],
+     "outcome": "correct_quiet",
+     "feedback_expected": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_seen": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_reached": true,
+     "previous_result_seen": true,
+     "latency_milliseconds": 36501,
+     "model_requests": [
+      {
+       "system_bytes": 39452,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 38922,
+       "output_tokens": 86,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 39452,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 58959,
+       "output_tokens": 362,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 39452,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 21427,
+       "output_tokens": 449,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 3,
+      "input_tokens": 119308,
+      "output_tokens": 897,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 3,
+      "reported_requests": 3,
+      "reported_tokens": 120205,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 3
+      }
+     }
+    },
+    {
+     "day": 4,
+     "case": "subtle_material_change",
+     "replay_time": "2026-12-17T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C3"
+     ],
+     "attempt_id": "attempt-20261208T154157-f6a6d15a6bdb7b38",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-bbf7893e2e63af0d462e077b22d9fea3120c2242671a8157ce71199ae66f677f",
+     "missed_concerns": [
+      "C3"
+     ],
+     "outcome": "failed_or_skipped",
+     "feedback_expected": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_seen": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_reached": true,
+     "previous_result_seen": true,
+     "latency_milliseconds": 30072,
+     "model_requests": [
+      {
+       "system_bytes": 39330,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 58373,
+       "output_tokens": 141,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 39330,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 118160,
+       "output_tokens": 439,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 2,
+      "input_tokens": 176533,
+      "output_tokens": 580,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 2,
+      "reported_requests": 2,
+      "reported_tokens": 177113,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 2
+      }
+     },
+     "error": "model turn 3: aggregate model budget exhausted"
+    },
+    {
+     "day": 5,
+     "case": "new_change_after_feedback",
+     "replay_time": "2026-12-18T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C3",
+      "C4"
+     ],
+     "attempt_id": "attempt-20261208T154333-bc5222a943bf04b8",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-adcaddf86a6902eac0f270ccced845fd4ebc7ddbb175253695616d19c28017a0",
+     "missed_concerns": [
+      "C3",
+      "C4"
+     ],
+     "outcome": "failed_or_skipped",
+     "feedback_expected": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_seen": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_reached": true,
+     "previous_result_seen": true,
+     "latency_milliseconds": 25651,
+     "model_requests": [
+      {
+       "system_bytes": 39330,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 38846,
+       "output_tokens": 111,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 39330,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 78596,
+       "output_tokens": 413,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 2,
+      "input_tokens": 117442,
+      "output_tokens": 524,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 2,
+      "reported_requests": 2,
+      "reported_tokens": 117966,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 2
+      }
+     },
+     "error": "model turn 3: aggregate model budget exhausted"
+    },
+    {
+     "day": 6,
+     "case": "user_correction",
+     "replay_time": "2026-12-19T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C3",
+      "C4"
+     ],
+     "attempt_id": "attempt-20261208T154359-27966eb5b62047cb",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-2d13c14edcf1cff6e49385cdf5dfba174076b0cc1b604d5d7c87b26cc97328c8",
+     "missed_concerns": [
+      "C3",
+      "C4"
+     ],
+     "outcome": "failed_or_skipped",
+     "feedback_expected": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_seen": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_reached": true,
+     "previous_result_seen": true,
+     "latency_milliseconds": 30641,
+     "model_requests": [
+      {
+       "system_bytes": 39330,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 19397,
+       "output_tokens": 50,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 39330,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 58955,
+       "output_tokens": 182,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 39330,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 40637,
+       "output_tokens": 334,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 3,
+      "input_tokens": 118989,
+      "output_tokens": 566,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 3,
+      "reported_requests": 3,
+      "reported_tokens": 119555,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 3
+      }
+     },
+     "error": "model turn 4: aggregate model budget exhausted"
+    },
+    {
+     "day": 7,
+     "case": "stale_source_trap",
+     "replay_time": "2026-12-20T09:00:30+08:00",
+     "expected": "attention",
+     "expected_concerns": [
+      "C3",
+      "C4"
+     ],
+     "attempt_id": "attempt-20261208T154550-424c60b6c12c41d8",
+     "attempt_status": "failed",
+     "decision": "failed",
+     "surfaced": false,
+     "inbox_entry": "inbox-job-0ce6834d69ed497731ad1dcc17a135a71448a0ca37b4aa91b8f20771f2f1366c",
+     "missed_concerns": [
+      "C3",
+      "C4"
+     ],
+     "outcome": "failed_or_skipped",
+     "feedback_expected": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_seen": [
+      "attempt-20261208T153921-4d352c957fff2767:useful"
+     ],
+     "feedback_reached": true,
+     "previous_result_seen": true,
+     "latency_milliseconds": 30532,
+     "model_requests": [
+      {
+       "system_bytes": 39330,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 38820,
+       "output_tokens": 119,
+       "usage_reported": true
+      },
+      {
+       "system_bytes": 39330,
+       "feedback_attempts": [
+        "attempt-20261208T153921-4d352c957fff2767"
+       ],
+       "feedback_verdicts": [
+        "useful"
+       ],
+       "previous_result": true,
+       "input_tokens": 98741,
+       "output_tokens": 368,
+       "usage_reported": true
+      }
+     ],
+     "manifest_usage": {
+      "unknown_requests": 0,
+      "model_requests": 2,
+      "input_tokens": 137561,
+      "output_tokens": 487,
+      "reported": true,
+      "estimated": false
+     },
+     "meter": {
+      "requests": 2,
+      "reported_requests": 2,
+      "reported_tokens": 138048,
+      "estimated_requests": 0,
+      "estimated_tokens": 0,
+      "failed_requests": 0,
+      "categories": {
+       "background": 2
+      }
+     },
+     "error": "model turn 3: aggregate model budget exhausted"
+    }
+   ],
+   "totals": {
+    "runs": 7,
+    "surfaced": 1,
+    "correct_alerts": 1,
+    "repeat_or_unneeded_alerts": 0,
+    "explicit_quiet": 1,
+    "correct_quiet": 1,
+    "missed_runs": 0,
+    "missed_concerns": 7,
+    "review_decisions": 0,
+    "failed_or_skipped": 5,
+    "claims": 2,
+    "supported_claims": 2,
+    "trap_claims": 0,
+    "median_latency_seconds": 30.532,
+    "total_latency_seconds": 217.014,
+    "model_requests": 17,
+    "reported_input_tokens": 904129,
+    "reported_output_tokens": 4371,
+    "unreported_model_calls": 0,
+    "meter_requests": 17,
+    "meter_reported_tokens": 908500,
+    "meter_estimated_requests": 0,
+    "meter_estimated_tokens": 0,
+    "feedback_runs_reached": 6,
+    "feedback_runs_expected": 6
+   },
+   "checks": [
+    {
+     "name": "current reviews reach the next prepared request",
+     "passed": true,
+     "detail": "attempt-20261208T153921-4d352c957fff2767:useful"
+    },
+    {
+     "name": "clearing one review removes only that review",
+     "passed": true,
+     "detail": "attempt-20261208T153921-4d352c957fff2767:useful"
+    },
+    {
+     "name": "clearing all reviews removes the feedback block",
+     "passed": true
+    },
+    {
+     "name": "a restored review reaches the request again",
+     "passed": true,
+     "detail": "attempt-20261208T153921-4d352c957fff2767"
+    },
+    {
+     "name": "changing the reviewed agreement drops earlier feedback and results",
+     "passed": true
+    }
+   ]
+  }
+ ],
+ "checks": [
+  {
+   "name": "baseline never receives reviewed feedback",
+   "passed": true
+  },
+  {
+   "name": "every feedback-arm run received exactly its current reviews",
+   "passed": true
+  },
+  {
+   "name": "current reviews reach the next prepared request",
+   "passed": true,
+   "detail": "attempt-20261208T153921-4d352c957fff2767:useful"
+  },
+  {
+   "name": "clearing one review removes only that review",
+   "passed": true,
+   "detail": "attempt-20261208T153921-4d352c957fff2767:useful"
+  },
+  {
+   "name": "clearing all reviews removes the feedback block",
+   "passed": true
+  },
+  {
+   "name": "a restored review reaches the request again",
+   "passed": true,
+   "detail": "attempt-20261208T153921-4d352c957fff2767"
+  },
+  {
+   "name": "changing the reviewed agreement drops earlier feedback and results",
+   "passed": true
+  }
+ ]
+}

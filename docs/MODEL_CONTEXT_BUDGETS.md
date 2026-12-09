@@ -118,6 +118,7 @@ Checked 2026-11-26. Registry entries use exact IDs rather than family-name guess
 - OpenAI GPT-6.2 Sol: 1,050,000-token window and 922,000 maximum input. [Model reference](https://developers.openai.com/api/docs/models/gpt-6.2-sol).
 - Claude exact identities and their 200K/1M windows: [Anthropic model reference](https://platform.claude.com/docs/en/models/overview).
 - Gemini 3.5 Flash: 1,048,576 input tokens; its documented alias now redirects to 3.6 Flash. HCB does not change a user's model selection during this work. [Google model reference](https://aistudio.google.com/docs/models/gemini-3.5-flash).
+- Codex CLI route (`codex-cli`) for `gpt-6-luna` and `gpt-5.6-luna`: the 272,000-token default `context_window` that the signed-in Codex CLI (0.174.0) reports in its model catalogue, checked 2026-12-08. Its 872,000-token maximum is opt-in and not used. See [RECURRING_FEEDBACK_REPLAY.md](RECURRING_FEEDBACK_REPLAY.md).
 - Allocated Ollama context differs from a model's advertised maximum and depends on runtime configuration. [Ollama context documentation](https://docs.ollama.com/context-length).
 - Embedded encodings and tokenizer API: [upstream tokenizer](https://github.com/tiktoken-go/tokenizer).
 
