@@ -207,7 +207,10 @@ func observeAccountTrigger(t *jobs.AccountTrigger, created, now time.Time, previ
 		if previous != nil && previous.StartedAt.Add(-5*time.Minute).After(since) {
 			since = previous.StartedAt.Add(-5 * time.Minute)
 		}
-		args["query"] = "in:inbox from:" + t.Sender + " after:" + strconv.FormatInt(since.Unix(), 10)
+		args["query"] = "in:inbox after:" + strconv.FormatInt(since.Unix(), 10)
+		if t.Sender != "" {
+			args["query"] = "in:inbox from:" + t.Sender + " after:" + strconv.FormatInt(since.Unix(), 10)
+		}
 	case "before_meeting":
 		args["calendar_id"] = t.Resource
 		args["time_min"] = now.UTC().Format(time.RFC3339)

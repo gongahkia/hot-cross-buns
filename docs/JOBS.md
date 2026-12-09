@@ -431,3 +431,11 @@ read or done. All individual attempts remain available for inspection.
 
 OS notifications use an at-most-once handoff claim. A process stopping during
 the OS handoff may omit a toast; the saved in-app update remains available.
+
+## Watching all new mail
+
+An account trigger of kind `new_mail` may omit `sender`. It then reacts to any
+new inbox message since the last check (polled with the job's cron, five
+minutes by default), and the job's prompt and `alert_when` decide what is worth
+a notification. Webhooks are not used: a laptop rarely has an address Gmail
+can reach, and polling needs no setup.

@@ -45,11 +45,13 @@ func (t AccountTrigger) Validate() error {
 		strings.TrimSpace(t.Resource) != t.Resource || strings.ContainsAny(t.Resource, "\x00\r\n") {
 		return errors.New("choose a supported account trigger and exact source")
 	}
-	if t.Kind == "reply_by" || t.Kind == "new_mail" {
+	// A reply deadline always names its sender. A new-mail watch may name one
+	// sender, or none to react to any new inbox mail.
+	if t.Kind == "reply_by" || t.Kind == "new_mail" && t.Sender != "" {
 		if _, err := mail.ParseAddress(t.Sender); err != nil || len(t.Sender) > 254 || !triggerAddress.MatchString(t.Sender) {
 			return errors.New("enter the exact email address to watch")
 		}
-	} else if t.Sender != "" {
+	} else if t.Kind != "new_mail" && t.Sender != "" {
 		return errors.New("sender applies only to mail")
 	}
 	switch t.Kind {
@@ -59,7 +61,7 @@ func (t AccountTrigger) Validate() error {
 		}
 	case "new_mail":
 		if t.Resource != "" || !t.Since.IsZero() || !t.Deadline.IsZero() || t.Minutes != 0 {
-			return errors.New("new mail watches accept a connection and sender")
+			return errors.New("new mail watches accept a connection and an optional sender")
 		}
 	case "before_meeting":
 		if t.Resource == "" || t.Minutes < 5 || t.Minutes > 1440 || !t.Since.IsZero() || !t.Deadline.IsZero() {
