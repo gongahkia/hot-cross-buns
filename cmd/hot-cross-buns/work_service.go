@@ -209,7 +209,7 @@ func configuredWorkWorkers(store config.Store, stateDir, selected string, fallba
 		}
 		// Pi lists every model of a provider the user signed in to, including
 		// ones their plan rejects; only the user's own selection is routed to.
-		if choice.Provider == piBrain {
+		if choice.Provider == piBrain || choice.Provider == acpBrain {
 			continue
 		}
 		if model, err := nativeWorkModel(choice.Provider, choice.Model, ""); err == nil {

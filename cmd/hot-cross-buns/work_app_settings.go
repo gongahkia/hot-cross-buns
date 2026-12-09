@@ -166,6 +166,9 @@ func knownAppModel(settings config.Settings, selected config.Defaults) bool {
 	if selected.Provider == piBrain {
 		return piIssue(settings, selected.Model) == nil
 	}
+	if selected.Provider == acpBrain {
+		return acpIssue(settings, selected.Model) == nil
+	}
 	if custom, found := configuredCustomProvider(settings, selected.Provider); found {
 		return slices.Contains(custom.Models, selected.Model)
 	}

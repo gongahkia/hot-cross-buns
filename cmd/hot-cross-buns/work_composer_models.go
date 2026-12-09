@@ -84,6 +84,15 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 			add(piBrain, entry.HCBName())
 		}
 	}
+	// Installed agent CLIs that speak ACP, each with its own default model.
+	if !settings.LocalOnly() {
+		for _, entry := range acpInstalled() {
+			add(acpBrain, entry.ID)
+			for _, name := range acpCatalog(entry) {
+				add(acpBrain, entry.ID+"/"+name)
+			}
+		}
+	}
 	for _, provider := range settings.CustomProviders {
 		if settings.LocalOnly() && !localInferenceEndpoint(provider, provider.BaseURL) {
 			continue
@@ -100,7 +109,7 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 		selected.Defaults = config.Defaults{Provider: choices[i].Provider, Model: choices[i].Model}
 		status, err := workModelStatusForSettings(selected, stateDir)
 		choices[i].Processing = status.Processing.Kind
-		if (choices[i].Provider == codexOrchestrator || choices[i].Provider == piBrain) && status.Issue != "" {
+		if (choices[i].Provider == codexOrchestrator || choices[i].Provider == piBrain || choices[i].Provider == acpBrain) && status.Issue != "" {
 			choices[i].Unavailable = status.Issue
 			continue
 		}

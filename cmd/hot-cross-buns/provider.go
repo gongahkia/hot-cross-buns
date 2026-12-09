@@ -114,6 +114,17 @@ func newNativeExecutorConfiguration(providerName, modelName, baseURL string) (na
 		refreshCodexCatalogSoon()
 		return executorConfigurationWithExtensions(cloudCodexModel{engine}, settings, providerName+"/"+engine.Config.Model)
 	}
+	if providerName == acpBrain {
+		if baseURL != "" {
+			return nativeExecutorConfiguration{}, errors.New("ACP agents use the providers they are signed in to")
+		}
+		name := valueOrDefault(modelName, acpDefaultModel(settings))
+		backend, err := acpModel(settings, name)
+		if err != nil {
+			return nativeExecutorConfiguration{}, err
+		}
+		return executorConfigurationWithExtensions(backend, settings, acpBrain+"/"+name)
+	}
 	if providerName == piBrain {
 		if baseURL != "" {
 			return nativeExecutorConfiguration{}, errors.New("Pi models use the endpoints Pi is configured for")
@@ -353,12 +364,19 @@ func resolveConfiguredProvider(providerName, requestedModel string) (string, str
 func resolveConfiguredProviderWith(settings config.Settings, providerName, requestedModel string) (string, string, error) {
 	// CLI and Pi routes have no single built-in default: an unspecified model
 	// means the one the user selected for this provider.
-	if strings.TrimSpace(requestedModel) == "" && (providerName == codexOrchestrator || providerName == piBrain) && settings.Defaults.Provider == providerName {
+	if strings.TrimSpace(requestedModel) == "" && (providerName == codexOrchestrator || providerName == piBrain || providerName == acpBrain) && settings.Defaults.Provider == providerName {
 		requestedModel = settings.Defaults.Model
 	}
 	if providerName == codexOrchestrator {
 		modelName := valueOrDefault(requestedModel, codexOrchestratorModel())
 		if _, err := configuredCodexOrchestrator(modelName); err != nil {
+			return "", "", err
+		}
+		return providerName, modelName, nil
+	}
+	if providerName == acpBrain {
+		modelName := valueOrDefault(requestedModel, acpDefaultModel(settings))
+		if err := acpIssue(settings, modelName); err != nil {
 			return "", "", err
 		}
 		return providerName, modelName, nil
@@ -432,6 +450,9 @@ func configuredModelContext(settings config.Settings, providerID, name string) (
 	profile := model.ContextPolicy(providerID, name)
 	if providerID == piBrain {
 		profile = piContextPolicy(name)
+	}
+	if providerID == acpBrain {
+		profile = acpContextPolicy(name)
 	}
 	configured := settings.ContextWindows[config.ModelAliasKey(providerID, name)]
 	if configured > 0 {

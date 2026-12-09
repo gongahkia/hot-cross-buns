@@ -16,6 +16,9 @@ func TestMain(m *testing.M) {
 	if !live && os.Getenv("HOT_CROSS_BUNS_PI") == "" {
 		os.Setenv("HOT_CROSS_BUNS_PI", "off")
 	}
+	if !live && os.Getenv("HOT_CROSS_BUNS_ACP") == "" {
+		os.Setenv("HOT_CROSS_BUNS_ACP", "off")
+	}
 	if os.Getenv("CODEX_HOME") == "" && !live {
 		dir, err := os.MkdirTemp("", "hcb-test-codex-home-")
 		if err != nil {

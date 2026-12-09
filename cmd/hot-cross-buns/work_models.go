@@ -51,6 +51,11 @@ func (defaults workModelDefaults) SetDefaults(provider, modelName string) error 
 			if err := codexOrchestratorIssue(*settings, modelName); err != nil {
 				return err
 			}
+		} else if provider == acpBrain {
+			modelName = valueOrDefault(modelName, acpDefaultModel(*settings))
+			if err := acpIssue(*settings, modelName); err != nil {
+				return err
+			}
 		} else if provider == piBrain {
 			modelName = valueOrDefault(modelName, piDefaultModel(*settings))
 			if err := piIssue(*settings, modelName); err != nil {

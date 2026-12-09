@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/auth"
+	"github.com/gongahkia/hot-cross-buns/internal/cliagent"
 	"github.com/gongahkia/hot-cross-buns/internal/config"
 	"github.com/gongahkia/hot-cross-buns/internal/localmodel"
 	"github.com/gongahkia/hot-cross-buns/internal/model"
@@ -49,6 +50,16 @@ func workModelStatusForSettings(settings config.Settings, stateDir string) (stat
 		status.Access = "Local Codex CLI · ChatGPT plan"
 		status.Processing = workapp.ModelProcessing{Kind: "remote", Destination: "OpenAI", Description: "The installed Codex CLI uses hosted inference under its ChatGPT login. Selected context is sent to OpenAI and uses your plan allowance."}
 		if err := codexOrchestratorIssue(settings, status.Model); err != nil {
+			status.Issue = err.Error()
+		}
+		return status, nil
+	}
+	if status.Provider == acpBrain {
+		status.Model = valueOrDefault(status.Model, acpDefaultModel(settings))
+		a, _, _ := cliagent.FindACPAgentByModel(status.Model)
+		status.Access = "Local " + valueOrDefault(a.Name, "ACP agent") + " · its own login"
+		status.Processing = acpProcessing(status.Model)
+		if err := acpIssue(settings, status.Model); err != nil {
 			status.Issue = err.Error()
 		}
 		return status, nil
