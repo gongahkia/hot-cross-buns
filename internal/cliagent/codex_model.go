@@ -41,7 +41,7 @@ func (m CodexModel) AccountPlan(ctx context.Context) (string, error) {
 	if err := m.CheckLogin(); err != nil {
 		return "", err
 	}
-	wire, closeProcess, err := m.open(ctx)
+	wire, closeProcess, err := m.open(ctx, false)
 	if err != nil {
 		return "", err
 	}
@@ -63,19 +63,6 @@ func (m CodexModel) AccountPlan(ctx context.Context) (string, error) {
 		return "", errors.New("Codex did not report a signed-in ChatGPT plan")
 	}
 	return result.Account.Plan, nil
-}
-
-func codexToolSchema(tools []agent.ToolDefinition, required bool) json.RawMessage {
-	names := make([]string, 0, len(tools))
-	for _, tool := range tools {
-		names = append(names, tool.Name)
-	}
-	allowed, _ := json.Marshal(names)
-	minimum := ""
-	if required {
-		minimum = `"minItems":1,`
-	}
-	return json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"text":{"type":"string"},"calls":{"type":"array",%s"items":{"type":"object","properties":{"name":{"type":"string","enum":%s},"arguments_json":{"type":"string"},"file_content":{"type":["string","null"]}},"required":["name","arguments_json","file_content"],"additionalProperties":false}}},"required":["text","calls"],"additionalProperties":false}`, minimum, allowed))
 }
 
 func (m CodexModel) Complete(ctx context.Context, request agent.TurnRequest) (agent.Turn, error) {
@@ -107,24 +94,21 @@ func (m CodexModel) Complete(ctx context.Context, request agent.TurnRequest) (ag
 		}
 	}
 	var schema json.RawMessage
+	var dynamic []map[string]any
 	if request.Output != nil {
 		schema = request.Output.Schema
 	} else if len(tools) > 0 {
-		definitions, err := json.Marshal(tools)
-		if err != nil {
-			return agent.Turn{}, err
-		}
+		// HCB tools reach Codex as client-executed dynamic tools, so the model
+		// calls them in its native tool mode instead of answering in a JSON
+		// envelope. Each call returns to HCB's loop before it executes.
+		dynamic = codexDynamicTools(tools)
 		system += `
-HCB executes the tools listed below under its own permissions. Codex's read-only sandbox and code-mode settings apply only to Codex's built-in actions. An HCB tool request is a JSON response for HCB to execute, so Codex's local tool restrictions do not prevent making that request.
-For a requested live file edit, use the HCB filesystem tool. If it is missing and discover_tools is listed, request discover_tools for filesystem and wait for HCB to expose it. Use the same discovery process for other missing HCB tools. For small changes, prefer filesystem find or read_lines and edit; use the format-specific cell and DOCX edits for those formats. The replacement argument is ordinary JSON and file_content is null for those targeted operations.
-Return tool requests in calls with the exact tool name and a string containing its JSON arguments object. For a filesystem write, put the exact UTF-8 text in the outer file_content field and omit content from arguments_json. HCB inserts file_content as the content argument. Set file_content to null for every other call.
-When you need approval, return the HCB tool call so the host can open its review. An answer in text cannot open an approval. Do not say an approval is pending or an action ran unless the history contains the corresponding HCB result. For a requested action, emit the next available tool call instead of narrating what you plan to do. Return the plain answer in text and an empty calls array when finished.
-Available HCB tools:
-` + string(definitions)
+HCB executes the dynamic tools registered on this thread under its own permissions. Call them as tools. Codex's read-only sandbox applies only to Codex's built-in actions, so it does not prevent an HCB tool call.
+For a requested live file edit, use the HCB filesystem tool. If it is missing and discover_tools is listed, call discover_tools for filesystem and wait for HCB to expose it. Use the same discovery process for other missing HCB tools. For small changes, prefer filesystem find or read_lines and edit; use the format-specific cell and DOCX edits for those formats.
+When you need approval, make the HCB tool call so the host can open its review. An answer in text cannot open an approval. Do not say an approval is pending or an action ran unless the history contains the corresponding HCB result. For a requested action, make the next available tool call instead of narrating what you plan to do. Return the plain answer without a tool call when finished.`
 		if request.RequiredTool != "" {
-			system += "\nThis turn requires a call to " + request.RequiredTool + ". Put the tool call in calls before returning."
+			system += "\nThis turn requires a call to " + request.RequiredTool + "."
 		}
-		schema = codexToolSchema(tools, request.RequiredTool != "")
 	}
 	if request.MaxOutputTokens > 0 {
 		system += fmt.Sprintf("\nKeep the response within %d output tokens.", request.MaxOutputTokens)
@@ -133,12 +117,12 @@ Available HCB tools:
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(m.Config.TimeoutSeconds)*time.Second)
 	defer cancel()
 	started := time.Now()
-	wire, closeProcess, err := m.open(ctx)
+	wire, closeProcess, err := m.open(ctx, len(dynamic) > 0)
 	if err != nil {
 		return agent.Turn{}, err
 	}
 	defer closeProcess()
-	turn, err := m.turn(ctx, wire, system, input, history, schema)
+	turn, err := m.turn(ctx, wire, system, input, history, schema, dynamic)
 	if err != nil {
 		var public codexTurnError
 		if errors.As(err, &public) {
@@ -146,15 +130,31 @@ Available HCB tools:
 		}
 		return turn, cliFailure(m.Config, "app-server", "orchestrator turn", started, err, nil)
 	}
-	if len(request.Tools) == 0 {
+	if len(tools) == 0 || request.Output != nil {
 		return turn, nil
 	}
-	turn, err = decodeCodexToolResponse(turn, tools)
-	if err == nil && request.RequiredTool != "" && len(turn.ToolCalls) == 0 {
+	if strings.TrimSpace(turn.Text) == "" && len(turn.ToolCalls) == 0 {
+		return turn, agent.EmptyModelOutput{Reason: "stop"}
+	}
+	if request.RequiredTool != "" && len(turn.ToolCalls) == 0 {
 		turn.Text = ""
 		return turn, malformedCodexCall("Codex did not return the required HCB tool call")
 	}
-	return turn, err
+	return turn, nil
+}
+
+// codexDynamicTools registers HCB tool definitions with Codex. Codex returns
+// each call to HCB instead of executing it.
+func codexDynamicTools(tools []agent.ToolDefinition) []map[string]any {
+	specs := make([]map[string]any, 0, len(tools))
+	for _, tool := range tools {
+		schema := tool.Parameters
+		if len(schema) == 0 {
+			schema = json.RawMessage(`{"type":"object","properties":{}}`)
+		}
+		specs = append(specs, map[string]any{"type": "function", "name": tool.Name, "description": tool.Description, "inputSchema": schema})
+	}
+	return specs
 }
 
 func codexModelInput(messages []agent.Message) ([]map[string]any, string, error) {
@@ -197,72 +197,19 @@ func codexHistoryMessage(role, kind, text string) map[string]any {
 	return map[string]any{"type": "message", "role": role, "content": []any{map[string]string{"type": kind, "text": text}}}
 }
 
-func decodeCodexToolResponse(turn agent.Turn, tools []agent.ToolDefinition) (agent.Turn, error) {
-	type call struct {
-		Name        string  `json:"name"`
-		Arguments   string  `json:"arguments_json"`
-		FileContent *string `json:"file_content"`
-	}
-	type response struct {
-		Text  string `json:"text"`
-		Calls []call `json:"calls"`
-	}
-	parsed, err := agent.DecodeStructured(turn, 256*1024, func(candidate response) error {
-		if candidate.Calls == nil || len(candidate.Calls) > 16 {
-			return errors.New("invalid number of HCB tool calls")
-		}
-		return nil
-	})
-	turn.Text = ""
-	if err != nil {
-		return turn, agent.TransientError{Err: agent.MalformedToolCallError{Err: err}}
-	}
-	allowed := make(map[string]bool, len(tools))
-	for _, tool := range tools {
-		allowed[tool.Name] = true
-	}
-	calls := make([]agent.ToolCall, 0, len(parsed.Calls))
-	for index, requested := range parsed.Calls {
-		if !allowed[requested.Name] {
-			return turn, malformedCodexCall("Codex requested a tool outside the HCB turn's scope")
-		}
-		arguments := json.RawMessage(requested.Arguments)
-		var object map[string]json.RawMessage
-		if json.Unmarshal(arguments, &object) != nil || object == nil {
-			return turn, malformedCodexCall("Codex returned invalid JSON for " + requested.Name)
-		}
-		var operation string
-		_ = json.Unmarshal(object["operation"], &operation)
-		writesFile := requested.Name == "filesystem" && operation == "write"
-		if requested.FileContent != nil {
-			if !writesFile || object["content"] != nil {
-				return turn, malformedCodexCall("Codex supplied file content outside a filesystem write or supplied it twice")
-			}
-			object["content"], _ = json.Marshal(*requested.FileContent)
-			arguments, err = json.Marshal(object)
-			if err != nil {
-				return turn, err
-			}
-		} else if writesFile {
-			var content *string
-			if json.Unmarshal(object["content"], &content) != nil || content == nil {
-				return turn, malformedCodexCall("Codex omitted the text for a filesystem write")
-			}
-		}
-		calls = append(calls, agent.ToolCall{ID: nativeUUID() + "-" + strconv.Itoa(index), Name: requested.Name, Arguments: arguments})
-	}
-	if strings.TrimSpace(parsed.Text) == "" && len(calls) == 0 {
-		return turn, agent.EmptyModelOutput{Reason: "stop"}
-	}
-	turn.Text, turn.ToolCalls = parsed.Text, calls
-	return turn, nil
-}
-
 func malformedCodexCall(summary string) error {
 	return agent.TransientError{Err: agent.MalformedToolCallError{Err: errors.New(summary)}}
 }
 
-func (m CodexModel) open(ctx context.Context) (*rpcWire, func(), error) {
+// codexCodeModeHost is the V8 isolate host that Codex ships beside its
+// executable. It runs model-written JavaScript without file system or network
+// access; that JavaScript reaches HCB only through registered dynamic tools.
+const codexCodeModeHost = "codex-code-mode-host"
+
+// open starts an isolated App Server. codeMode enables Codex's JavaScript
+// host. Models whose tool mode is code-mode-only see client tools only as
+// nested calls inside exec, so a turn offering HCB tools needs that host.
+func (m CodexModel) open(ctx context.Context, codeMode bool) (*rpcWire, func(), error) {
 	root, err := os.MkdirTemp("", "hcb-codex-model-")
 	if err != nil {
 		return nil, nil, err
@@ -280,8 +227,20 @@ func (m CodexModel) open(ctx context.Context) (*rpcWire, func(), error) {
 			return nil, nil, err
 		}
 	}
-	args := []string{"app-server", "--stdio", "--disable", "shell_tool", "--disable", "code_mode_host", "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--disable", "skill_search", "-c", "project_doc_max_bytes=0", "-c", `web_search="disabled"`, "-c", `cli_auth_credentials_store="file"`}
-	prepared, err := prepareCLI(ctx, m.Config, empty, home, args, false, nil, "")
+	cfg := m.Config
+	args := []string{"app-server", "--stdio", "--disable", "shell_tool"}
+	if codeMode {
+		host := filepath.Join(filepath.Dir(cfg.Executable), codexCodeModeHost)
+		if info, err := os.Stat(host); err != nil || !info.Mode().IsRegular() {
+			clean()
+			return nil, nil, errors.New("the installed Codex CLI has no code-mode host for HCB tools")
+		}
+		cfg.ReadOnlyRoots = append(append([]string(nil), cfg.ReadOnlyRoots...), host)
+	} else {
+		args = append(args, "--disable", "code_mode_host")
+	}
+	args = append(args, "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--disable", "skill_search", "-c", "project_doc_max_bytes=0", "-c", `web_search="disabled"`, "-c", `cli_auth_credentials_store="file"`)
+	prepared, err := prepareCLI(ctx, cfg, empty, home, args, false, nil, "")
 	if err != nil {
 		clean()
 		return nil, nil, err
@@ -325,14 +284,24 @@ func initializeCodexModel(ctx context.Context, wire *rpcWire) error {
 	return wire.Notify(ctx, "initialized", nil)
 }
 
-func (m CodexModel) turn(ctx context.Context, wire *rpcWire, system, input string, history []map[string]any, schema json.RawMessage) (agent.Turn, error) {
+func (m CodexModel) turn(ctx context.Context, wire *rpcWire, system, input string, history []map[string]any, schema json.RawMessage, dynamic []map[string]any) (agent.Turn, error) {
 	var result agent.Turn
 	if err := initializeCodexModel(ctx, wire); err != nil {
 		return result, err
 	}
-	raw, err := wire.Call(ctx, "thread/start", map[string]any{
+	start := map[string]any{
 		"ephemeral": true, "model": m.Config.Model, "baseInstructions": system, "approvalPolicy": "never", "sandbox": "read-only",
-	})
+	}
+	allowed := make(map[string]bool, len(dynamic))
+	if len(dynamic) > 0 {
+		// A turn that ends at an HCB tool call never reaches Codex's turn
+		// usage report. Raw events report each sample's usage before the call.
+		start["dynamicTools"], start["experimentalRawEvents"] = dynamic, true
+		for _, spec := range dynamic {
+			allowed[spec["name"].(string)] = true
+		}
+	}
+	raw, err := wire.Call(ctx, "thread/start", start)
 	if err != nil {
 		return result, err
 	}
@@ -360,28 +329,44 @@ func (m CodexModel) turn(ctx context.Context, wire *rpcWire, system, input strin
 	if json.Unmarshal(raw, &turn) != nil || turn.Turn.ID == "" {
 		return result, errors.New("Codex App Server returned no turn")
 	}
-	return readCodexModelTurn(ctx, wire, thread.Thread.ID, turn.Turn.ID)
+	return readCodexModelTurn(ctx, wire, thread.Thread.ID, turn.Turn.ID, allowed)
 }
 
 type codexTurnError string
 
 func (err codexTurnError) Error() string { return string(err) }
 
-func readCodexModelTurn(ctx context.Context, wire *rpcWire, thread, turn string) (agent.Turn, error) {
+// codexCallSettle is how long the reader waits after an HCB tool call for
+// parallel calls from the same response and the response's usage report.
+var codexCallSettle = 400 * time.Millisecond
+
+// readCodexModelTurn ends at turn completion or, once Codex asks HCB to run a
+// registered tool, as soon as that response's calls have arrived. HCB runs
+// the calls in its own loop and replays the results into a fresh thread, so
+// the pending Codex requests are abandoned with the process.
+func readCodexModelTurn(ctx context.Context, wire *rpcWire, thread, turn string, allowed map[string]bool) (agent.Turn, error) {
 	var result agent.Turn
+	var settle <-chan time.Time
+	// A failed turn exposes no partial text or calls, only the metered usage.
+	fail := func(err error) (agent.Turn, error) { return agent.Turn{Usage: result.Usage}, err }
 	for {
 		select {
 		case <-ctx.Done():
-			return result, ctx.Err()
+			return fail(ctx.Err())
+		case <-settle:
+			return result, nil
 		case raw, ok := <-wire.events:
 			if !ok {
-				return result, wire.err()
+				return fail(wire.err())
 			}
 			var event struct {
 				ID     json.RawMessage
 				Method string
 				Params struct {
 					ThreadID, TurnID string
+					CallID           string `json:"callId"`
+					Tool, Namespace  string
+					Arguments        json.RawMessage
 					Item             struct{ Type, Text string }
 					Turn             struct {
 						ID, Status string
@@ -392,15 +377,35 @@ func readCodexModelTurn(ctx context.Context, wire *rpcWire, thread, turn string)
 					TokenUsage struct {
 						Total struct{ InputTokens, OutputTokens int64 }
 					}
+					Usage *struct{ InputTokens, OutputTokens int64 }
 				}
 			}
 			if json.Unmarshal(raw, &event) != nil {
-				return result, errors.New("invalid Codex App Server event")
-			}
-			if len(event.ID) != 0 {
-				return result, codexTurnError("Codex requested a built-in action outside the HCB tool loop")
+				return fail(errors.New("invalid Codex App Server event"))
 			}
 			p := event.Params
+			if len(event.ID) != 0 {
+				if event.Method != "item/tool/call" || p.ThreadID != thread || p.TurnID != turn {
+					return fail(codexTurnError("Codex requested a built-in action outside the HCB tool loop"))
+				}
+				if !allowed[p.Tool] || p.Namespace != "" {
+					return fail(malformedCodexCall("Codex requested a tool outside the HCB turn's scope"))
+				}
+				var object map[string]json.RawMessage
+				if json.Unmarshal(p.Arguments, &object) != nil || object == nil {
+					return fail(malformedCodexCall("Codex returned invalid JSON for " + p.Tool))
+				}
+				if len(result.ToolCalls) == 16 {
+					return fail(malformedCodexCall("invalid number of HCB tool calls"))
+				}
+				id := p.CallID
+				if id == "" {
+					id = nativeUUID() + "-" + strconv.Itoa(len(result.ToolCalls))
+				}
+				result.ToolCalls = append(result.ToolCalls, agent.ToolCall{ID: id, Name: p.Tool, Arguments: append(json.RawMessage(nil), p.Arguments...)})
+				settle = time.After(codexCallSettle)
+				continue
+			}
 			if p.ThreadID != thread || (p.TurnID != "" && p.TurnID != turn) {
 				continue
 			}
@@ -408,12 +413,24 @@ func readCodexModelTurn(ctx context.Context, wire *rpcWire, thread, turn string)
 			case "item/started", "item/completed":
 				switch p.Item.Type {
 				case "userMessage", "reasoning", "plan", "contextCompaction":
+				case "dynamicToolCall":
+					if len(allowed) == 0 {
+						return fail(codexTurnError("Codex attempted a built-in action outside the HCB tool loop"))
+					}
 				case "agentMessage":
 					if event.Method == "item/completed" {
 						result.Text = p.Item.Text
 					}
 				default:
-					return result, codexTurnError("Codex attempted a built-in action outside the HCB tool loop")
+					return fail(codexTurnError("Codex attempted a built-in action outside the HCB tool loop"))
+				}
+			case "rawResponse/completed":
+				// One upstream sample. The thread is new for each HCB turn, so
+				// these sum to the turn total when Codex reports it.
+				if p.Usage != nil {
+					result.Usage.InputTokens += p.Usage.InputTokens
+					result.Usage.OutputTokens += p.Usage.OutputTokens
+					result.Usage.Reported = true
 				}
 			case "thread/tokenUsage/updated":
 				total := p.TokenUsage.Total
@@ -426,11 +443,11 @@ func readCodexModelTurn(ctx context.Context, wire *rpcWire, thread, turn string)
 					info := string(p.Turn.Error.Info)
 					switch {
 					case strings.Contains(info, "usageLimitExceeded"):
-						return result, codexTurnError("Codex plan usage limit reached. Try again later or select another orchestrator")
+						return fail(codexTurnError("Codex plan usage limit reached. Try again later or select another orchestrator"))
 					case strings.Contains(info, "unauthorized"):
-						return result, codexTurnError("Codex login was rejected. Sign into Codex locally and try again")
+						return fail(codexTurnError("Codex login was rejected. Sign into Codex locally and try again"))
 					default:
-						return result, codexTurnError("Codex could not complete the turn. Check the local login, model and plan availability")
+						return fail(codexTurnError("Codex could not complete the turn. Check the local login, model and plan availability"))
 					}
 				}
 				return result, nil

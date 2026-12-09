@@ -4,96 +4,73 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"testing"
+	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 )
 
-func TestCodexToolSchemaTracksDiscoveredTools(t *testing.T) {
-	for _, names := range [][]string{{"discover_tools", "read_file"}, {"discover_tools", "read_file", "filesystem"}} {
-		var tools []agent.ToolDefinition
-		for _, name := range names {
-			tools = append(tools, agent.ToolDefinition{Name: name})
-		}
-		type schema struct {
-			Properties map[string]*schema
-			Items      *schema
-			Enum       []string
-		}
-		var response schema
-		if err := json.Unmarshal(codexToolSchema(tools, false), &response); err != nil {
-			t.Fatal(err)
-		}
-		if got := response.Properties["calls"].Items.Properties["name"].Enum; !slices.Equal(got, names) {
-			t.Fatalf("tool enum = %v, want %v", got, names)
-		}
+func TestCodexDynamicToolsRegisterHCBDefinitions(t *testing.T) {
+	specs := codexDynamicTools([]agent.ToolDefinition{
+		{Name: "read_file", Description: "Read a file.", Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}}}`)},
+		{Name: "discover_tools", Description: "Expose more tools."},
+	})
+	if len(specs) != 2 || specs[0]["type"] != "function" || specs[0]["name"] != "read_file" || specs[0]["description"] != "Read a file." ||
+		string(specs[0]["inputSchema"].(json.RawMessage)) != `{"type":"object","properties":{"path":{"type":"string"}}}` {
+		t.Fatalf("specs=%+v", specs)
+	}
+	if schema := string(specs[1]["inputSchema"].(json.RawMessage)); schema != `{"type":"object","properties":{}}` {
+		t.Fatalf("tool without parameters registered schema %s", schema)
 	}
 }
 
-func TestCodexTurnOnlyReturnsScopedToolRequests(t *testing.T) {
-	catalog := []agent.ToolDefinition{{Name: "read_fixture"}}
-	valid := agent.Turn{Text: `{"text":"","calls":[{"name":"read_fixture","arguments_json":"{\"path\":\"notes.txt\"}"}]}`}
-	turn, err := decodeCodexToolResponse(valid, catalog)
-	if err != nil || len(turn.ToolCalls) != 1 || turn.ToolCalls[0].ID == "" || turn.ToolCalls[0].Name != "read_fixture" ||
-		string(turn.ToolCalls[0].Arguments) != `{"path":"notes.txt"}` {
+func codexEvents(t *testing.T, events ...string) *rpcWire {
+	t.Helper()
+	wire := &rpcWire{events: make(chan json.RawMessage, len(events))}
+	for _, event := range events {
+		wire.events <- json.RawMessage(event)
+	}
+	return wire
+}
+
+func TestCodexDynamicToolCallsReturnToHCBLoopWithSampleUsage(t *testing.T) {
+	defer func(previous time.Duration) { codexCallSettle = previous }(codexCallSettle)
+	codexCallSettle = 20 * time.Millisecond
+	wire := codexEvents(t,
+		`{"method":"rawResponse/completed","params":{"threadId":"own","turnId":"turn","responseId":"one","usage":{"inputTokens":6700,"outputTokens":21}}}`,
+		`{"method":"item/started","params":{"threadId":"own","turnId":"turn","item":{"type":"dynamicToolCall"}}}`,
+		`{"id":0,"method":"item/tool/call","params":{"threadId":"own","turnId":"turn","callId":"call-a","tool":"read_file","arguments":{"path":"notes.txt"}}}`,
+		`{"id":1,"method":"item/tool/call","params":{"threadId":"own","turnId":"turn","callId":"call-b","tool":"read_file","arguments":{"path":"deadlines.txt"}}}`,
+	)
+	turn, err := readCodexModelTurn(context.Background(), wire, "own", "turn", map[string]bool{"read_file": true})
+	if err != nil || len(turn.ToolCalls) != 2 || turn.ToolCalls[0].ID != "call-a" || turn.ToolCalls[1].Name != "read_file" ||
+		string(turn.ToolCalls[1].Arguments) != `{"path":"deadlines.txt"}` {
 		t.Fatalf("turn=%+v err=%v", turn, err)
 	}
-	for _, reply := range []string{
-		`{"text":"","calls":[{"name":"shell","arguments_json":"{}"}]}`,
-		`{"text":"","calls":[{"name":"read_fixture","arguments_json":"[]"}]}`,
-		`{"text":"","calls":null}`,
+	if !turn.Usage.Reported || turn.Usage.InputTokens != 6700 || turn.Usage.OutputTokens != 21 {
+		t.Fatalf("tool turn lost its sample usage: %+v", turn.Usage)
+	}
+}
+
+func TestCodexDynamicToolCallsStayInScopeWithoutPartialCalls(t *testing.T) {
+	scope := map[string]bool{"read_file": true}
+	valid := `{"id":0,"method":"item/tool/call","params":{"threadId":"own","turnId":"turn","callId":"ok","tool":"read_file","arguments":{"path":"notes.txt"}}}`
+	for _, event := range []string{
+		`{"id":1,"method":"item/tool/call","params":{"threadId":"own","turnId":"turn","callId":"x","tool":"shell","arguments":{}}}`,
+		`{"id":1,"method":"item/tool/call","params":{"threadId":"own","turnId":"turn","callId":"x","tool":"read_file","namespace":"other","arguments":{}}}`,
+		`{"id":1,"method":"item/tool/call","params":{"threadId":"own","turnId":"turn","callId":"x","tool":"read_file","arguments":[]}}`,
+		`{"id":1,"method":"item/tool/call","params":{"threadId":"subagent","turnId":"turn","callId":"x","tool":"read_file","arguments":{}}}`,
+		`{"id":1,"method":"item/tool/requestUserInput","params":{"threadId":"own","turnId":"turn"}}`,
+		`{"method":"item/started","params":{"threadId":"own","turnId":"turn","item":{"type":"collabAgentToolCall"}}}`,
 	} {
-		if turn, err := decodeCodexToolResponse(agent.Turn{Text: reply}, catalog); err == nil || len(turn.ToolCalls) != 0 {
-			t.Fatalf("accepted invalid output %s: %+v %v", reply, turn, err)
+		turn, err := readCodexModelTurn(context.Background(), codexEvents(t, valid, event), "own", "turn", scope)
+		if err == nil || len(turn.ToolCalls) != 0 || turn.Text != "" {
+			t.Fatalf("accepted %s: %+v %v", event, turn, err)
 		}
 	}
-}
-
-func TestCodexEmptyToolTurnReportsRecoverableEmptyOutput(t *testing.T) {
-	_, err := decodeCodexToolResponse(agent.Turn{Text: `{"text":"","calls":[]}`}, []agent.ToolDefinition{{Name: "filesystem"}})
-	var empty agent.EmptyModelOutput
-	if !errors.As(err, &empty) {
-		t.Fatalf("expected bounded retry for empty model output, got %v", err)
-	}
-}
-
-func TestCodexFilesystemContentPassesThroughExactly(t *testing.T) {
-	tools := []agent.ToolDefinition{{Name: "filesystem"}}
-	content := "Notes\n\n" + "```python\nprint(\"Hello\")\n```\n"
-	reply, err := json.Marshal(map[string]any{
-		"text": "",
-		"calls": []map[string]any{{
-			"name":           "filesystem",
-			"arguments_json": `{"operation":"write","path":"notes.md","expected_sha256":"previous"}`,
-			"file_content":   content,
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	turn, err := decodeCodexToolResponse(agent.Turn{Text: string(reply)}, tools)
-	if err != nil || len(turn.ToolCalls) != 1 {
-		t.Fatalf("got %v, %v", turn, err)
-	}
-	var args map[string]string
-	if err := json.Unmarshal(turn.ToolCalls[0].Arguments, &args); err != nil || args["content"] != content || args["expected_sha256"] != "previous" {
-		t.Fatalf("incorrect write arguments: %s, %v", turn.ToolCalls[0].Arguments, err)
-	}
-}
-
-func TestCodexMalformedArgumentsRetryWithoutExposingToolCalls(t *testing.T) {
-	tools := []agent.ToolDefinition{{Name: "filesystem"}}
-	for _, reply := range []string{
-		`{"text":"partial","calls":[{"name":"filesystem","arguments_json":"{\"operation\":\"read\",\"path\":\"notes.md\"}"},{"name":"filesystem","arguments_json":"{malformed"}]}`,
-		`{"text":"","calls":[{"name":"filesystem","arguments_json":"{\"operation\":\"write\"}","file_content":null}]}`,
-		`{"text":"","calls":[{"name":"filesystem","arguments_json":"{\"operation\":\"write\",\"content\":\"original\"}","file_content":"duplicate"}]}`,
-		`{"text":"","calls":[{"name":"filesystem","arguments_json":"{\"operation\":\"read\"}","file_content":"unexpected"}]}`,
-	} {
-		turn, err := decodeCodexToolResponse(agent.Turn{Text: reply}, tools)
-		if !agent.IsMalformedToolCall(err) || !agent.IsTransient(err) || turn.Text != "" || len(turn.ToolCalls) != 0 {
-			t.Fatalf("got %v, %v", turn, err)
-		}
+	// Without registered HCB tools a dynamic tool item is a built-in action.
+	if _, err := readCodexModelTurn(context.Background(), codexEvents(t, `{"method":"item/started","params":{"threadId":"own","turnId":"turn","item":{"type":"dynamicToolCall"}}}`), "own", "turn", nil); err == nil {
+		t.Fatal("accepted a dynamic tool item on a turn without HCB tools")
 	}
 }
 
@@ -120,14 +97,14 @@ func TestCodexModelRejectsNativeSideEffectsAndHonorsCancellation(t *testing.T) {
 	} {
 		wire := &rpcWire{events: make(chan json.RawMessage, 1)}
 		wire.events <- json.RawMessage(event)
-		if _, err := readCodexModelTurn(context.Background(), wire, "own", "turn"); err == nil {
+		if _, err := readCodexModelTurn(context.Background(), wire, "own", "turn", nil); err == nil {
 			t.Fatalf("accepted native action: %s", event)
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	wire := &rpcWire{events: make(chan json.RawMessage)}
-	if _, err := readCodexModelTurn(ctx, wire, "own", "turn"); !errors.Is(err, context.Canceled) {
+	if _, err := readCodexModelTurn(ctx, wire, "own", "turn", nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled model turn: %v", err)
 	}
 }
@@ -142,7 +119,7 @@ func TestCodexModelReturnsCompletedTextAndUsageForOwnedTurn(t *testing.T) {
 	} {
 		wire.events <- json.RawMessage(event)
 	}
-	turn, err := readCodexModelTurn(context.Background(), wire, "own", "turn")
+	turn, err := readCodexModelTurn(context.Background(), wire, "own", "turn", nil)
 	if err != nil || turn.Text != "result" || !turn.Usage.Reported || turn.Usage.InputTokens != 40 || turn.Usage.OutputTokens != 12 {
 		t.Fatalf("turn=%+v err=%v", turn, err)
 	}

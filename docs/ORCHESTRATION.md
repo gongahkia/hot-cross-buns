@@ -42,10 +42,17 @@ power an independent harness. [Pi subscription documentation](https://docs.pi.de
 
 For the CLI pilot, HCB uses Codex App Server with the selected native login.
 Each model request has an ephemeral Codex thread. Worker requests receive the
-relevant HCB conversation and tool results. HCB validates the worker's structured
-tool requests and executes them through its existing tool and approval loop. Codex
-runs in an isolated directory with its shell, apps, plugins, hooks, and web
-search disabled. The `cli_codex` specialist remains available for delegated
+relevant HCB conversation and tool results. HCB registers its tools on the
+thread as Codex dynamic tools. Codex returns each call to HCB, which ends the
+Codex turn there, validates the call and executes it through its existing tool
+and approval loop. Codex runs in an isolated directory with its shell, apps,
+plugins, hooks, and web search disabled. Models that Codex runs in code mode
+only, such as GPT-6 Luna, see dynamic tools only as nested calls inside Codex's
+JavaScript `exec` tool. A turn that offers HCB tools therefore enables Codex's
+code-mode host, a V8 isolate without file system or network access, so those
+calls can reach HCB. Turns without HCB tools keep it disabled. Tool turns also
+opt into Codex's raw response events, which report each sample's token usage
+before a call ends the turn. The `cli_codex` specialist remains available for delegated
 assignments. [Codex App Server](https://learn.chatgpt.com/docs/app-server) · [Current CLI adapters](SUBAGENTS_AND_CLI_INTEROP.md)
 
 ### Run the Codex CLI pilot
