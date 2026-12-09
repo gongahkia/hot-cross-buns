@@ -52,8 +52,11 @@ export function validateFrame(frame) {
   if (frame.type === "submit" && (typeof frame.text !== "string" || frame.text.length > 128 * 1024)) throw new Error("Invalid request");
   if (frame.type === "check") {
     const v = frame.check;
-    if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some(key => !["request_id", "action", "id", "digest"].includes(key)) || typeof v.request_id !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(v.request_id) || !["refresh", "setup", "inspect", "edit", "pause", "resume"].includes(v.action)) throw new Error("Invalid check action");
-    if (v.action === "refresh" ? v.id !== undefined || v.digest !== undefined : typeof v.id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(v.id) || (v.action === "setup" ? v.digest !== undefined : typeof v.digest !== "string" || !/^[a-f0-9]{64}$/.test(v.digest))) throw new Error("Invalid check identity");
+    if (!v || typeof v !== "object" || Array.isArray(v) || Object.keys(v).some(key => !["request_id", "action", "id", "digest", "attempt", "verdict", "note", "revision"].includes(key)) || typeof v.request_id !== "string" || !/^[a-zA-Z0-9-]{1,64}$/.test(v.request_id) || !["refresh", "setup", "inspect", "edit", "pause", "resume", "quiet_review"].includes(v.action)) throw new Error("Invalid check action");
+    if (v.action === "quiet_review") {
+      if (typeof v.id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(v.id) || v.digest !== undefined || typeof v.attempt !== "string" || !/^attempt-[a-zA-Z0-9_-]{1,120}$/.test(v.attempt) || !["correct", "missed", "clear"].includes(v.verdict) || typeof v.revision !== "string" || !/^[a-f0-9]{64}$/.test(v.revision) || (v.note !== undefined && (typeof v.note !== "string" || v.note.length > 512 || v.verdict !== "missed"))) throw new Error("Invalid quiet check feedback");
+    } else if (["attempt", "verdict", "note", "revision"].some(key => v[key] !== undefined)) throw new Error("Invalid check action");
+    if (v.action !== "quiet_review" && (v.action === "refresh" ? v.id !== undefined || v.digest !== undefined : typeof v.id !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/.test(v.id) || (v.action === "setup" ? v.digest !== undefined : typeof v.digest !== "string" || !/^[a-f0-9]{64}$/.test(v.digest)))) throw new Error("Invalid check identity");
   }
   if (frame.type === "goal") {
     const v = frame.goal;

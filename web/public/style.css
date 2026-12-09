@@ -1077,3 +1077,11 @@ span:is(.file-edit-target, .file-edit-active):empty::after {
 @media (prefers-reduced-motion: reduce) {
   :is(.file-edit-target, .file-edit-active) { animation: none; }
 }
+.update-card .update-next { margin: .35rem 0; }
+.update-card .update-controls { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.update-card .update-rating { display: inline-flex; gap: .3rem; }
+.update-card button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.update-card .quiet-missed { display: grid; gap: .35rem; margin-top: .4rem; }
+.update-card .quiet-missed[hidden] { display: none; }
+.update-card .quiet-missed textarea { width: 100%; font: inherit; }
+.update-card .update-verdict { margin: .35rem 0; }

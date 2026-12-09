@@ -22,6 +22,11 @@ test("commitment controls accept only current identities, never replacement poli
   assert.equal(validateFrame({type: "check", check: setup}).version, 1);
   for (const change of [{id: "../goal"}, {digest: "a".repeat(64)}, {source: "/other"}, {goal_id: "other"}, {approved: true}]) assert.throws(() => validateFrame({type: "check", check: {...setup, ...change}}));
   for (const change of [{id: "../job"}, {id: ""}, {digest: "old"}, {digest: "A".repeat(64)}, {request_id: ""}, {action: "run"}, {action: "refresh"}, {source: "/other"}, {enabled: true}, {connector_ids: ["other"]}, {approved: true}]) assert.throws(() => validateFrame({type: "check", check: {...check, ...change}}));
+  const quiet = {request_id: "quiet-1", id: "job-one", action: "quiet_review", attempt: "attempt-20261215-one", verdict: "missed", note: "Noon cutoff", revision: "b".repeat(64)};
+  assert.equal(validateFrame({type: "check", check: quiet}).version, 1);
+  for (const verdict of ["correct", "clear"]) assert.equal(validateFrame({type: "check", check: {...quiet, verdict, note: undefined}}).version, 1);
+  for (const change of [{verdict: "useful"}, {verdict: "correct"}, {attempt: "../attempt"}, {revision: "old"}, {digest: "a".repeat(64)}, {note: "x".repeat(513)}, {alert_when: "anything"}]) assert.throws(() => validateFrame({type: "check", check: {...quiet, ...change}}));
+  for (const change of [{attempt: "attempt-one"}, {verdict: "correct"}, {note: "x"}, {revision: "b".repeat(64)}]) assert.throws(() => validateFrame({type: "check", check: {...check, ...change}}));
 });
 
 test("goal controls carry only the original goal and reviewed status identity", () => {

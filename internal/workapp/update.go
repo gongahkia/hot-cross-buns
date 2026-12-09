@@ -181,6 +181,7 @@ func (m Model) Update(messageValue tea.Msg) (tea.Model, tea.Cmd) {
 		if value.Err == nil {
 			m.checksIssue = ""
 			m.checks, m.config.SupervisorRunning = value.Checks, value.Running
+			m.chatQuiet = m.readChatQuiet(value.Checks)
 			m.config.Jobs = nil
 			for _, check := range value.Checks {
 				m.config.Jobs = append(m.config.Jobs, check.Definition)

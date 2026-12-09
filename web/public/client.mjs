@@ -16,6 +16,7 @@ import { scheduledPane } from './scheduled.mjs';
 import { reviewQueue } from './review-queue.mjs';
 import { introduction } from './introduction.mjs';
 import { transcriptItems } from './transcript.mjs';
+import { updateCard, quietCard } from './update-card.mjs';
 import { fileReferences } from './file-references.mjs';
 import { localBrowser } from './local-browser.mjs';
 import { agentEditFollower } from './agent-activity.mjs';
@@ -772,6 +773,15 @@ function openNotice() {
       return;
     }
     const update = result.update;
+    // The chat shows the alert inline with its next step, evidence and
+    // feedback. A dialog remains only when that chat is no longer available.
+    if (!values.get('view')) {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const card = [...document.querySelectorAll('[data-message-id]')].find(node => node.dataset.messageId === 'update:' + update.id);
+        if (card) { card.tabIndex = -1; card.scrollIntoView({ block: 'center' }); card.focus({ preventScroll: true }); return; }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+    }
     const content = element('div', undefined, 'response-content');
     content.append(prose(update.summary));
     if (update.next_step) content.append(element('p', update.next_step));
@@ -784,6 +794,16 @@ function openNotice() {
   }).finally(() => { openedNotice = undefined; });
 }
 window.addEventListener('hashchange', openNotice);
+// Evidence for an inline update is the check's own run, where the ordinary
+// Sources view lists the retained source snapshots.
+async function openUpdateEvidence(id) {
+  if (busy || pending) throw Error('Wait for the current action to finish.');
+  await flush();
+  const response = await fetch('/api/notification-profile');
+  const { profile } = response.ok ? await response.json() : {};
+  if (!profile) throw Error('Evidence is unavailable in this profile.');
+  await call({ op: 'notification-open', kind: 'update', id, profile, view: 'run' });
+}
 async function replyToTask(id, context) {
   let focusContext;
   await execute(async () => {
@@ -1136,15 +1156,15 @@ function renderTranscript(state) {
   const context = snapshot.context;
   resetSourceChips(context);
   filePreviews.reset(context);
-  const messages = state.messages || [], talks = state.dialogue || [], updates = state.updates || [];
-  const key = JSON.stringify([context, messages, talks, updates, state.peers, state.dialogueMore]);
+  const messages = state.messages || [], talks = state.dialogue || [], updates = state.updates || [], quiet = state.quiet || [];
+  const key = JSON.stringify([context, messages, talks, updates, quiet, state.peers, state.dialogueMore]);
   if (key === transcriptKey) return;
   transcriptKey = key;
   interaction.reset();
   const references=new Map((snapshot.responses||[]).map(ref=>[ref.message_id||ref.id,{...ref,context,conversation:state.conversation_id}]));
   const decorate=(article)=>{const ref=references.get(article.dataset.messageId);if(ref)interaction.decorate(article,ref);};
   reading.before(state.conversation_id || context);
-  const items = transcriptItems(messages, talks, updates);
+  const items = transcriptItems(messages, talks, updates, quiet);
   const nodes = [], completions = [];
   if (state.dialogueMore && talks[0]) nodes.push(button("Earlier messages", () => void execute(() => frame({ type: "dialogue_page", dialogue_before: talks[0].sequence }, context))));
   let response;
@@ -1183,10 +1203,20 @@ function renderTranscript(state) {
     }
     if (type === "update") {
       response = undefined;
-      const article = turn(value.summary, false, "Update");
-      article.dataset.messageId = 'update:' + value.id;
-      article.prepend(element("h3", value.title));
+      const conversation = state.conversation_id;
+      const article = updateCard(value, {
+        rate: rating => frame({ type: 'update', update: { conversation_id: conversation, id: value.id, action: 'rate', rating, rating_version: value.rating_version, version: value.version, request_id: crypto.randomUUID() } }, context),
+        openEvidence: () => openUpdateEvidence(value.id),
+      });
+      decorate(article);
       nodes.push(article);
+      continue;
+    }
+    if (type === "quiet") {
+      response = undefined;
+      nodes.push(quietCard(value, {
+        review: (verdict, note) => frame({ type: 'check', check: { request_id: crypto.randomUUID(), action: 'quiet_review', id: value.job_id, attempt: value.attempt, verdict, revision: value.revision, ...(verdict === 'missed' ? { note } : {}) } }, context),
+      }));
       continue;
     }
     if (value.result?.kind === "approval" || !value.text && !value.result && !value.bundle && !value.activity) continue;

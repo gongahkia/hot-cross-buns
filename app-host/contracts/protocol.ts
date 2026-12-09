@@ -131,7 +131,7 @@ export type FollowingCheck = {
   source: string; connectors?: string[]; timezone: string; schedule: string; next_due?: string; last_success?: string;
   next_action: string; issue?: string; ends_at?: string; enabled: boolean; editable: boolean;
 };
-export type CheckAction = {request_id: string} & ({action: "refresh"} | {action: "setup"; id: string} | {action: "inspect" | "edit" | "pause" | "resume"; id: string; digest: string});
+export type CheckAction = {request_id: string} & ({action: "refresh"} | {action: "setup"; id: string} | {action: "inspect" | "edit" | "pause" | "resume"; id: string; digest: string} | {action: "quiet_review"; id: string; attempt: string; verdict: "correct" | "missed" | "clear"; note?: string; revision: string});
 export type FollowingGoal = {id: string; title: string; status: string; outcome?: string; source?: string; digest?: string; controllable?: boolean};
 export type GoalAction = {request_id: string; id: string} & ({action: "inspect"} | {action: "pause" | "resume"; digest: string});
 export type GoalReview = {id: string; digest: string; title: string; status: string; lines: string[]; enabled_checks: number};
@@ -154,7 +154,7 @@ export type BackendState = {
 	 catalog_busy?: boolean;
   action_recoveries?: {id: string; run_id: string; at: string; live: boolean; receipt: ActionReceipt}[]; action_recovery_issue?: string; action_recovery_truncated?: boolean;
   receipt_busy?: boolean; receipt_result?: {request_id: string; check?: ReceiptCheck; error?: string};
-  chat_checks?: { id: string; title: string; state: string; issue?: string; next_action: string; last_success?: string; next_due?: string; gap_from?: string; gap_to?: string; unsuccessful: number }[];
+  chat_checks?: { id: string; title: string; state: string; issue?: string; next_action: string; last_success?: string; next_due?: string; gap_from?: string; gap_to?: string; unsuccessful: number; quiet?: { attempt: string; at: string; summary: string; rationale?: string; evidence?: string[]; verdict?: string; note?: string; revision: string }[] }[];
   chat_checks_issue?: string;
   chat_update_result?: {request_id: string; error?: string};
   chat_memories?: ChatMemoryReceipt[]; chat_memory_issue?: string; chat_memory_result?: {request_id: string; error?: string};

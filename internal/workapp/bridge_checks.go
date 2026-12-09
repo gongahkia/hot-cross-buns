@@ -15,6 +15,12 @@ type BridgeCheckAction struct {
 	ID        string `json:"id,omitempty"`
 	Digest    string `json:"digest,omitempty"`
 	Action    string `json:"action"`
+	// quiet_review labels one retained quiet check. Revision binds the change
+	// to the review the person saw, so a newer assessment is not overwritten.
+	Attempt  string `json:"attempt,omitempty"`
+	Verdict  string `json:"verdict,omitempty"`
+	Note     string `json:"note,omitempty"`
+	Revision string `json:"revision,omitempty"`
 }
 
 type BridgeCheckResult struct {
@@ -43,6 +49,12 @@ func (m Model) ApplyBridgeCheck(action BridgeCheckAction) (tea.Model, tea.Cmd) {
 	}
 	if !bridgeCheckRequest.MatchString(action.RequestID) || m.config.ReadChecks == nil {
 		return fail("Check controls are unavailable.")
+	}
+	if action.Action == "quiet_review" {
+		return m.applyBridgeQuietReview(action, fail)
+	}
+	if action.Attempt != "" || action.Verdict != "" || action.Note != "" || action.Revision != "" {
+		return fail("Invalid check action.")
 	}
 	if action.Action != "refresh" && action.Action != "setup" && action.Action != "inspect" && action.Action != "edit" && action.Action != "pause" && action.Action != "resume" {
 		return fail("Invalid check action.")
@@ -183,4 +195,48 @@ func (m Model) finishBridgeCheck(value bridgeCheckDone) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+var bridgeQuietAttempt = regexp.MustCompile(`^attempt-[a-zA-Z0-9_-]{1,120}$`)
+
+// Quiet feedback from a chat changes only the review of that retained check.
+// It never edits the agreement or sends an alert.
+func (m Model) applyBridgeQuietReview(action BridgeCheckAction, fail func(string) (tea.Model, tea.Cmd)) (tea.Model, tea.Cmd) {
+	note := strings.TrimSpace(action.Note)
+	if !bridgeCheckIdentity.MatchString(action.ID) || !bridgeQuietAttempt.MatchString(action.Attempt) || !bridgeCheckDigest.MatchString(action.Revision) || action.Digest != "" ||
+		(action.Verdict != "correct" && action.Verdict != "missed" && action.Verdict != "clear") || len(note) > 512 || strings.ContainsRune(note, 0) ||
+		action.Verdict != "missed" && note != "" {
+		return fail("Invalid quiet check feedback.")
+	}
+	if action.Verdict == "missed" && note == "" {
+		return fail("Describe the change Hot Cross Buns should have reported.")
+	}
+	if m.config.ReviewQuietCheck == nil {
+		return fail("Quiet check feedback is unavailable.")
+	}
+	owned := false
+	for _, check := range m.checks {
+		if check.ID == action.ID && m.conversation != "" && check.Definition.OriginConversationID == m.conversation {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return fail("Return to the check’s conversation before reviewing it.")
+	}
+	if m.followupSaving {
+		return fail("Finish the current check change first.")
+	}
+	m.followupSaving = true
+	read, review := m.config.ReadChecks, m.config.ReviewQuietCheck
+	return m, func() tea.Msg {
+		result := bridgeCheckDone{Action: action}
+		result.Err = review(action.ID, action.Attempt, action.Verdict, note, action.Revision)
+		checks, online, err := read()
+		result.Refreshed = checksRefreshed{Checks: checks, Running: online, Err: err}
+		if result.Err == nil && err != nil {
+			result.Err = fmt.Errorf("feedback saved, but check health could not refresh: %w", err)
+		}
+		return result
+	}
 }

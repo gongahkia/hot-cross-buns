@@ -373,7 +373,7 @@ func (m Model) BridgeState() BridgeState {
 		row := &state.Checks[len(state.Checks)-1]
 		row.OfflineSlot, row.Missed, row.CatchUp = bridgeCheckTime(check.OfflineSlot), check.Definition.Missed, check.CatchUp
 		if m.conversation != "" && check.Definition.OriginConversationID == m.conversation {
-			state.ChatChecks = append(state.ChatChecks, BridgeChatCheck{ID: check.ID, Title: singleLine(check.Title), State: check.State, Issue: check.Issue, NextAction: check.NextAction, LastSuccess: bridgeCheckTime(check.LastSuccess), NextDue: bridgeCheckTime(check.NextDue), GapFrom: bridgeCheckTime(check.CoverageGap.From), GapTo: bridgeCheckTime(check.CoverageGap.To), Unsuccessful: check.Unsuccessful})
+			state.ChatChecks = append(state.ChatChecks, BridgeChatCheck{ID: check.ID, Title: singleLine(check.Title), State: check.State, Issue: check.Issue, NextAction: check.NextAction, LastSuccess: bridgeCheckTime(check.LastSuccess), NextDue: bridgeCheckTime(check.NextDue), GapFrom: bridgeCheckTime(check.CoverageGap.From), GapTo: bridgeCheckTime(check.CoverageGap.To), Unsuccessful: check.Unsuccessful, Quiet: bridgeQuietChecks(m.chatQuiet[check.ID])})
 		}
 	}
 	if m.checksIssue != "" {

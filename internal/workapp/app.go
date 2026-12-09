@@ -576,6 +576,7 @@ type Model struct {
 	checks                    []workhome.Check
 	checkDetail               *workhome.Check
 	quietChecks               *quietChecksView
+	chatQuiet                 map[string][]jobs.QuietAuditEntry
 	chatMemories              []ChatMemoryReceipt
 	chatMemoriesOwner         string
 	chatMemoryResult          *ChatMemoryResult

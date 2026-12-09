@@ -96,6 +96,7 @@ const assets = new Map([
   ["/review-queue.mjs", ["review-queue.mjs", "text/javascript; charset=utf-8"]],
   ["/introduction.mjs", ["introduction.mjs", "text/javascript; charset=utf-8"]],
   ["/transcript.mjs", ["transcript.mjs", "text/javascript; charset=utf-8"]],
+  ["/update-card.mjs", ["update-card.mjs", "text/javascript; charset=utf-8"]],
   ["/palette.mjs", ["palette.mjs", "text/javascript; charset=utf-8"]],
   ["/chat-controls.mjs", ["chat-controls.mjs", "text/javascript; charset=utf-8"]],
 ]);
@@ -106,7 +107,9 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
 };
 const routes = new Set(["/routines", "/hot-cross-buns", "/chat", "/new", "/conversations", "/settings", "/browser", "/computer", "/permissions", "/connections", "/followup", "/goals", "/inbox", "/overview", "/usage", "/recovery", "/memory", "/learnings", "/model", "/data", "/search"]);
-const frames = new Set(["conversation", "composer", "panel", "task_plan", "sources", "dialogue_page", "queue"]);
+const frames = new Set(["conversation", "composer", "panel", "task_plan", "sources", "dialogue_page", "queue", "update", "check"]);
+// Inline update and quiet-check feedback only; other check controls stay in their panels.
+const browserCheckActions = new Set(["quiet_review"]);
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 class RequestError extends Error {
@@ -169,7 +172,7 @@ function projection(host, corrections) {
       status: state.status, queue: state.queue, panel: state.panel, composer: state.composer,
       activity: state.activity, approval: reviewFor(state, host.context), needsApproval: !!state.pending_approval,
       external: state.external?.kind, plans: state.task_plans?.map(plan => ({ ...plan, canRevise: !!state.can_revise_plans?.includes(plan.id) })), showRecovery,
-      updates: state.chat_updates, uploadResult: state.upload_result, latestBundle: state.work_details?.latest_bundle,
+      updates: state.chat_updates, quiet: (state.chat_checks || []).flatMap(check => (check.quiet || []).map(quiet => ({ ...quiet, job_id: check.id, title: check.title }))), uploadResult: state.upload_result, latestBundle: state.work_details?.latest_bundle,
     },
   };
 }
@@ -632,9 +635,17 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
       }
       case "frame":
         if (!frames.has(body.frame?.type)) throw new RequestError(400, "This action is unavailable in the browser.");
+        if (body.frame.type === "check") {
+          if (!browserCheckActions.has(body.frame.check?.action)) throw new RequestError(400, "This action is unavailable in the browser.");
+          host.mutable();
+          const result = await host.backend.check(body.frame.check);
+          if (result?.error) throw new RequestError(409, result.error);
+          return result || {};
+        }
+        if (body.frame.type === "update" && body.frame.update?.action !== "rate") throw new RequestError(400, "This action is unavailable in the browser.");
         await host.send(body.frame);
-        for (const key of ["composer", "task_plan", "sources", "queue"]) {
-          const result = host.backend.state?.[key + "_result"];
+        for (const [key, state] of [["composer"], ["task_plan"], ["sources"], ["queue"], ["update", "chat_update"]]) {
+          const result = host.backend.state?.[(state || key) + "_result"];
           if (result && result.request_id === body.frame[key]?.request_id) {
             if (result.error) throw new RequestError(409, result.error);
             return result;
