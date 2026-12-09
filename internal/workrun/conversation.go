@@ -121,6 +121,7 @@ func RouteConversation(ctx context.Context, backend agent.Model, request Convers
 					// The host starts Work with the original user message.
 					value.Text = ""
 				}
+				value = normalizeConversationDecision(value, false)
 				return value, value.Validate(request)
 			}
 			return decodePlainConversation(request, text)
@@ -287,6 +288,12 @@ func normalizeConversationDecision(value ConversationDecision, compactTasks bool
 	// compact models sometimes fill even after selecting a conversational kind.
 	if compactTasks && (value.Kind == "reply" || value.Kind == "clarify") {
 		value.Target, value.Instruction = "", ""
+	}
+	// The tool field only suggests Work's first built-in tool. Models also
+	// name user-installed or other tools there; drop such a hint instead of
+	// failing the user's message, and let Work choose from its full surface.
+	if !ValidWorkToolHint(value.Tool) {
+		value.Tool = ""
 	}
 	return value
 }

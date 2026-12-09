@@ -144,6 +144,21 @@ func TestRoutingRejectsUnauthorizedAndMixedToolHints(t *testing.T) {
 	}
 }
 
+// A model may name a user-installed or unknown tool as Work's first-tool
+// hint. The hint is advisory: routing keeps the Work decision and drops it.
+func TestRoutingDropsUnknownWorkToolHintInsteadOfFailing(t *testing.T) {
+	request := ConversationRequest{Text: "Use word_count to count the words in \"red green blue\".", CanWork: true, CanStart: true}
+	model := &conversationModel{turn: agent.Turn{Text: `{"kind":"work","text":"","title":"","reaction":"","target":"","instruction":"","tool":"word_count"}`}}
+	got, err := RouteConversation(context.Background(), model, request)
+	if err != nil || got != (ConversationDecision{Kind: "work"}) {
+		t.Fatalf("decision=%+v err=%v", got, err)
+	}
+	model = &conversationModel{turn: agent.Turn{Text: `{"kind":"work","text":"","title":"","reaction":"","target":"","instruction":"","tool":"read_file"}`}}
+	if got, err := RouteConversation(context.Background(), model, request); err != nil || got.Tool != "read_file" {
+		t.Fatalf("lost a valid hint: %+v %v", got, err)
+	}
+}
+
 func TestPlainRoutingRepairsMixedReplyUsingStructuredDecision(t *testing.T) {
 	request := ConversationRequest{Text: "Suggest a friendly opening sentence.", CanWork: true, LocalModel: true, PreferPlainReply: true}
 	model := &conversationModel{turns: []agent.Turn{
