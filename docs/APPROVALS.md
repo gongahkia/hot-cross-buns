@@ -37,6 +37,9 @@ There is never an "Always allow" for:
   marked as requiring fresh approval);
 - browser and desktop control;
 - settings changes that remove, forget, delete, reset, disable or cancel;
+- memory saves, which are reviewed because the host could not confirm the
+  text is a lasting fact (a standing rule would let injected text from a page
+  or email become permanent memory);
 - settings that install code, connect accounts, move data or widen access
   (extension and MCP setup, connections, data actions, retention, memory sync,
   usage limits, folders, output actions, schedules, follow-ups, routines).

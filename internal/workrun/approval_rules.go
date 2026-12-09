@@ -13,8 +13,10 @@ import (
 var alwaysAskSetting = regexp.MustCompile(`(?i)remove|forget|delete|uninstall|clear|revoke|rollback|roll_back|reset|disable|cancel`)
 
 // alwaysAskSettings run new code, reach accounts, move data or widen access,
-// so every change is reviewed on its own.
-var alwaysAskSettings = map[string]bool{"extension_setup": true, "mcp_setup": true, "connection_setup": true, "connections": true,
+// so every change is reviewed on its own. Memory saves are reviewed because
+// the host could not confirm the text is a lasting fact; a standing rule
+// would let injected text from a page or email become permanent memory.
+var alwaysAskSettings = map[string]bool{"memory": true, "extension_setup": true, "mcp_setup": true, "connection_setup": true, "connections": true,
 	"data_action": true, "retention": true, "memory_sync": true, "usage_limits": true, "folder": true, "output_action": true, "schedule": true,
 	"followup": true, "routine": true}
 

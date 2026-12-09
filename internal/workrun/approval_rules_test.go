@@ -13,6 +13,7 @@ func TestAlwaysAllowNeverCoversSendsControlOrDestructiveSettings(t *testing.T) {
 		{"web_access", WebAccessReview{Scope: "search", SearchProvider: "duckduckgo"}, true},
 		{"app_change", map[string]any{"setting": "theme", "action": "set"}, true},
 		{"app_change", map[string]any{"setting": "memory", "action": "forget"}, false},
+		{"app_change", map[string]any{"setting": "memory", "action": "remember"}, false},
 		{"app_change", map[string]any{"setting": "extension_setup", "action": "install"}, false},
 		{"app_change", map[string]any{"setting": "connections", "action": "connect"}, false},
 		{"action", map[string]any{"destination": "gmail"}, false},
