@@ -315,7 +315,10 @@ meantime, the action is refused and the user is asked to open it again.
 ### Known limits
 
 - The onboarding conversation (`desktop.introduction` not finished) is a
-  separate path and does not see extension tools.
+  separate path. It follows enabled extensions' instructions and knows their
+  tool names, but it does not run them: a request one of them serves ends
+  onboarding with `continue` and the normal chat runs the tool behind its
+  usual review.
 - Network access works on macOS only. On Linux the bubblewrap sandbox puts
   the tool in its own network namespace, which cannot reach the proxy, so a
   network tool fails with a clear error.

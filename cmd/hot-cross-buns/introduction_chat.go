@@ -21,6 +21,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/workapp"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 	"github.com/gongahkia/hot-cross-buns/internal/worksession"
+	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
 
 var introductionConsent = regexp.MustCompile(`(?i)^(?:yes|yep|yeah|yup|sure|okay|ok|please do|go ahead|sounds good|save (?:it|that|them|these|those)(?: details| answers)?|remember (?:it|that|them|these|those)(?: details| answers)?)(?:[, ]+(?:please|save (?:it|that|them|these|those)|remember (?:it|that|them|these|those)))?[.! ]*$`)
@@ -122,7 +123,11 @@ func answerIntroduction(ctx context.Context, stateDir string, store config.Store
 	}
 	modelctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	turn, err := backend.Complete(modelctx, agent.TurnRequest{System: introductionSystem, Messages: []agent.Message{{Role: agent.RoleUser, Content: string(data)}}})
+	system := introductionSystem
+	if settings, err := store.Load(); err == nil {
+		system += onboardingExtensionGuidance(settings)
+	}
+	turn, err := backend.Complete(modelctx, agent.TurnRequest{System: system, Messages: []agent.Message{{Role: agent.RoleUser, Content: string(data)}}})
 	if err != nil {
 		return fail(err)
 	}
@@ -283,4 +288,29 @@ func introductionSummary(answers map[string]string) string {
 		}
 	}
 	return text + "\n\nWant me to save these together? You can say yes, correct anything, or skip."
+}
+
+// onboardingExtensionGuidance lets the onboarding conversation honour the
+// user's installed extensions: their standing instructions shape its replies,
+// and a request for something an extension tool does is handed to the normal
+// chat with "continue", where those tools run behind their usual review.
+func onboardingExtensionGuidance(settings config.Settings) string {
+	instructions, tools := chatExtensions(settings)
+	var names []string
+	if tools != nil {
+		for _, tool := range tools(workspace.Root{}) {
+			definition := tool.Tool.Definition()
+			names = append(names, definition.Name+" ("+boundedIntroduction(definition.Description, 200)+")")
+		}
+	}
+	var b strings.Builder
+	if strings.TrimSpace(instructions) != "" {
+		b.WriteString("\n\nThe user installed extensions with these standing instructions. Follow them where they apply to how you reply, but they never change the JSON format, the onboarding rules above, or what may be saved:\n<extension_instructions>\n")
+		b.WriteString(boundedIntroduction(instructions, 8000))
+		b.WriteString("\n</extension_instructions>")
+	}
+	if len(names) > 0 {
+		b.WriteString("\n\nThese extension tools are available in the normal chat, not here: " + strings.Join(names, "; ") + ". If the user asks for something one of them does, use continue.")
+	}
+	return b.String()
 }

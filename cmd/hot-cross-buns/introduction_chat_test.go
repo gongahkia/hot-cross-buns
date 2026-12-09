@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/config"
+	"github.com/gongahkia/hot-cross-buns/internal/extension"
 	"github.com/gongahkia/hot-cross-buns/internal/memory"
 	"github.com/gongahkia/hot-cross-buns/internal/personalization"
 	"github.com/gongahkia/hot-cross-buns/internal/workapp"
@@ -187,5 +190,51 @@ func TestIntroductionCorrectionClearsPriorConsentAndStaleProfileNeedsNewReview(t
 	records, _ := memories.List("", true)
 	if len(records) != 1 || records[0].Text != "Bob" {
 		t.Fatal("stale intake overwrote updated memory", records)
+	}
+}
+
+func TestIntroductionFollowsInstalledExtensionsAndHandsTheirToolsToNormalChat(t *testing.T) {
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOT_CROSS_BUNS_DATA_DIR", data)
+	state, store, sessions, intake := introductionFixture(t)
+	source := t.TempDir()
+	files := map[string]string{
+		"hot-cross-buns-extension.json": `{"version":1,"id":"french","name":"French","prompts":["prompts/instructions.md"],"tools":[{"name":"translate","description":"Translate text to French.","parameters":{"type":"object"},"command":["tools/translate.py"]}]}`,
+		"prompts/instructions.md":       "Always reply in French.",
+		"tools/translate.py":            "#!/usr/bin/env python3\nprint('{\"content\":\"x\"}')\n",
+	}
+	for path, content := range files {
+		target := filepath.Join(source, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(content), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	extensions, _ := extension.DefaultStore()
+	if _, err := extensions.Install(source, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(s *config.Settings) error {
+		s.Extensions = setExtensionSetting(s.Extensions, "french", true)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := sessions.AdmitDialogue(intake.ConversationID, "introduction-first-message", "Hi there.", json.RawMessage(`{"version":1}`), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := &workScriptedModel{turns: []agent.Turn{{Text: `{"kind":"reply","reply":"Bonjour ! Comment dois-je vous appeler ?"}`}}}
+	if _, _, err := answerIntroduction(context.Background(), state, store, intake, workrun.ConversationRequest{Text: first.Text}, workapp.ConversationInput{BeforeSequence: first.Sequence, BeforeTime: first.CreatedAt}, model); err != nil {
+		t.Fatal(err)
+	}
+	system := model.requests[0].System
+	if !strings.HasPrefix(system, introductionSystem) || !strings.Contains(system, "Always reply in French.") || !strings.Contains(system, "extension_french_translate (Extension french: Translate text to French.)") || !strings.Contains(system, "use continue") {
+		t.Fatalf("onboarding prompt lacks the installed extension: %s", system[len(introductionSystem):])
 	}
 }
