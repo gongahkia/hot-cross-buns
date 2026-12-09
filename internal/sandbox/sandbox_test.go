@@ -101,7 +101,7 @@ func writeSandboxFixture(t *testing.T, root, name, contents string) {
 }
 
 func TestDarwinProfileEscapesPaths(t *testing.T) {
-	profile := darwinProfile([]string{"/tmp/a\\b\"c"}, []string{"/tmp/write"}, DenyNetwork)
+	profile := darwinProfile([]string{"/tmp/a\\b\"c"}, []string{"/tmp/write"}, DenyNetwork, 0)
 	if !strings.Contains(profile, `a\\b\"c`) || !strings.Contains(profile, "(deny network*)") {
 		t.Fatalf("profile = %s", profile)
 	}
@@ -139,5 +139,21 @@ func TestWorkEnvelopeAppliesToNestedIntegrationProcesses(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(root, "outside"))
 	if err != nil || string(data) != "original" {
 		t.Fatal("outside file changed")
+	}
+}
+
+func TestDarwinProfileOpensOnlyTheProxyPortAndTrustAgent(t *testing.T) {
+	closed := darwinProfile(nil, nil, DenyNetwork, 0)
+	if strings.Contains(closed, "network-outbound") || strings.Contains(closed, "TrustEvaluationAgent") {
+		t.Fatalf("network opened without a proxy: %s", closed)
+	}
+	proxied := darwinProfile(nil, nil, DenyNetwork, 41234)
+	deny := strings.Index(proxied, "(deny network*)")
+	allow := strings.Index(proxied, `(allow network-outbound (remote ip "localhost:41234"))`)
+	if deny < 0 || allow < deny || !strings.Contains(proxied, `(global-name "com.apple.TrustEvaluationAgent")`) {
+		t.Fatalf("proxy rule must follow the deny: %s", proxied)
+	}
+	if err := (Policy{Mode: Strict, Network: DenyNetwork, Values: []string{"BAD NAME=x"}}).Validate(); err == nil {
+		t.Fatal("accepted an invalid environment name")
 	}
 }

@@ -52,6 +52,11 @@ type Policy struct {
 	Environment   []string `json:"environment,omitempty"`
 	ReadOnlyRoots []string `json:"read_only_roots,omitempty"`
 	WritableRoots []string `json:"writable_roots,omitempty"`
+	// ProxyPort, with Network deny, still lets the command connect to this
+	// one port on 127.0.0.1, where the caller runs a filtering proxy.
+	ProxyPort int `json:"-"`
+	// Values sets NAME=value environment entries chosen by the caller.
+	Values []string `json:"-"`
 }
 
 const maxRoots = 64
@@ -78,6 +83,7 @@ func (p Policy) Normalize() Policy {
 	p.Environment = append([]string(nil), p.Environment...)
 	p.ReadOnlyRoots = append([]string(nil), p.ReadOnlyRoots...)
 	p.WritableRoots = append([]string(nil), p.WritableRoots...)
+	p.Values = append([]string(nil), p.Values...)
 	return p
 }
 
@@ -116,6 +122,15 @@ func (p Policy) Validate() error {
 	}
 	if err := validateRoots("read-only", p.ReadOnlyRoots); err != nil {
 		return err
+	}
+	if p.ProxyPort < 0 || p.ProxyPort > 65535 {
+		return fmt.Errorf("invalid sandbox proxy port %d", p.ProxyPort)
+	}
+	for _, entry := range p.Values {
+		name, _, ok := strings.Cut(entry, "=")
+		if !ok || !environmentName.MatchString(name) {
+			return fmt.Errorf("invalid sandbox environment value %q", name)
+		}
 	}
 	return validateRoots("writable", p.WritableRoots)
 }
@@ -324,6 +339,10 @@ func processEnvironment(policy Policy) ([]string, string, func(), error) {
 	}
 	for _, name := range policy.Environment {
 		values[name] = os.Getenv(name)
+	}
+	for _, entry := range policy.Values {
+		name, value, _ := strings.Cut(entry, "=")
+		values[name] = value
 	}
 	keys := make([]string, 0, len(values))
 	for key, value := range values {

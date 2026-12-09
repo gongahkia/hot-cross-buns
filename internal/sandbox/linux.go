@@ -12,6 +12,10 @@ import (
 // read-only and binds only approved writable roots. Strict mode therefore
 // fails closed when Bubblewrap is not installed or cannot create a namespace.
 func prepareLinux(ctx context.Context, root, scratch string, argv, environment []string, policy Policy) (*exec.Cmd, error) {
+	if policy.ProxyPort > 0 && policy.Network == DenyNetwork {
+		// A separate network namespace cannot reach the host's loopback proxy.
+		return nil, errors.New("filtered network access for sandboxed tools is available on macOS only")
+	}
 	bwrap, err := exec.LookPath("bwrap")
 	if err != nil {
 		return nil, errors.New("strict sandbox requires bubblewrap (bwrap) on Linux")

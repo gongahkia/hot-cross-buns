@@ -29,7 +29,7 @@ func prepareDarwin(ctx context.Context, root, scratch string, argv, environment 
 		return nil, err
 	}
 	readRoots = append(readRoots, commandRuntimeRoots(argv)...)
-	profile := darwinProfile(readRoots, writeRoots, policy.Network)
+	profile := darwinProfile(readRoots, writeRoots, policy.Network, policy.ProxyPort)
 	if policy.LiveFiles != nil {
 		// A broad folder/full grant must not authorize rewriting HCB's own reviews,
 		// permission policy, credentials or other workers' private sessions.
@@ -73,7 +73,7 @@ func darwinExecutable(ctx context.Context, name string) (string, error) {
 	return git, nil
 }
 
-func darwinProfile(readRoots, writeRoots []string, network Network) string {
+func darwinProfile(readRoots, writeRoots []string, network Network, proxyPort int) string {
 	var lines []string
 	lines = append(lines,
 		"(version 1)",
@@ -94,6 +94,13 @@ func darwinProfile(readRoots, writeRoots []string, network Network) string {
 		lines = append(lines, "(allow network*)")
 	} else {
 		lines = append(lines, "(deny network*)")
+		if proxyPort > 0 {
+			// Later rules win: only this loopback port is reachable.
+			lines = append(lines, fmt.Sprintf("(allow network-outbound (remote ip \"localhost:%d\"))", proxyPort))
+			// Apple's LibreSSL, used by the system Python and curl, verifies
+			// certificates its bundled roots cannot through this agent.
+			lines = append(lines, `(allow mach-lookup (global-name "com.apple.TrustEvaluationAgent"))`)
+		}
 	}
 	return strings.Join(lines, "\n")
 }
