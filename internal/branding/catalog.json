@@ -359,7 +359,7 @@
     "id": "pi",
     "label": "Pi",
     "file": "pi.png",
-    "providers": [],
+    "providers": ["pi"],
     "connectors": [],
     "specialists": [
       "cli_pi"

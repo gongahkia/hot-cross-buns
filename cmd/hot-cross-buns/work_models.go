@@ -51,6 +51,11 @@ func (defaults workModelDefaults) SetDefaults(provider, modelName string) error 
 			if err := codexOrchestratorIssue(*settings, modelName); err != nil {
 				return err
 			}
+		} else if provider == piBrain {
+			modelName = valueOrDefault(modelName, piDefaultModel(*settings))
+			if err := piIssue(*settings, modelName); err != nil {
+				return err
+			}
 		} else if custom, found := configuredCustomProvider(*settings, provider); found {
 			if modelName == "" {
 				modelName = custom.DefaultModel

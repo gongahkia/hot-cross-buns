@@ -77,6 +77,13 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 			add(codexOrchestrator, name)
 		}
 	}
+	// Every model the installed Pi is signed in to runs through the same
+	// loop: subscriptions, API keys and local servers.
+	for _, entry := range piCatalog() {
+		if !settings.LocalOnly() || entry.Local {
+			add(piBrain, entry.HCBName())
+		}
+	}
 	for _, provider := range settings.CustomProviders {
 		if settings.LocalOnly() && !localInferenceEndpoint(provider, provider.BaseURL) {
 			continue
@@ -93,7 +100,7 @@ func workComposerModels(store config.Store, stateDir string) ([]workapp.Composer
 		selected.Defaults = config.Defaults{Provider: choices[i].Provider, Model: choices[i].Model}
 		status, err := workModelStatusForSettings(selected, stateDir)
 		choices[i].Processing = status.Processing.Kind
-		if choices[i].Provider == codexOrchestrator && status.Issue != "" {
+		if (choices[i].Provider == codexOrchestrator || choices[i].Provider == piBrain) && status.Issue != "" {
 			choices[i].Unavailable = status.Issue
 			continue
 		}

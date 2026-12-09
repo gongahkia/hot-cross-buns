@@ -53,6 +53,16 @@ func workModelStatusForSettings(settings config.Settings, stateDir string) (stat
 		}
 		return status, nil
 	}
+	if status.Provider == piBrain {
+		status.Model = valueOrDefault(status.Model, piDefaultModel(settings))
+		provider, _, _ := strings.Cut(status.Model, "/")
+		status.Access = "Local Pi · " + valueOrDefault(provider, "no login") + " login"
+		status.Processing = piProcessing(status.Model)
+		if err := piIssue(settings, status.Model); err != nil {
+			status.Issue = err.Error()
+		}
+		return status, nil
+	}
 	if custom, found := configuredCustomProvider(settings, status.Provider); found {
 		if status.Model == "" {
 			status.Model = custom.DefaultModel

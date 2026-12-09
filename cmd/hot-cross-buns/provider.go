@@ -114,6 +114,17 @@ func newNativeExecutorConfiguration(providerName, modelName, baseURL string) (na
 		refreshCodexCatalogSoon()
 		return executorConfigurationWithExtensions(cloudCodexModel{engine}, settings, providerName+"/"+engine.Config.Model)
 	}
+	if providerName == piBrain {
+		if baseURL != "" {
+			return nativeExecutorConfiguration{}, errors.New("Pi models use the endpoints Pi is configured for")
+		}
+		name := valueOrDefault(modelName, piDefaultModel(settings))
+		backend, err := piModel(settings, name)
+		if err != nil {
+			return nativeExecutorConfiguration{}, err
+		}
+		return executorConfigurationWithExtensions(backend, settings, piBrain+"/"+name)
+	}
 	custom, found := configuredCustomProvider(settings, providerName)
 	if found {
 		return newCustomExecutorConfiguration(settings, custom, modelName, baseURL)
@@ -336,9 +347,25 @@ func resolveConfiguredProvider(providerName, requestedModel string) (string, str
 	if err != nil {
 		return "", "", err
 	}
+	return resolveConfiguredProviderWith(settings, providerName, requestedModel)
+}
+
+func resolveConfiguredProviderWith(settings config.Settings, providerName, requestedModel string) (string, string, error) {
+	// CLI and Pi routes have no single built-in default: an unspecified model
+	// means the one the user selected for this provider.
+	if strings.TrimSpace(requestedModel) == "" && (providerName == codexOrchestrator || providerName == piBrain) && settings.Defaults.Provider == providerName {
+		requestedModel = settings.Defaults.Model
+	}
 	if providerName == codexOrchestrator {
 		modelName := valueOrDefault(requestedModel, codexOrchestratorModel())
 		if _, err := configuredCodexOrchestrator(modelName); err != nil {
+			return "", "", err
+		}
+		return providerName, modelName, nil
+	}
+	if providerName == piBrain {
+		modelName := valueOrDefault(requestedModel, piDefaultModel(settings))
+		if err := piIssue(settings, modelName); err != nil {
 			return "", "", err
 		}
 		return providerName, modelName, nil
@@ -403,6 +430,9 @@ func displayModel(value string) string {
 
 func configuredModelContext(settings config.Settings, providerID, name string) (agent.ContextPolicy, error) {
 	profile := model.ContextPolicy(providerID, name)
+	if providerID == piBrain {
+		profile = piContextPolicy(name)
+	}
 	configured := settings.ContextWindows[config.ModelAliasKey(providerID, name)]
 	if configured > 0 {
 		if profile.Source == "unknown deployment fallback" || profile.Source == "unallocated local runtime fallback" {

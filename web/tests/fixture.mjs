@@ -81,7 +81,7 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
   }));
   const binary = process.env.HOT_CROSS_BUNS_WEB_BINARY || fileURLToPath(new URL(
     "../../runtime/hot-cross-buns-runtime" + (process.platform === "win32" ? ".exe" : ""), import.meta.url));
-  const env = { ...process.env, ...(runtimePath ? { PATH: runtimePath + ":" + process.env.PATH } : {}), XDG_CACHE_HOME: join(root, "cache"), HOT_CROSS_BUNS_INTERNAL_COMMANDS: "1", HOT_CROSS_BUNS_CONFIG_DIR: config, HOT_CROSS_BUNS_STATE_DIR: join(root, "state") };
+  const env = { ...process.env, ...(runtimePath ? { PATH: runtimePath + ":" + process.env.PATH } : {}), XDG_CACHE_HOME: join(root, "cache"), HOT_CROSS_BUNS_INTERNAL_COMMANDS: "1", HOT_CROSS_BUNS_CONFIG_DIR: config, HOT_CROSS_BUNS_STATE_DIR: join(root, "state"), CODEX_HOME: process.env.CODEX_HOME_FOR_TESTS || join(root, "codex"), HOT_CROSS_BUNS_PI: process.env.HOT_CROSS_BUNS_PI || "off" };
   const draftFile = join(root, 'app', 'drafts', createHash('sha256').update(env.HOT_CROSS_BUNS_STATE_DIR).digest('hex') + '.json');
   if (!draftsEnabled) {
     await mkdir(join(root, 'app', 'drafts'), {recursive:true});

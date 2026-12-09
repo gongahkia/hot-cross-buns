@@ -63,7 +63,7 @@ export function modelsView({ state, request, choose, local, providers, localRequ
     const available = choices.filter(model => matches(model.label, model.model, model.provider, providerLabel(model.provider)));
     if (available.length) {
       results.append(element('h4', 'Configured models'));
-      for (const model of available) results.append(modelRow(model, !!model.unavailable && model.provider !== 'codex-cli'));
+      for (const model of available) results.append(modelRow(model, !!model.unavailable && model.provider !== 'codex-cli' && model.provider !== 'pi'));
     }
     if (source === 'local') {
       if (localRequest) {

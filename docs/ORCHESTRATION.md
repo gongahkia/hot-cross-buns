@@ -176,6 +176,48 @@ models can handle representative tool-using Work reliably on that hardware.
 Existing local model support remains available. Claude Code as a main assistant
 engine is future exploration. [Local model support](LOCAL_MODELS.md) · [Laptop evaluation](verification/local-model-evaluation.md#laptop-provider-trial-2026-11-30)
 
+
+### Use any model Pi is signed in to
+
+With the Pi coding agent (0.85 or later) installed and on HCB's PATH, every
+model Pi can use with your current logins appears in the model picker under
+**Pi**. That covers subscription logins Pi supports (Claude Pro/Max, ChatGPT,
+GitHub Copilot, OpenRouter), API keys Pi knows, and local servers configured in
+Pi. The names are `<pi provider>/<model>`, for example
+`openai-codex/gpt-5.6-luna`.
+
+HCB does not run Pi's agent. It keeps one Node process running a small bridge
+(`internal/cliagent/pi_bridge.mjs`). The bridge calls Pi's own model runtime
+for one model request at a time, with HCB's tool definitions. Pi resolves and
+refreshes its logins. The assistant message comes back to HCB with any tool
+calls unexecuted. HCB runs each call through its own tool and approval loop,
+then sends the result in the next request. A tool the turn did not offer is
+rejected. Pi's exact assistant message is kept as replay data, so its
+reasoning state carries over. History written by another model is converted
+to Pi's message format.
+
+Listing the models reads Pi's local catalogue and login state through the
+bridge. It makes no model request. The list is cached for ten minutes. Context
+windows come from Pi's catalogue.
+
+Hosted Pi models are subject to HCB's cloud-inference check. Local-only mode
+lists only Pi models whose endpoint is on this machine.
+
+Pi's catalogue lists every model of a provider you are signed in to,
+including models your plan may reject. For that reason, only your selected Pi
+model is used for Work. Other Pi models never join HCB's automatic worker
+routing. `HOT_CROSS_BUNS_PI=off` turns the route off.
+
+The bridge runs outside HCB's sandbox. It needs network access and write
+access to Pi's login file, because Pi refreshes tokens there. It never runs a
+tool. Using a subscription login through a third-party app is governed by
+that provider's terms; some providers restrict it.
+
+On 9 December 2026, with Pi 0.85.1 and a ChatGPT login, an isolated profile
+listed Pi's eight `openai-codex` models. With `openai-codex/gpt-5.6-luna`
+selected, a chat called a user-installed extension tool through HCB's
+per-call review and answered with its result.
+
 ## Runtime shape
 
 ```text

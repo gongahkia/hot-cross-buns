@@ -29,7 +29,7 @@ func TestCatalogMatchesImplementedAdapters(t *testing.T) {
 		}
 		identities[brand.ID] = true
 		for _, provider := range brand.Providers {
-			if (!model.SupportsDirect(model.Provider(provider)) && provider != localmodel.ProviderID && provider != cliagent.CodexModelProvider) || providers[provider] {
+			if (!model.SupportsDirect(model.Provider(provider)) && provider != localmodel.ProviderID && provider != cliagent.CodexModelProvider && provider != cliagent.PiModelProvider) || providers[provider] {
 				t.Fatalf("unimplemented/duplicate provider %q", provider)
 			}
 			providers[provider] = true

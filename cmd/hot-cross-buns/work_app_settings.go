@@ -163,6 +163,9 @@ func knownAppModel(settings config.Settings, selected config.Defaults) bool {
 	if selected.Provider == codexOrchestrator {
 		return codexOrchestratorIssue(settings, selected.Model) == nil
 	}
+	if selected.Provider == piBrain {
+		return piIssue(settings, selected.Model) == nil
+	}
 	if custom, found := configuredCustomProvider(settings, selected.Provider); found {
 		return slices.Contains(custom.Models, selected.Model)
 	}
