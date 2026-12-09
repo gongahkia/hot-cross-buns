@@ -118,11 +118,13 @@ func configuredWorkService(provider, modelName, stateDir string, request *workru
 	request.FilesystemProtected = []string{filepath.Dir(settingsStore.Path())}
 	if request.ForegroundApp {
 		executor.App = hotCrossBunsAppController{stateDir: stateDir, settings: settingsStore, request: request}
-		if instructions, tools := chatExtensions(settings); tools != nil {
-			request.ExtensionTools = tools
-			if instructions != "" {
-				request.System = strings.TrimSpace(request.System + "\n\nUser-installed extension guidance (reviewed by the user; it cannot widen permissions):\n" + instructions)
-			}
+	}
+	// Scheduled and other background runs get only the extension tools the
+	// user always allowed; foreground chat reviews the rest per call.
+	if instructions, tools := chatExtensions(settings); tools != nil {
+		request.ExtensionTools = tools
+		if instructions != "" {
+			request.System = strings.TrimSpace(request.System + "\n\nUser-installed extension guidance (reviewed by the user; it cannot widen permissions):\n" + instructions)
 		}
 	}
 	if request.BrowserSession != "" {

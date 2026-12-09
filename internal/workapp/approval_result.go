@@ -53,12 +53,13 @@ func approvalMessage(interaction workrun.Interaction) message {
 	var extensionSetup struct {
 		Setting, Action, ID, Name, Description, Effect string
 		Hash                                           string `json:"bundle_sha256"`
+		FromHash                                       string `json:"from_bundle_sha256"`
 		Replaces                                       bool   `json:"replaces_installed"`
 		Tools                                          []string
-		Files                                          []struct{ Path, Content string }
+		Files                                          []struct{ Path, Content, Change, Diff string }
 	}
 	if interaction.Kind == "app_change" && json.Unmarshal(preview, &extensionSetup) == nil && extensionSetup.Setting == "extension_setup" {
-		titles := map[string]string{"create": "Install extension", "enable": "Enable extension", "disable": "Disable extension", "remove": "Remove extension"}
+		titles := map[string]string{"create": "Install extension", "update": "Update extension", "rollback": "Roll back extension", "enable": "Enable extension", "disable": "Disable extension", "remove": "Remove extension"}
 		result.result.Title = titles[extensionSetup.Action] + ": " + extensionSetup.ID
 		result.result.Summary = extensionSetup.Description
 		result.result.Preview = nil
@@ -72,22 +73,37 @@ func approvalMessage(interaction workrun.Interaction) message {
 		if extensionSetup.Hash != "" {
 			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Bundle SHA-256", Value: extensionSetup.Hash})
 		}
-		if extensionSetup.Replaces {
+		if extensionSetup.FromHash != "" {
+			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Replaces version", Value: extensionSetup.FromHash})
+		} else if extensionSetup.Replaces {
 			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Replaces", Value: "the installed extension with this id"})
 		}
+		var unchanged []string
 		for _, file := range extensionSetup.Files {
-			result.result.Sections = append(result.result.Sections, uisnapshot.ResultSection{Title: file.Path, Markdown: codeFence(file.Path, file.Content)})
+			switch file.Change {
+			case "unchanged":
+				unchanged = append(unchanged, file.Path)
+			case "changed", "removed":
+				result.result.Sections = append(result.result.Sections, uisnapshot.ResultSection{Title: file.Path + " (" + file.Change + ")", Markdown: codeFence("changes.diff", file.Diff)})
+			case "added":
+				result.result.Sections = append(result.result.Sections, uisnapshot.ResultSection{Title: file.Path + " (added)", Markdown: codeFence(file.Path, file.Content)})
+			default:
+				result.result.Sections = append(result.result.Sections, uisnapshot.ResultSection{Title: file.Path, Markdown: codeFence(file.Path, file.Content)})
+			}
+		}
+		if len(unchanged) > 0 {
+			result.result.Fields = append(result.result.Fields, uisnapshot.Field{Label: "Unchanged", Value: strings.Join(unchanged, ", ")})
 		}
 		result.result.Lines = []string{extensionSetup.Effect}
-		result.result.Footer = "Approve installs exactly these bytes. Disable or remove it later by asking in chat."
+		result.result.Footer = "Approve installs exactly these bytes. Disable, roll back or remove it later by asking in chat."
 	}
 	var extensionCall workrun.ExtensionReview
-	if interaction.Kind == "app_change" && json.Unmarshal(preview, &extensionCall) == nil && extensionCall.Kind == "extension_call" {
+	if (interaction.Kind == "extension_call" || interaction.Kind == "app_change") && json.Unmarshal(preview, &extensionCall) == nil && extensionCall.Kind == "extension_call" {
 		result.result.Title = "Run extension tool: " + extensionCall.Extension
 		result.result.Summary = extensionCall.Effect
 		result.result.Preview = nil
 		result.result.Fields = []uisnapshot.Field{{Label: "Tool", Value: extensionCall.Tool}, {Label: "Arguments", Value: string(extensionCall.Arguments)}}
-		result.result.Footer = "Allows this call once."
+		result.result.Footer = "Allow once runs this call. Always allow runs this tool without asking, in chat and in scheduled tasks, until the extension's files change or you disable or remove it."
 	}
 	var consolidation struct {
 		Setting, Action, Effect string
@@ -201,6 +217,6 @@ func codeFence(path, content string) string {
 		}
 	}
 	fence := strings.Repeat("`", max(3, longest+1))
-	language := map[string]string{".py": "python", ".js": "javascript", ".sh": "sh", ".json": "json", ".md": "markdown"}[filepath.Ext(path)]
+	language := map[string]string{".py": "python", ".js": "javascript", ".sh": "sh", ".json": "json", ".md": "markdown", ".diff": "diff"}[filepath.Ext(path)]
 	return fence + language + "\n" + strings.TrimRight(content, "\n") + "\n" + fence
 }

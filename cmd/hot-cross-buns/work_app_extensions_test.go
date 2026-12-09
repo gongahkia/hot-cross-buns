@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gongahkia/hot-cross-buns/internal/extension"
+	"github.com/gongahkia/hot-cross-buns/internal/extensionaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
@@ -151,4 +152,111 @@ func TestChatExtensionSetupRejectsUnsafeRequests(t *testing.T) {
 			t.Fatalf("accepted %v: %+v", value, prepared)
 		}
 	}
+}
+
+func TestChatExtensionUpdateShowsADiffKeepsThePreviousVersionAndResetsGrants(t *testing.T) {
+	data, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOT_CROSS_BUNS_DATA_DIR", data)
+	c := appControllerForTest(t)
+	define := func(action, body string) workrun.AppChange {
+		return extensionChange(t, map[string]any{"action": action, "id": "greeter", "name": "Greeter", "tools": []map[string]any{{
+			"name": "greet", "description": "Greet.", "language": "python",
+			"source": "import json, sys\njson.load(sys.stdin)\n" + body + "\nprint(json.dumps({\"content\": text}))\n",
+		}}})
+	}
+	apply := func(change workrun.AppChange) ExtensionSetupReview {
+		t.Helper()
+		prepared, err := c.Prepare(context.Background(), change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := prepared.Apply(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		return prepared.Preview.(ExtensionSetupReview)
+	}
+	if _, err := c.Prepare(context.Background(), define("update", "text = 'hi'")); err == nil || !strings.Contains(err.Error(), "use create") {
+		t.Fatal("updated an extension that is not installed", err)
+	}
+	first := apply(define("create", "text = 'hi'"))
+	if _, err := c.Prepare(context.Background(), define("create", "text = 'hello'")); err == nil || !strings.Contains(err.Error(), "use update") {
+		t.Fatal("create silently replaced an installed extension", err)
+	}
+	grants, err := extensionaccess.Open(c.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := "extension_greeter_greet"
+	if err := grants.Grant(extensionaccess.Scope{Extension: "greeter", Hash: first.Hash, Tool: tool}); err != nil {
+		t.Fatal(err)
+	}
+	inspected, _ := json.Marshal(must(c.inspectExtensions()))
+	if !strings.Contains(string(inspected), `"always_allowed":["`+tool+`"]`) || !strings.Contains(string(inspected), "text = 'hi'") {
+		t.Fatalf("inspection hides grants or code: %s", inspected)
+	}
+
+	update := apply(define("update", "text = 'hello'"))
+	if update.Action != "update" || update.FromHash != first.Hash || update.Hash == first.Hash {
+		t.Fatalf("%+v", update)
+	}
+	var changed, unchanged int
+	for _, file := range update.Files {
+		switch file.Change {
+		case "changed":
+			changed++
+			if !strings.Contains(file.Diff, "-text = 'hi'\n+text = 'hello'\n") {
+				t.Fatalf("diff=%q", file.Diff)
+			}
+		case "unchanged":
+			unchanged++
+		}
+	}
+	if changed != 1 || unchanged != 1 {
+		t.Fatalf("files=%+v", update.Files)
+	}
+	if policy, _ := grants.Get(); len(policy.Grants) != 0 {
+		t.Fatal("an update kept the old version's grant")
+	}
+	if _, err := c.Prepare(context.Background(), define("update", "text = 'hello'")); err == nil {
+		t.Fatal("accepted an update with no change")
+	}
+
+	rollback := apply(extensionChange(t, map[string]any{"action": "rollback", "id": "greeter"}))
+	if rollback.Hash != first.Hash || rollback.FromHash != update.Hash {
+		t.Fatalf("%+v", rollback)
+	}
+	store, _ := extension.DefaultStore()
+	if installed, _ := store.List(); len(installed) != 1 || installed[0].Hash != first.Hash {
+		t.Fatal("rollback did not restore the first version")
+	}
+	if err := grants.Grant(extensionaccess.Scope{Extension: "greeter", Hash: first.Hash, Tool: tool}); err != nil {
+		t.Fatal(err)
+	}
+	apply(extensionChange(t, map[string]any{"action": "disable", "id": "greeter"}))
+	if policy, _ := grants.Get(); len(policy.Grants) != 0 {
+		t.Fatal("disable kept always-allowed tools")
+	}
+}
+
+func TestLineDiffShowsChangesWithContext(t *testing.T) {
+	before := "a\nb\nc\nd\ne\nf\ng\nh\ni\n"
+	after := "a\nb\nc\nd\nE\nf\ng\nh\ni\nj\n"
+	got := lineDiff(before, after)
+	want := "@@\n b\n c\n d\n-e\n+E\n f\n g\n h\n i\n+j\n"
+	if got != want {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if lineDiff("", "x\n") != "+x\n" || lineDiff("x\n", "") != "-x\n" {
+		t.Fatal("added or removed file")
+	}
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return value
 }

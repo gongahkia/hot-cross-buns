@@ -19,19 +19,21 @@ func (t countingTool) Execute(context.Context, json.RawMessage) (agent.ToolResul
 	return agent.ToolResult{Content: "ran"}, nil
 }
 
-func TestExtensionToolsRunOnlyAfterPerCallReviewInForegroundChat(t *testing.T) {
+func TestExtensionToolsNeedAReviewOrAnExactSavedGrant(t *testing.T) {
 	calls := 0
+	hash := "sha256:v1"
 	factory := func(workspace.Root) []ExtensionTool {
-		return []ExtensionTool{{Extension: "demo", Tool: countingTool{&calls}}}
+		return []ExtensionTool{{Extension: "demo", Hash: hash, Tool: countingTool{&calls}}}
 	}
-	if tools := extensionTools(Request{ExtensionTools: factory}, workspace.Root{}); len(tools) != 0 {
-		t.Fatal("background runs exposed extension tools")
+	state := t.TempDir()
+	if tools := extensionTools(Request{StateDir: state, ExtensionTools: factory}, workspace.Root{}); len(tools) != 0 {
+		t.Fatal("a background run offered an extension tool the user never always allowed")
 	}
-	var reviewed []any
-	approve := false
-	request := Request{ForegroundApp: true, ExtensionTools: factory, ApproveAppChange: func(_ context.Context, preview any) (bool, error) {
-		reviewed = append(reviewed, preview)
-		return approve, nil
+	var reviewed []ExtensionReview
+	choice := "deny"
+	request := Request{StateDir: state, ForegroundApp: true, ExtensionTools: factory, ApproveExtensionCall: func(_ context.Context, review ExtensionReview) (string, error) {
+		reviewed = append(reviewed, review)
+		return choice, nil
 	}}
 	tools := extensionTools(request, workspace.Root{})
 	if len(tools) != 1 || tools[0].Definition().Name != "extension_demo_echo" {
@@ -41,23 +43,43 @@ func TestExtensionToolsRunOnlyAfterPerCallReviewInForegroundChat(t *testing.T) {
 	if err != nil || calls != 0 || result.Content == "ran" {
 		t.Fatalf("declined call ran: %+v %v calls=%d", result, err, calls)
 	}
-	approve = true
+	choice = "once"
 	if result, err = tools[0].Execute(context.Background(), json.RawMessage(`{"x":2}`)); err != nil || calls != 1 || result.Content != "ran" {
 		t.Fatalf("approved call: %+v %v calls=%d", result, err, calls)
 	}
-	review, ok := reviewed[1].(ExtensionReview)
-	if len(reviewed) != 2 || !ok || review.Kind != "extension_call" || review.Extension != "demo" || string(review.Arguments) != `{"x":2}` {
+	if len(reviewed) != 2 || reviewed[1].Kind != "extension_call" || reviewed[1].Hash != hash || string(reviewed[1].Arguments) != `{"x":2}` {
 		t.Fatalf("review=%+v", reviewed)
 	}
-	if _, err := extensionTools(Request{ForegroundApp: true, ExtensionTools: factory}, workspace.Root{})[0].Execute(context.Background(), json.RawMessage(`{}`)); err == nil || calls != 1 {
-		t.Fatal("ran without a review channel")
+	if tools := extensionTools(Request{StateDir: state, ExtensionTools: factory}, workspace.Root{}); len(tools) != 0 {
+		t.Fatal("allow once was saved")
+	}
+	choice = "always"
+	if _, err := tools[0].Execute(context.Background(), json.RawMessage(`{}`)); err != nil || calls != 2 {
+		t.Fatal(err)
+	}
+	if _, err := tools[0].Execute(context.Background(), json.RawMessage(`{}`)); err != nil || calls != 3 || len(reviewed) != 3 {
+		t.Fatal("an always-allowed tool asked again", len(reviewed))
+	}
+	background := extensionTools(Request{StateDir: state, ExtensionTools: factory}, workspace.Root{})
+	if len(background) != 1 {
+		t.Fatal("a scheduled run did not get the always-allowed tool")
+	}
+	if _, err := background[0].Execute(context.Background(), json.RawMessage(`{}`)); err != nil || calls != 4 {
+		t.Fatal(err)
+	}
+	hash = "sha256:v2"
+	if tools := extensionTools(Request{StateDir: state, ExtensionTools: factory}, workspace.Root{}); len(tools) != 0 {
+		t.Fatal("a changed extension kept its grant")
+	}
+	if _, err := extensionTools(Request{StateDir: state, ForegroundApp: true, ExtensionTools: factory, ApproveExtensionCall: func(context.Context, ExtensionReview) (string, error) { return "sometimes", nil }}, workspace.Root{})[0].Execute(context.Background(), json.RawMessage(`{}`)); err == nil || calls != 4 {
+		t.Fatal("accepted an unknown choice")
 	}
 }
 
 func TestEnabledExtensionToolsStartListed(t *testing.T) {
 	calls := 0
-	request := Request{ForegroundApp: true, ExtensionTools: func(workspace.Root) []ExtensionTool {
-		return []ExtensionTool{{Extension: "demo", Tool: countingTool{&calls}}}
+	request := Request{StateDir: t.TempDir(), ForegroundApp: true, ApproveExtensionCall: func(context.Context, ExtensionReview) (string, error) { return "once", nil }, ExtensionTools: func(workspace.Root) []ExtensionTool {
+		return []ExtensionTool{{Extension: "demo", Hash: "sha256:x", Tool: countingTool{&calls}}}
 	}}
 	surface := extensionTools(request, workspace.Root{})
 	surface[0] = withActivityIcon(surface[0], false)

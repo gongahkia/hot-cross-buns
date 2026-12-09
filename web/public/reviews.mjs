@@ -162,7 +162,7 @@ export function inlineApproval({ choose, correct }) {
       details.append(raw);
     }
 
-    const scoped = review.permission || review.scheduling || review.mcp;
+    const scoped = review.permission || review.scheduling || review.mcp || review.extension;
     const decide = (approved, choice) => () => choose(review, owner, approved, choice);
     if (!scoped && review.canCorrect) actions.append(actionButton('Request correction', 'pencil', () => correct(review, owner)));
     actions.append(actionButton('Decline', 'x', decide(false)),
@@ -176,6 +176,8 @@ export function inlineApproval({ choose, correct }) {
       actions.append(actionButton('Always allow scheduling', 'calendar-days', decide(true, 'always')));
     } else if (review.mcp) {
       actions.append(actionButton('Always allow this MCP', 'shield-check', decide(true, 'always')));
+    } else if (review.extension) {
+      actions.append(actionButton('Always allow this tool', 'shield-check', decide(true, 'always'), false, 'Run this tool of this exact extension version without asking, including in scheduled tasks. A changed extension asks again.'));
     }
     expand(!scope.textContent);
   }

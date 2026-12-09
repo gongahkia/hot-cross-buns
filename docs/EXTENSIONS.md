@@ -156,14 +156,16 @@ subject to Hot Cross Buns's final diff, verifier, and explicit patch handoff rev
 Hot Cross Buns rejects symlinks and non-regular files in every extension bundle, and
 rehashes a bundle before reading its guidance or launching its sidecar.
 
-## Chat-created extensions (prototype)
+## Chat-created extensions
 
 Hot Cross Buns can write its own extensions from a normal chat, in the spirit of
 a self-extending harness. Asking, for example, "make yourself an extension
 called word-tools with a python tool word_count" leads the chat model to call
 `hot_cross_buns_app_update` with `setting: "extension_setup"`
-(`action: create|enable|disable|remove`). `hot_cross_buns_app_inspect` with
-topic `extensions` lists what is installed.
+(`action: create|update|rollback|enable|disable|remove`).
+`hot_cross_buns_app_inspect` with topic `extensions` lists what is installed:
+each extension's tools, which tools are always allowed, the previous version's
+hash if one is kept, and the current files so the model can edit them.
 
 Creation follows the existing extension lifecycle. Nothing is installed until
 the user approves:
@@ -175,35 +177,63 @@ the user approves:
    file verbatim and the bundle SHA-256.
 3. If the user declines, the prepared copy is discarded. If they approve,
    `CommitPrepared` installs exactly the reviewed bytes, and the extension is
-   enabled in the profile settings. If an extension with that id is already
-   installed, the request needs `replace: true`.
+   enabled in the profile settings. `create` refuses an id that is already
+   installed and points the model to `update`.
 4. `enable`, `disable` and `remove` each go through the same review card.
 
 The request value is capped at 16 KiB, the existing app-update limit. Ids must
 match `^[a-z0-9][a-z0-9-]{0,47}$`.
 
-### Using an installed extension in chat
+### Changing and rolling back
 
-In foreground chat, the guidance of each enabled global extension is appended
-to the system prompt. That guidance is labelled as user-reviewed and cannot
-widen permissions. Each tool is exposed as `extension_<id>_<tool>`. The first
-eight are listed up front, not deferred behind `discover_tools`, so the model
-can see them.
+`update` takes the complete new definition of an installed extension. The
+review card shows a line diff for each changed or removed file, the full text
+of added files, and the names of unchanged files, plus the old and new bundle
+hashes. An update with no change is refused.
 
-Before every call, the user sees an inline "Run extension tool" card with the
-exact arguments. If they decline, the model gets a refusal as the tool result.
-If there is no review channel (for example in a background run), the call
-fails. The sidecar uses the protocol above under `sandbox.DefaultPolicy()`:
-no network, and no writes to the user's files. Only stdout is parsed as the
-JSON response. Stderr (for example macOS `xcrun` shim warnings) is kept
-separately and appears only in failure messages.
+When a replacement is committed, the store moves the installed bundle to
+`<store>/.previous/<id>` instead of deleting it. Only the most recent previous
+version is kept. Dot-prefixed entries are never listed or loaded.
+
+`rollback` shows the diff back to that previous version. Applying it swaps the
+two bundles, so rolling back again restores the newer one. The previous
+bundle must still match the hash shown in the review. `remove` deletes the
+previous version too.
+
+### Using an installed extension
+
+The guidance of each enabled global extension is appended to the system
+prompt. That guidance is labelled as user-reviewed and cannot widen
+permissions. Each tool is exposed as `extension_<id>_<tool>`. Up to sixteen
+are listed up front, not deferred behind `discover_tools`; the rest are found
+on demand.
+
+A tool runs only when the user has allowed that exact tool of the installed
+bundle:
+
+- In foreground chat, the user sees an inline "Run extension tool" card with
+  the exact arguments. The choices are Decline, Allow once and **Always allow
+  this tool**. If they decline, the model gets a refusal as the tool result.
+- Always allow saves a grant in
+  `<state>/hot-cross-buns/extension-permissions/permissions.json`. A grant
+  names the extension id, the bundle SHA-256 and the tool. Any change to the
+  extension's files changes the hash, so the tool asks again. `update`,
+  `rollback`, `disable` and `remove` drop the extension's grants.
+- Scheduled tasks and other background runs are offered only always-allowed
+  tools. A tool that needs review is not offered there.
+
+The sidecar uses the protocol above under `sandbox.DefaultPolicy()`: no
+network, and no writes to the user's files. Only stdout is parsed as the JSON
+response. Stderr (for example macOS `xcrun` shim warnings) is kept separately
+and appears only in failure messages.
 
 ### Known limits
 
-- Foreground chat only. Scheduled and background runs do not load
-  chat-created tools yet.
 - The onboarding conversation (`desktop.introduction` not finished) is a
   separate path and does not see extension tools.
+- Grants can be inspected and dropped from chat (`disable`) but not yet from a
+  Settings page.
+- Tools cannot use the network or keep their own data between calls.
 - The sandbox resolves real paths. Tests that place the data directory under a
   symlinked temp path (macOS `/var` → `/private/var`) must use
   `filepath.EvalSymlinks` first. The default `~/.local/share` location is not

@@ -414,3 +414,50 @@ func writeExtensionAt(t *testing.T, directory, manifest string, files map[string
 		}
 	}
 }
+
+func TestReplacementKeepsOnePreviousVersionAndRollbackSwaps(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := func(description string) Installed {
+		source := writeExtension(t, `{"version":1,"id":"versioned","name":"Versioned","description":"`+description+`"}`, nil)
+		prepared, err := store.PrepareSource(context.Background(), source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		installed, err := store.CommitPrepared(prepared.Token, prepared.Hash, prepared.AlreadyInstalled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return installed
+	}
+	first := install("one")
+	if _, ok, err := store.Previous("versioned"); ok || err != nil {
+		t.Fatal("a first install has no previous version", err)
+	}
+	second := install("two")
+	previous, ok, err := store.Previous("versioned")
+	if err != nil || !ok || previous.Hash != first.Hash {
+		t.Fatal("replacement did not keep the previous bundle", err)
+	}
+	if listed, err := store.List(); err != nil || len(listed) != 1 || listed[0].Hash != second.Hash {
+		t.Fatal("previous version was listed as installed", listed, err)
+	}
+	if _, err := store.Rollback("versioned", second.Hash); err == nil {
+		t.Fatal("rolled back to an unreviewed hash")
+	}
+	restored, err := store.Rollback("versioned", first.Hash)
+	if err != nil || restored.Hash != first.Hash {
+		t.Fatal(err)
+	}
+	if previous, _, _ := store.Previous("versioned"); previous.Hash != second.Hash {
+		t.Fatal("rollback is not reversible")
+	}
+	if err := store.Remove("versioned"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := store.Previous("versioned"); ok {
+		t.Fatal("remove left the previous version behind")
+	}
+}

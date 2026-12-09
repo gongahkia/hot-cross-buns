@@ -705,6 +705,7 @@ func (r Resolver) LoadInstalled() (Set, error) {
 // OwnedTool pairs a sidecar tool with the extension that declares it.
 type OwnedTool struct {
 	Extension string
+	Hash      string
 	Tool      agent.Tool
 }
 
@@ -713,7 +714,7 @@ func (s Set) OwnedTools(root workspace.Root, policy ToolPolicy) []OwnedTool {
 	var result []OwnedTool
 	for _, installed := range s.extensions {
 		for _, specification := range installed.Manifest.Tools {
-			result = append(result, OwnedTool{Extension: installed.Manifest.ID, Tool: SidecarTool{installed: installed, specification: specification, root: root, policy: policy}})
+			result = append(result, OwnedTool{Extension: installed.Manifest.ID, Hash: installed.Hash, Tool: SidecarTool{installed: installed, specification: specification, root: root, policy: policy}})
 		}
 	}
 	return result

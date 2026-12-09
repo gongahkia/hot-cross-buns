@@ -19,6 +19,7 @@ import (
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
 	"github.com/gongahkia/hot-cross-buns/internal/artifact"
 	"github.com/gongahkia/hot-cross-buns/internal/cliagent"
+	"github.com/gongahkia/hot-cross-buns/internal/extensionaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/fileaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/mcpaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/orchestrator"
@@ -320,7 +321,7 @@ func (o *Operation) respond(id int, digest string, approved bool, choices ...str
 		return errors.New("pending interaction preview changed")
 	}
 	if len(choices) > 0 {
-		valid := pending.interaction.Kind == "file_access" && fileaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "schedule_change" && scheduleaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "mcp_call" && mcpaccess.ValidChoice(choices[0])
+		valid := pending.interaction.Kind == "file_access" && fileaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "schedule_change" && scheduleaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "mcp_call" && mcpaccess.ValidChoice(choices[0]) || pending.interaction.Kind == "extension_call" && extensionaccess.ValidChoice(choices[0])
 		if pending.choice == nil || !valid || len(choices) != 1 || !approved {
 			return errors.New("invalid permission choice for this review")
 		}
@@ -495,6 +496,17 @@ func (s Service) start(ctx context.Context, request Request, execute func(contex
 	request.ApproveMCPCall = func(ctx context.Context, review mcpaccess.Review) (string, error) {
 		choice := "once"
 		approved, err := ask(ctx, "mcp_call", review, &choice)
+		if err != nil {
+			return "", err
+		}
+		if !approved {
+			return "deny", nil
+		}
+		return choice, nil
+	}
+	request.ApproveExtensionCall = func(ctx context.Context, review ExtensionReview) (string, error) {
+		choice := "once"
+		approved, err := ask(ctx, "extension_call", review, &choice)
 		if err != nil {
 			return "", err
 		}

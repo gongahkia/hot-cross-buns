@@ -295,6 +295,7 @@ func (e Executor) Execute(ctx context.Context, request Request) (finalOutcome Ou
 	request.ApproveAction = telemetry.Observe(trace, "approval", request.ApproveAction)
 	request.ApproveFilesystem = telemetry.Observe(trace, "approval", request.ApproveFilesystem)
 	request.ApproveMCPCall = telemetry.Observe(trace, "approval", request.ApproveMCPCall)
+	request.ApproveExtensionCall = telemetry.Observe(trace, "approval", request.ApproveExtensionCall)
 	request.ApproveAppChange = telemetry.Observe(trace, "approval", request.ApproveAppChange)
 	request.ApproveScheduleChange = telemetry.Observe(trace, "approval", request.ApproveScheduleChange)
 	request.ApproveCodeCommand = telemetry.Observe(trace, "approval", request.ApproveCodeCommand)

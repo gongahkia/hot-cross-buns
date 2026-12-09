@@ -336,7 +336,7 @@ func (s Store) CommitPrepared(token, expectedHash string, replace bool) (Install
 		return Installed{}, fmt.Errorf("inspect installed extension: %w", err)
 	}
 	if replace {
-		if err := os.RemoveAll(target); err != nil {
+		if err := s.keepPrevious(candidate.Manifest.ID); err != nil {
 			return Installed{}, fmt.Errorf("replace extension %q: %w", candidate.Manifest.ID, err)
 		}
 	}
@@ -422,7 +422,98 @@ func (s Store) Remove(id string) error {
 	if err := os.RemoveAll(target); err != nil {
 		return fmt.Errorf("remove extension %q: %w", id, err)
 	}
+	if err := os.RemoveAll(s.previousPath(id)); err != nil {
+		return fmt.Errorf("remove previous version of extension %q: %w", id, err)
+	}
 	return nil
+}
+
+// previousPath holds the one bundle a replacement displaced. Dot-prefixed
+// entries are never listed or loaded as installed extensions.
+func (s Store) previousPath(id string) string {
+	return filepath.Join(s.path, ".previous", id)
+}
+
+// keepPrevious moves the installed bundle aside so a replacement can be
+// rolled back. Only the most recent previous version is kept.
+func (s Store) keepPrevious(id string) error {
+	target := filepath.Join(s.path, id)
+	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	previous := s.previousPath(id)
+	if err := os.MkdirAll(filepath.Dir(previous), 0o700); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(previous); err != nil {
+		return err
+	}
+	return os.Rename(target, previous)
+}
+
+// Previous returns the bundle the last replacement displaced, if any.
+func (s Store) Previous(id string) (Installed, bool, error) {
+	if !extensionIDPattern.MatchString(id) {
+		return Installed{}, false, fmt.Errorf("invalid extension ID %q", id)
+	}
+	previous := s.previousPath(id)
+	info, err := os.Lstat(previous)
+	if errors.Is(err, os.ErrNotExist) {
+		return Installed{}, false, nil
+	}
+	if err != nil {
+		return Installed{}, false, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return Installed{}, false, fmt.Errorf("previous version of extension %q is not a real directory", id)
+	}
+	installed, err := load(previous, false)
+	if err != nil {
+		return Installed{}, false, err
+	}
+	if installed.Manifest.ID != id {
+		return Installed{}, false, fmt.Errorf("previous version of extension %q declares id %q", id, installed.Manifest.ID)
+	}
+	return installed, true, nil
+}
+
+// Rollback swaps the installed bundle with its previous version. The swap is
+// itself reversible: rolling back again restores the newer bundle. The
+// previous bundle must still match the hash the user reviewed.
+func (s Store) Rollback(id, expectedHash string) (Installed, error) {
+	previous, ok, err := s.Previous(id)
+	if err != nil {
+		return Installed{}, err
+	}
+	if !ok {
+		return Installed{}, fmt.Errorf("extension %q has no previous version", id)
+	}
+	if previous.Hash != strings.TrimSpace(expectedHash) {
+		return Installed{}, errors.New("previous extension version no longer matches the reviewed bundle hash")
+	}
+	target := filepath.Join(s.path, id)
+	swap := filepath.Join(s.path, ".previous", "."+id+"-swap")
+	if err := os.RemoveAll(swap); err != nil {
+		return Installed{}, err
+	}
+	if err := os.Rename(s.previousPath(id), swap); err != nil {
+		return Installed{}, err
+	}
+	if err := s.keepPrevious(id); err != nil {
+		_ = os.Rename(swap, s.previousPath(id))
+		return Installed{}, err
+	}
+	if err := os.Rename(swap, target); err != nil {
+		return Installed{}, err
+	}
+	restored, err := load(target, false)
+	if err != nil {
+		return Installed{}, err
+	}
+	if restored.Hash != previous.Hash {
+		return Installed{}, errors.New("restored extension does not match the reviewed bundle hash")
+	}
+	return restored, nil
 }
 
 func load(root string, project bool) (Installed, error) {

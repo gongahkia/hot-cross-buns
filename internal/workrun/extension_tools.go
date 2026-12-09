@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/extensionaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
 )
 
@@ -13,56 +14,95 @@ import (
 type ExtensionReview struct {
 	Kind      string          `json:"kind"`
 	Extension string          `json:"extension"`
+	Hash      string          `json:"bundle_sha256,omitempty"`
 	Tool      string          `json:"tool"`
 	Arguments json.RawMessage `json:"arguments"`
 	Effect    string          `json:"effect"`
 }
 
-// reviewedExtensionTool asks the foreground user before every call of a
-// user-installed extension tool. The sidecar itself runs sandboxed.
+// reviewedExtensionTool runs a user-installed extension tool only when the
+// user allowed this exact tool of this exact bundle: once, in a foreground
+// review, or always, through a saved grant. The sidecar itself runs sandboxed.
 type reviewedExtensionTool struct {
-	inner     agent.Tool
-	extension string
-	request   Request
+	inner   agent.Tool
+	scope   extensionaccess.Scope
+	request Request
 }
 
 func (t reviewedExtensionTool) Definition() agent.ToolDefinition { return t.inner.Definition() }
 
 func (t reviewedExtensionTool) Execute(ctx context.Context, arguments json.RawMessage) (agent.ToolResult, error) {
-	if t.request.ApproveAppChange == nil {
-		return agent.ToolResult{}, errors.New("extension tools need review in the foreground Hot Cross Buns app")
-	}
 	if !json.Valid(arguments) {
 		return agent.ToolResult{}, errors.New("extension tool arguments must be valid JSON")
 	}
-	approved, err := t.request.ApproveAppChange(ctx, ExtensionReview{
-		Kind: "extension_call", Extension: t.extension, Tool: t.inner.Definition().Name, Arguments: arguments,
-		Effect: "Run this installed extension tool once, sandboxed without network access and without write access to your files.",
+	store, err := extensionaccess.Open(t.request.StateDir)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	policy, err := store.Get()
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	if policy.Allows(t.scope) {
+		return t.inner.Execute(ctx, arguments)
+	}
+	if t.request.ApproveExtensionCall == nil || !t.request.ForegroundApp {
+		return agent.ToolResult{}, errors.New("this extension tool needs review in the foreground Hot Cross Buns app; the user can always allow it there")
+	}
+	choice, err := t.request.ApproveExtensionCall(ctx, ExtensionReview{
+		Kind: "extension_call", Extension: t.scope.Extension, Hash: t.scope.Hash, Tool: t.scope.Tool, Arguments: arguments,
+		Effect: "Run this installed extension tool, sandboxed without network access and without write access to your files.",
 	})
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	if !approved {
+	switch choice {
+	case "deny":
 		return agent.ToolResult{Content: "The user declined this extension tool call. Do not retry it without a fresh request."}, nil
+	case "always":
+		if err := store.Grant(t.scope); err != nil {
+			return agent.ToolResult{}, err
+		}
+	case "once":
+	default:
+		return agent.ToolResult{}, errors.New("invalid extension permission choice")
 	}
 	return t.inner.Execute(ctx, arguments)
 }
 
-// extensionTools exposes enabled extensions in foreground chat only, each
-// behind a per-call review.
+// extensionTools exposes enabled extension tools. Foreground chat offers
+// every tool behind a review; other runs, such as scheduled Work, offer only
+// tools the user always allowed for the installed bundle.
 func extensionTools(request Request, root workspace.Root) []agent.Tool {
-	if !request.ForegroundApp || request.ExtensionTools == nil {
+	if request.ExtensionTools == nil || request.StateDir == "" {
 		return nil
+	}
+	foreground := request.ForegroundApp && request.ApproveExtensionCall != nil
+	var policy extensionaccess.Policy
+	if !foreground {
+		store, err := extensionaccess.Open(request.StateDir)
+		if err != nil {
+			return nil
+		}
+		if policy, err = store.Get(); err != nil {
+			return nil
+		}
 	}
 	var result []agent.Tool
 	for _, tool := range request.ExtensionTools(root) {
-		result = append(result, reviewedExtensionTool{inner: tool.Tool, extension: tool.Extension, request: request})
+		scope := extensionaccess.Scope{Extension: tool.Extension, Hash: tool.Hash, Tool: tool.Tool.Definition().Name}
+		if !foreground && !policy.Allows(scope) {
+			continue
+		}
+		result = append(result, reviewedExtensionTool{inner: tool.Tool, scope: scope, request: request})
 	}
 	return result
 }
 
-// ExtensionTool is one sidecar tool with the extension that declares it.
+// ExtensionTool is one sidecar tool with the exact extension bundle that
+// declares it.
 type ExtensionTool struct {
 	Extension string
+	Hash      string
 	Tool      agent.Tool
 }

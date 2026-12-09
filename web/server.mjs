@@ -139,7 +139,7 @@ function reviewFor(state, context) {
   // Go binds this message index to its pending interaction. Some typed reviews
   // replace the generic request-ID field with their own fields.
   if (!action?.token || message?.result?.kind !== "approval") return null;
-  return { id: digest([context, action, message]), result: message.result, permission: action.kind === "file_access", scheduling: action.kind === "schedule_change", mcp: action.kind === "mcp_call", canCorrect: state.can_correct_action === true };
+  return { id: digest([context, action, message]), result: message.result, permission: action.kind === "file_access", scheduling: action.kind === "schedule_change", mcp: action.kind === "mcp_call", extension: action.kind === "extension_call", canCorrect: state.can_correct_action === true };
 }
 
 function projection(host, corrections) {

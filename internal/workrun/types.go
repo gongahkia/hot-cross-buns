@@ -109,8 +109,11 @@ type Request struct {
 	ApproveMCPCall           func(context.Context, mcpaccess.Review) (string, error)
 	ApproveAppChange         func(context.Context, any) (bool, error)
 	// ExtensionTools returns the user's enabled extension tools for the run's
-	// source root. Foreground chat wraps each call in a review.
-	ExtensionTools        func(workspace.Root) []ExtensionTool
+	// source root. Each call needs a review or a saved grant.
+	ExtensionTools func(workspace.Root) []ExtensionTool
+	// ApproveExtensionCall reviews one extension tool call: "once", "always"
+	// (saved for this tool of this exact bundle) or "deny".
+	ApproveExtensionCall  func(context.Context, ExtensionReview) (string, error)
 	ApproveScheduleChange func(context.Context, scheduleaccess.Review) (string, error)
 	OnAppChange           func(AppChange)
 	AfterAppRun           func(AppChange, AppMutation)

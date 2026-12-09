@@ -383,7 +383,7 @@ func initialWorkTools(surface []agent.Tool, compact bool) []string {
 		if decorated, ok := tool.(activityIconTool); ok {
 			tool = decorated.Tool
 		}
-		if _, extension := tool.(reviewedExtensionTool); extension && !compact && extensions < 8 {
+		if _, extension := tool.(reviewedExtensionTool); extension && !compact && extensions < 16 {
 			names = append(names, name)
 			extensions++
 		}

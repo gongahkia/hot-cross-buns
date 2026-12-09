@@ -12,6 +12,7 @@ import (
 
 	"github.com/gongahkia/hot-cross-buns/internal/config"
 	"github.com/gongahkia/hot-cross-buns/internal/extension"
+	"github.com/gongahkia/hot-cross-buns/internal/extensionaccess"
 	"github.com/gongahkia/hot-cross-buns/internal/sandbox"
 	"github.com/gongahkia/hot-cross-buns/internal/workrun"
 	"github.com/gongahkia/hot-cross-buns/internal/workspace"
@@ -49,6 +50,7 @@ type ExtensionSetupReview struct {
 	Description string              `json:"description,omitempty"`
 	Hash        string              `json:"bundle_sha256,omitempty"`
 	Replaces    bool                `json:"replaces_installed,omitempty"`
+	FromHash    string              `json:"from_bundle_sha256,omitempty"`
 	Tools       []string            `json:"tools,omitempty"`
 	Files       []ExtensionFileView `json:"files,omitempty"`
 	Effect      string              `json:"effect"`
@@ -56,7 +58,10 @@ type ExtensionSetupReview struct {
 
 type ExtensionFileView struct {
 	Path    string `json:"path"`
-	Content string `json:"content"`
+	Content string `json:"content,omitempty"`
+	// Change and Diff are set when a review replaces an installed version.
+	Change string `json:"change,omitempty"`
+	Diff   string `json:"diff,omitempty"`
 }
 
 var chatExtensionInterpreters = map[string]struct{ shebang, suffix string }{
@@ -85,15 +90,30 @@ func (c hotCrossBunsAppController) inspectExtensions() (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	grants, err := c.extensionGrants()
+	if err != nil {
+		return nil, err
+	}
 	items := []map[string]any{}
 	for _, item := range installed {
-		tools := []string{}
+		tools, allowed := []string{}, []string{}
 		for _, tool := range item.Manifest.Tools {
-			tools = append(tools, "extension_"+item.Manifest.ID+"_"+tool.Name)
+			name := "extension_" + item.Manifest.ID + "_" + tool.Name
+			tools = append(tools, name)
+			if grants.Allows(extensionaccess.Scope{Extension: item.Manifest.ID, Hash: item.Hash, Tool: name}) {
+				allowed = append(allowed, name)
+			}
 		}
-		items = append(items, map[string]any{"id": item.Manifest.ID, "name": item.Manifest.Name, "description": item.Manifest.Description, "enabled": enabled[item.Manifest.ID], "tools": tools, "bundle_sha256": item.Hash})
+		entry := map[string]any{"id": item.Manifest.ID, "name": item.Manifest.Name, "description": item.Manifest.Description, "enabled": enabled[item.Manifest.ID], "tools": tools, "always_allowed": allowed, "bundle_sha256": item.Hash}
+		if previous, ok, err := store.Previous(item.Manifest.ID); err == nil && ok {
+			entry["previous_bundle_sha256"] = previous.Hash
+		}
+		if files, err := extensionFiles(item.Root); err == nil {
+			entry["files"] = files
+		}
+		items = append(items, entry)
 	}
-	return map[string]any{"extensions": items, "note": "Enabled extensions add their instructions to chat and expose their tools in foreground chat. Every extension tool call asks for review and runs sandboxed without network or file writes."}, nil
+	return map[string]any{"extensions": items, "note": "Enabled extensions add their instructions to chat and offer their tools. A tool call asks for review unless the user always allowed that tool of the installed version; scheduled tasks use only always-allowed tools. Tools run sandboxed without network or file writes. To change an extension, send update with its complete new definition; files shows the current code."}, nil
 }
 
 func (c hotCrossBunsAppController) prepareExtensionSetup(ctx context.Context, change workrun.AppChange) (workrun.AppMutation, error) {
@@ -109,15 +129,20 @@ func (c hotCrossBunsAppController) prepareExtensionSetup(ctx context.Context, ch
 		return workrun.AppMutation{}, err
 	}
 	switch value.Action {
-	case "create":
+	case "create", "update":
 		return c.prepareExtensionCreate(ctx, store, value)
+	case "rollback":
+		if value.Name != "" || value.Description != "" || value.Instructions != "" || len(value.Tools) != 0 || value.Replace {
+			return workrun.AppMutation{}, errors.New("rollback takes only an extension id")
+		}
+		return c.prepareExtensionRollback(store, value.ID)
 	case "enable", "disable", "remove":
 		if value.Name != "" || value.Description != "" || value.Instructions != "" || len(value.Tools) != 0 || value.Replace {
 			return workrun.AppMutation{}, fmt.Errorf("%s takes only an extension id", value.Action)
 		}
 		return c.prepareExtensionState(store, value)
 	default:
-		return workrun.AppMutation{}, errors.New("extension_setup action must be create, enable, disable or remove")
+		return workrun.AppMutation{}, errors.New("extension_setup action must be create, update, rollback, enable, disable or remove")
 	}
 }
 
@@ -135,13 +160,18 @@ func (c hotCrossBunsAppController) prepareExtensionState(store extension.Store, 
 	}
 	effects := map[string]string{
 		"enable":  "Add this extension's instructions to future chats and offer its tools. Each tool call still asks for review.",
-		"disable": "Stop using this extension in future chats. Its files stay installed so it can be enabled again.",
-		"remove":  "Delete this extension's files and its setting. Recreating it needs a new code review.",
+		"disable": "Stop using this extension in future chats and scheduled tasks, and forget its always-allowed tools. Its files stay installed so it can be enabled again.",
+		"remove":  "Delete this extension's files, its previous version, its setting and its always-allowed tools. Recreating it needs a new code review.",
 	}
 	review := ExtensionSetupReview{Setting: "extension_setup", Action: value.Action, ID: value.ID, Effect: effects[value.Action]}
 	return workrun.AppMutation{Review: true, Summary: "Extension " + value.Action + "d: " + value.ID, Preview: review, Apply: func(ctx context.Context) (any, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if value.Action != "enable" {
+			if err := c.revokeExtensionGrants(value.ID); err != nil {
+				return nil, err
+			}
 		}
 		if value.Action == "remove" {
 			if err := store.Remove(value.ID); err != nil {
@@ -164,8 +194,12 @@ func (c hotCrossBunsAppController) prepareExtensionState(store extension.Store, 
 }
 
 func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, store extension.Store, value chatExtensionChange) (workrun.AppMutation, error) {
+	update := value.Action == "update"
+	if update {
+		value.Replace = true
+	}
 	if strings.TrimSpace(value.Name) == "" {
-		return workrun.AppMutation{}, errors.New("a new extension needs a name")
+		return workrun.AppMutation{}, errors.New("an extension needs a name")
 	}
 	if strings.TrimSpace(value.Instructions) == "" && len(value.Tools) == 0 {
 		return workrun.AppMutation{}, errors.New("a new extension needs instructions, tools or both")
@@ -248,13 +282,44 @@ func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, s
 	discard := func() { _ = store.DiscardPrepared(prepared.Token) }
 	if prepared.AlreadyInstalled && !value.Replace {
 		discard()
-		return workrun.AppMutation{}, fmt.Errorf("extension %q is already installed; ask the user before replacing it and set replace", value.ID)
+		return workrun.AppMutation{}, fmt.Errorf("extension %q is already installed; use update to change it", value.ID)
+	}
+	if update && !prepared.AlreadyInstalled {
+		discard()
+		return workrun.AppMutation{}, fmt.Errorf("extension %q is not installed; use create", value.ID)
+	}
+	if prepared.ID != value.ID {
+		discard()
+		return workrun.AppMutation{}, errors.New("prepared extension id does not match the request")
 	}
 	// Show the manifest first, then instructions and tools in written order.
 	files = append(files[len(files)-1:], files[:len(files)-1]...)
 	review := ExtensionSetupReview{Setting: "extension_setup", Action: "create", ID: prepared.ID, Name: prepared.Name, Description: prepared.Description, Hash: prepared.Hash, Replaces: prepared.AlreadyInstalled, Tools: toolNames, Files: files,
 		Effect: "Install these exact files and enable the extension for future chats. Its instructions join the assistant's guidance. Each tool call asks for review and runs sandboxed without network access or file writes."}
-	return workrun.AppMutation{Review: true, Summary: "Extension installed and enabled: " + prepared.ID, Preview: review, Discard: discard, Apply: func(ctx context.Context) (any, error) {
+	if prepared.AlreadyInstalled {
+		current, err := installedExtension(store, value.ID)
+		if err != nil {
+			discard()
+			return workrun.AppMutation{}, err
+		}
+		if current.Hash == prepared.Hash {
+			discard()
+			return workrun.AppMutation{}, fmt.Errorf("extension %q already has exactly these files", value.ID)
+		}
+		installedFiles, err := extensionFiles(current.Root)
+		if err != nil {
+			discard()
+			return workrun.AppMutation{}, err
+		}
+		review.Action, review.FromHash = "update", current.Hash
+		review.Files = extensionFileChanges(installedFiles, files)
+		review.Effect = "Replace the installed version with these exact files. The current version is kept so you can roll back. Tools you always allowed ask again, because their code changed. Tool calls run sandboxed without network access or file writes."
+	}
+	summary := "Extension installed and enabled: " + prepared.ID
+	if prepared.AlreadyInstalled {
+		summary = "Extension updated: " + prepared.ID
+	}
+	return workrun.AppMutation{Review: true, Summary: summary, Preview: review, Discard: discard, Apply: func(ctx context.Context) (any, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -268,13 +333,21 @@ func (c hotCrossBunsAppController) prepareExtensionCreate(ctx context.Context, s
 		}); err != nil {
 			return nil, err
 		}
+		if prepared.AlreadyInstalled {
+			// Grants name the old hash and can never match again; drop them.
+			if err := c.revokeExtensionGrants(installed.Manifest.ID); err != nil {
+				return nil, err
+			}
+			return map[string]any{"id": installed.Manifest.ID, "bundle_sha256": installed.Hash, "tools": toolNames, "note": "Updated. The previous version is kept for rollback. Changes apply from the next chat turn; each tool call asks for review again."}, nil
+		}
 		return map[string]any{"id": installed.Manifest.ID, "bundle_sha256": installed.Hash, "tools": toolNames, "note": "Installed and enabled. Its tools are available from the next chat turn; each call asks for review."}, nil
 	}}, nil
 }
 
-// chatExtensions loads the user's enabled extensions for one foreground chat
-// run: instructions for the system prompt and a tool factory for the run's
-// source root. A broken extension never blocks chat.
+// chatExtensions loads the user's enabled extensions for one Work run:
+// instructions for the system prompt and a tool factory for the run's source
+// root. Workrun offers a tool only behind a review or a saved grant. A broken
+// extension never blocks a run.
 func chatExtensions(settings config.Settings) (string, func(workspace.Root) []workrun.ExtensionTool) {
 	resolver, err := extension.DefaultResolver(settings)
 	if err != nil {
@@ -289,12 +362,238 @@ func chatExtensions(settings config.Settings) (string, func(workspace.Root) []wo
 		instructions = ""
 	}
 	return instructions, func(root workspace.Root) []workrun.ExtensionTool {
-		// Per-call review happens in workrun before the sidecar starts.
+		// Review or a saved grant is checked in workrun before the sidecar starts.
 		policy := extension.ToolPolicy{Sandbox: sandbox.DefaultPolicy(), Approve: func(context.Context, string, string) error { return nil }}
 		var result []workrun.ExtensionTool
 		for _, owned := range set.OwnedTools(root, policy) {
-			result = append(result, workrun.ExtensionTool{Extension: owned.Extension, Tool: owned.Tool})
+			result = append(result, workrun.ExtensionTool{Extension: owned.Extension, Hash: owned.Hash, Tool: owned.Tool})
 		}
 		return result
 	}
+}
+
+func (c hotCrossBunsAppController) prepareExtensionRollback(store extension.Store, id string) (workrun.AppMutation, error) {
+	current, err := installedExtension(store, id)
+	if err != nil {
+		return workrun.AppMutation{}, err
+	}
+	previous, ok, err := store.Previous(id)
+	if err != nil {
+		return workrun.AppMutation{}, err
+	}
+	if !ok {
+		return workrun.AppMutation{}, fmt.Errorf("extension %q has no previous version to roll back to", id)
+	}
+	from, err := extensionFiles(current.Root)
+	if err != nil {
+		return workrun.AppMutation{}, err
+	}
+	to, err := extensionFiles(previous.Root)
+	if err != nil {
+		return workrun.AppMutation{}, err
+	}
+	review := ExtensionSetupReview{Setting: "extension_setup", Action: "rollback", ID: id, Name: previous.Manifest.Name, Description: previous.Manifest.Description, Hash: previous.Hash, FromHash: current.Hash, Replaces: true, Files: extensionFileChanges(from, to),
+		Effect: "Restore the previous version of this extension. The current version is kept, so rolling back again undoes this. Tools you always allowed ask again."}
+	for _, tool := range previous.Manifest.Tools {
+		review.Tools = append(review.Tools, "extension_"+id+"_"+tool.Name)
+	}
+	return workrun.AppMutation{Review: true, Summary: "Extension rolled back: " + id, Preview: review, Apply: func(ctx context.Context) (any, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		restored, err := store.Rollback(id, previous.Hash)
+		if err != nil {
+			return nil, err
+		}
+		if err := c.revokeExtensionGrants(id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": id, "bundle_sha256": restored.Hash, "note": "Rolled back. Rolling back again restores the version you just replaced."}, nil
+	}}, nil
+}
+
+func installedExtension(store extension.Store, id string) (extension.Installed, error) {
+	installed, err := store.List()
+	if err != nil {
+		return extension.Installed{}, err
+	}
+	for _, item := range installed {
+		if item.Manifest.ID == id {
+			return item, nil
+		}
+	}
+	return extension.Installed{}, fmt.Errorf("extension %q is not installed; inspect extensions first", id)
+}
+
+func (c hotCrossBunsAppController) extensionGrants() (extensionaccess.Policy, error) {
+	store, err := extensionaccess.Open(c.stateDir)
+	if err != nil {
+		return extensionaccess.Policy{}, err
+	}
+	return store.Get()
+}
+
+func (c hotCrossBunsAppController) revokeExtensionGrants(id string) error {
+	store, err := extensionaccess.Open(c.stateDir)
+	if err != nil {
+		return err
+	}
+	return store.RevokeExtension(id)
+}
+
+const maxExtensionFileView = 64 * 1024
+
+// extensionFiles reads an installed bundle's text files for review and for
+// the assistant to edit. Bundles from chat are small; larger files are
+// summarized by size.
+func extensionFiles(root string) ([]ExtensionFileView, error) {
+	var files []ExtensionFileView
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if path != root && strings.HasPrefix(entry.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		view := ExtensionFileView{Path: filepath.ToSlash(relative)}
+		if info.Size() > maxExtensionFileView {
+			view.Content = fmt.Sprintf("(%d bytes; too large to show)", info.Size())
+		} else {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			view.Content = string(data)
+		}
+		files = append(files, view)
+		if len(files) > 64 {
+			return errors.New("extension has too many files to review")
+		}
+		return nil
+	})
+	return files, err
+}
+
+// extensionFileChanges lists every file of the new version with how it
+// differs from the installed one. Removed files are listed too.
+func extensionFileChanges(from, to []ExtensionFileView) []ExtensionFileView {
+	old := map[string]string{}
+	for _, file := range from {
+		old[file.Path] = file.Content
+	}
+	var result []ExtensionFileView
+	seen := map[string]bool{}
+	for _, file := range to {
+		seen[file.Path] = true
+		previous, existed := old[file.Path]
+		switch {
+		case !existed:
+			result = append(result, ExtensionFileView{Path: file.Path, Content: file.Content, Change: "added"})
+		case previous == file.Content:
+			result = append(result, ExtensionFileView{Path: file.Path, Change: "unchanged"})
+		default:
+			result = append(result, ExtensionFileView{Path: file.Path, Content: file.Content, Change: "changed", Diff: lineDiff(previous, file.Content)})
+		}
+	}
+	for _, file := range from {
+		if !seen[file.Path] {
+			result = append(result, ExtensionFileView{Path: file.Path, Change: "removed", Diff: lineDiff(file.Content, "")})
+		}
+	}
+	return result
+}
+
+// lineDiff is a unified-style line diff with three lines of context. It is
+// for review of small files; very long inputs fall back to old and new in full.
+func lineDiff(before, after string) string {
+	a, b := splitLines(before), splitLines(after)
+	if len(a)*len(b) > 4_000_000 {
+		var out strings.Builder
+		for _, line := range a {
+			out.WriteString("-" + line + "\n")
+		}
+		for _, line := range b {
+			out.WriteString("+" + line + "\n")
+		}
+		return out.String()
+	}
+	// Longest common subsequence table, filled from the end.
+	table := make([][]int, len(a)+1)
+	for i := range table {
+		table[i] = make([]int, len(b)+1)
+	}
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i] == b[j] {
+				table[i][j] = table[i+1][j+1] + 1
+			} else {
+				table[i][j] = max(table[i+1][j], table[i][j+1])
+			}
+		}
+	}
+	type op struct {
+		kind byte
+		line string
+	}
+	var ops []op
+	i, j := 0, 0
+	for i < len(a) || j < len(b) {
+		switch {
+		case i < len(a) && j < len(b) && a[i] == b[j]:
+			ops = append(ops, op{' ', a[i]})
+			i++
+			j++
+		case i < len(a) && (j == len(b) || table[i+1][j] >= table[i][j+1]):
+			ops = append(ops, op{'-', a[i]})
+			i++
+		default:
+			ops = append(ops, op{'+', b[j]})
+			j++
+		}
+	}
+	const contextLines = 3
+	keep := make([]bool, len(ops))
+	for index, operation := range ops {
+		if operation.kind != ' ' {
+			for k := max(0, index-contextLines); k <= min(len(ops)-1, index+contextLines); k++ {
+				keep[k] = true
+			}
+		}
+	}
+	var out strings.Builder
+	skipped := false
+	for index, operation := range ops {
+		if !keep[index] {
+			skipped = true
+			continue
+		}
+		if skipped || index == 0 && operation.kind == ' ' {
+			out.WriteString("@@\n")
+			skipped = false
+		}
+		out.WriteByte(operation.kind)
+		out.WriteString(operation.line + "\n")
+	}
+	return out.String()
+}
+
+func splitLines(value string) []string {
+	if value == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(value, "\n"), "\n")
 }
