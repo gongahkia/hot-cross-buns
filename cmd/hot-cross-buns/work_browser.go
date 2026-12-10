@@ -211,12 +211,32 @@ func browserControl(ctx context.Context, stateDir, operation string, args []stri
 	return screen, nil
 }
 
+// browserSetupDetail turns a runtime check written for the command line into
+// app wording. A missing or stale runtime needs only the Install button below.
+func browserSetupDetail(problem string) string {
+	switch {
+	case problem == "":
+		return ""
+	case strings.HasPrefix(problem, "Node.js is required"):
+		return "Install Node.js 18 or newer on this computer first, then choose Install browser."
+	case strings.HasPrefix(problem, "runtime is stale"):
+		return "An update is available for the browser controller."
+	case strings.HasPrefix(problem, "runtime is not installed"):
+		return ""
+	}
+	return problem
+}
+
 func browserControlScreen(ctx context.Context, store *browser.Store, id string) (workapp.ControlScreen, error) {
 	screen := workapp.ControlScreen{Location: id, Panel: uisnapshot.Panel{Kind: "browser", Title: "Browser", Subtitle: "Use a separate browser window. Pause access before signing in or taking over."}}
 	if id == "" {
 		status := browser.Runtime(store)
 		if !status.Installed {
-			screen.Panel.Blocks = []uisnapshot.Block{{Title: "Setup", Lines: []string{"Install the browser once to use local browsing.", status.Error}}}
+			lines := []string{"Install the browser once to use local browsing."}
+			if detail := browserSetupDetail(status.Error); detail != "" {
+				lines = append(lines, detail)
+			}
+			screen.Panel.Blocks = []uisnapshot.Block{{Title: "Setup", Lines: lines}}
 			screen.Actions = append(screen.Actions, workapp.ControlAction{Key: "I", Label: "Install browser", Action: "install", Review: true, Description: "Download the pinned Playwright and Chromium runtime into Hot Cross Buns's private storage. This can take several minutes and requires internet access."})
 		} else {
 			screen.Actions = append(screen.Actions, workapp.ControlAction{Key: "N", Label: "Open private browser", Action: "start", Review: true, Description: "Open a separate Chromium window with a temporary profile. Agent access starts paused and screenshots start off. Sign-in data is kept in that temporary profile until the browser closes."})
