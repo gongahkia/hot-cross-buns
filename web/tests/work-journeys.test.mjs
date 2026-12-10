@@ -165,7 +165,9 @@ for (const recovery of [false,true]) test(`document recovery journey ${recovery?
   }
 });
 
-test('specialist recovery journey retains an independently verified patch', {timeout:45000}, async () => {
+// The specialist runs a verification command, which needs the strict sandbox;
+// the Windows preview has none (as for the coding journey below).
+test('specialist recovery journey retains an independently verified patch', {timeout:45000,skip:process.platform==='win32'}, async () => {
   const app = await workJourneyFixture();
   let live;
   try {
