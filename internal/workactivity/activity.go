@@ -186,7 +186,7 @@ func (t *Trace) Record(event agent.Event) {
 			label = "Condensed earlier context"
 		}
 		if event.Kind == agent.EventCompletionBlocked {
-			label = "Result needs more work"
+			label = "Checked the draft answer and kept working"
 		}
 		t.append(Entry{Kind: "status", Text: label, State: "completed", StartedAt: at, FinishedAt: &at})
 	}

@@ -150,8 +150,8 @@ func memoryUpkeepDetail(stateDir string) string {
 	}
 	if store, err := memory.Open(stateDir); err == nil {
 		if archived, err := store.ArchivedMemories(); err == nil && len(archived) > 0 {
-			detail += fmt.Sprintf(" %d memories are in the archive; ask in chat to restore one.", len(archived))
+			detail += fmt.Sprintf(" %d memories are in the archive.", len(archived))
 		}
 	}
-	return detail
+	return detail + ` To see or restore archived memories, ask in chat, for example "show my archived memories".`
 }
