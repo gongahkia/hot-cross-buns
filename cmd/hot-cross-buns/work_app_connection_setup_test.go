@@ -47,7 +47,7 @@ func TestChatConnectionSetupReviewsPublicDetailsAndRejectsDuplicateOrSecrets(t *
 }
 func TestChatMCPSetupSeparatesConfigurationFromTrust(t *testing.T) {
 	c := appControllerForTest(t)
-	repo := t.TempDir()
+	repo := realTempDir(t)
 	if out, e := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); e != nil {
 		t.Fatal(string(out), e)
 	}

@@ -237,7 +237,7 @@ func TestHeadlessWorkerUsesAppCredentialWithoutEnvironment(t *testing.T) {
 		t.Skip(err)
 	}
 	t.Setenv("OPENAI_API_KEY", "")
-	root := t.TempDir()
+	root := realTempDir(t)
 	source := filepath.Join(root, "source")
 	if err := os.Mkdir(source, 0700); err != nil {
 		t.Fatal(err)

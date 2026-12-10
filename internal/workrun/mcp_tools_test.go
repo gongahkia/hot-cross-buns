@@ -130,14 +130,14 @@ func TestMCPStartupFailureCanDelegateDiagnosisToConfiguredCodex(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	exe := filepath.Join(t.TempDir(), "codex-fixture")
+	exe := filepath.Join(realTempDir(t), "codex-fixture")
 	if e = os.WriteFile(exe, script, 0700); e != nil {
 		t.Fatal(e)
 	}
 	t.Setenv("FIXTURE_API_KEY", "synthetic-key")
 	app := &mcpAppFixture{issue: errors.New("MCP interpreter is missing")}
 	model := &scriptedModel{turns: []agent.Turn{{ToolCalls: []agent.ToolCall{{ID: "discover", Name: "hot_cross_buns_mcp", Arguments: json.RawMessage(`{"operation":"discover","server":"sagasu"}`)}}}, {ToolCalls: []agent.ToolCall{{ID: "repair", Name: "start_agent", Arguments: json.RawMessage(`{"agent":"cli_codex","continue":"","task":"read-only fixture: Diagnose the local MCP setup failure read-only. Do not install, change files, or read credentials."}`)}}}, {ToolCalls: []agent.ToolCall{{ID: "await", Name: "await_agent", Arguments: json.RawMessage(`{"id":"subagent-001"}`)}}}, {Text: "Diagnosis completed."}, {Text: "Diagnosis completed; no uncertain action was replayed."}}}
-	out, e := (Executor{App: app, Model: model, StateDir: t.TempDir()}).Execute(context.Background(), Request{ForegroundApp: true, SourcePath: t.TempDir(), Mode: action.Inspect, Contract: artifact.InspectionContract(), Objective: "Diagnose the MCP connection failure using configured Codex", ExternalAgents: []cliagent.Config{{Kind: "codex", Executable: exe, APIKeyEnv: "FIXTURE_API_KEY", TimeoutSeconds: 10}}, MaxSteps: 8})
+	out, e := (Executor{App: app, Model: model, StateDir: realTempDir(t)}).Execute(context.Background(), Request{ForegroundApp: true, SourcePath: realTempDir(t), Mode: action.Inspect, Contract: artifact.InspectionContract(), Objective: "Diagnose the MCP connection failure using configured Codex", ExternalAgents: []cliagent.Config{{Kind: "codex", Executable: exe, APIKeyEnv: "FIXTURE_API_KEY", TimeoutSeconds: 10}}, MaxSteps: 8})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -150,7 +150,7 @@ func TestMCPRepairCanSwitchFromBlockedCopilotToConfiguredCodex(t *testing.T) {
 	if _, err := sandbox.StrictAvailability(); err != nil {
 		t.Skip(err)
 	}
-	directory := t.TempDir()
+	directory := realTempDir(t)
 	copilot := filepath.Join(directory, "copilot-fixture")
 	script := "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"type\":\"assistant.message\",\"data\":{\"content\":\"Blocked: local command execution is unavailable.\"}}' '{\"type\":\"result\",\"exitCode\":0}'\n"
 	if err := os.WriteFile(copilot, []byte(script), 0700); err != nil {
@@ -176,7 +176,7 @@ func TestMCPRepairCanSwitchFromBlockedCopilotToConfiguredCodex(t *testing.T) {
 		{Text: "Diagnosis completed using authorized Codex fallback."},
 		{Text: "Diagnosis completed using authorized Codex fallback; no uncertain action was replayed."},
 	}}
-	out, err := (Executor{App: app, Model: model, StateDir: t.TempDir()}).Execute(context.Background(), Request{ForegroundApp: true, SourcePath: t.TempDir(), Mode: action.Inspect, Contract: artifact.InspectionContract(), Objective: "Diagnose the local MCP failure. If Copilot cannot do it, use configured Codex instead.", ExternalAgents: []cliagent.Config{{Kind: "copilot", Executable: copilot, APIKeyEnv: "FIXTURE_API_KEY", TimeoutSeconds: 10}, {Kind: "codex", Executable: codex, APIKeyEnv: "FIXTURE_API_KEY", TimeoutSeconds: 10}}, MaxSteps: 10})
+	out, err := (Executor{App: app, Model: model, StateDir: realTempDir(t)}).Execute(context.Background(), Request{ForegroundApp: true, SourcePath: realTempDir(t), Mode: action.Inspect, Contract: artifact.InspectionContract(), Objective: "Diagnose the local MCP failure. If Copilot cannot do it, use configured Codex instead.", ExternalAgents: []cliagent.Config{{Kind: "copilot", Executable: copilot, APIKeyEnv: "FIXTURE_API_KEY", TimeoutSeconds: 10}, {Kind: "codex", Executable: codex, APIKeyEnv: "FIXTURE_API_KEY", TimeoutSeconds: 10}}, MaxSteps: 10})
 	if err != nil {
 		t.Fatal(err)
 	}

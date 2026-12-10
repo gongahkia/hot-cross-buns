@@ -13,7 +13,7 @@ import (
 
 func TestForegroundMCPSessionRejectsTrustRevocationBeforeDispatch(t *testing.T) {
 	c := appControllerForTest(t)
-	repo := t.TempDir()
+	repo := realTempDir(t)
 	exec.Command("git", "-C", repo, "init", "-q").Run()
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -15,7 +15,7 @@ import (
 
 func TestChatMCPConnectUsesOneReviewWithoutSwitchAndOnlyDiscoversTools(t *testing.T) {
 	c := appControllerForTest(t)
-	repo := t.TempDir()
+	repo := realTempDir(t)
 	if e := exec.Command("git", "-C", repo, "init", "-q").Run(); e != nil {
 		t.Fatal(e)
 	}
@@ -74,7 +74,7 @@ func TestChatMCPConnectUsesOneReviewWithoutSwitchAndOnlyDiscoversTools(t *testin
 }
 func TestChatMCPConnectRejectsExecutableChangesDuringReview(t *testing.T) {
 	c := appControllerForTest(t)
-	repo := t.TempDir()
+	repo := realTempDir(t)
 	exec.Command("git", "-C", repo, "init", "-q").Run()
 	path := filepath.Join(repo, "server")
 	os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0700)
@@ -93,7 +93,7 @@ func TestChatMCPConnectRejectsExecutableChangesDuringReview(t *testing.T) {
 }
 func TestChatMCPConnectReportsConcreteVerificationFailure(t *testing.T) {
 	c := appControllerForTest(t)
-	repo := t.TempDir()
+	repo := realTempDir(t)
 	exec.Command("git", "-C", repo, "init", "-q").Run()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
 	defer server.Close()

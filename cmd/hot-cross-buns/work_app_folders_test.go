@@ -13,7 +13,7 @@ import (
 
 func TestChatWorkingFolderChangesPreserveSnapshotAndSupportMCP(t *testing.T) {
 	c := appControllerForTest(t)
-	root := t.TempDir()
+	root := realTempDir(t)
 	project := filepath.Join(root, "project")
 	os.Mkdir(project, 0700)
 	if e := exec.Command("git", "-C", project, "init", "-q").Run(); e != nil {
