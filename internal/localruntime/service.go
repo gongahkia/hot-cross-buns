@@ -277,6 +277,10 @@ func Call(ctx context.Context, config Config, action Action) (Result, error) {
 		return Result{}, err
 	}
 	command := exec.Command(executable, "local-runtime-service")
+	// The detached service can outlive this process. Run it from the private
+	// state folder so it never pins the user's workspace (Windows refuses to
+	// rename or delete a folder that is another process's working directory).
+	command.Dir = config.StateDir
 	detach(command)
 	environment := append([]string{}, os.Environ()...)
 	environment = append(environment, "HOT_CROSS_BUNS_INTERNAL_COMMANDS=1", "HOT_CROSS_BUNS_STATE_DIR="+config.StateDir)
