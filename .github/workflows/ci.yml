@@ -136,8 +136,6 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    env:
-      HOT_CROSS_BUNS_BROWSER_INTEGRATION_STATE_DIR: ${{ runner.temp }}/hot-cross-buns-browser-integration
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -149,8 +147,12 @@ jobs:
       - name: Test pinned Chromium browser controller
         env:
           HOT_CROSS_BUNS_BROWSER_INTEGRATION: "1"
+          # runner.temp is only available to steps, not job-level env.
+          HOT_CROSS_BUNS_BROWSER_INTEGRATION_STATE_DIR: ${{ runner.temp }}/hot-cross-buns-browser-integration
         run: go test -count=1 -run TestSidecarManagedBrowserIntegration ./internal/browser
       - name: Test browser interruption, revocation and native cleanup
+        env:
+          HOT_CROSS_BUNS_BROWSER_INTEGRATION_STATE_DIR: ${{ runner.temp }}/hot-cross-buns-browser-integration
         run: go test -count=1 -timeout=3m -run 'TestSidecar(Cancellation|Close|Frozen|Stalled|DaemonCrash)|TestControllerLease|TestDuplicateController|TestService|TestWindows' ./internal/browser
 
   windows:
