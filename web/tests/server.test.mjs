@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { get } from "node:http";
 import test from "node:test";
 import brands from "../../internal/branding/catalog.json" with { type: "json" };
@@ -74,7 +75,8 @@ test("local browser keeps the Go owner and draft across reconnects, with exact f
     const artifact = await fetch(app.url + "/artifact");
     assert.equal(artifact.status, 200);
     const policy = artifact.headers.get("content-security-policy");
-    assert.match(page.headers.get("content-security-policy"), /connect-src 'self' http:\/\/127\.0\.0\.1:\*/);
+    // Voice conversations open a socket to ElevenLabs; everything else stays local.
+    assert.match(page.headers.get("content-security-policy"), /connect-src 'self' wss:\/\/api\.elevenlabs\.io http:\/\/127\.0\.0\.1:\*/);
     assert.match(policy, /script-src 'unsafe-inline'/);
     for (const directive of ["default-src", "connect-src", "frame-src", "form-action", "object-src"]) {
       assert.ok(policy.includes(directive + " 'none'"));
@@ -508,7 +510,8 @@ test('workspace selection confirms canonical folders without moving existing dra
     const changed = await action({ op: 'workspace-select', context, path: folders.value.parent });
     assert.equal(changed.status, 200); assert.equal(changed.value.changed, true);
     const next = await live.until(s => s.context !== context && !s.switching, 'new workspace owner');
-    assert.equal(next.state.source, folders.value.parent);
+    // The app keeps the resolved folder; macOS temp folders are /var links to /private/var.
+    assert.equal(next.state.source, realpathSync(folders.value.parent));
     assert.equal((await action({ op: 'draft', context: next.context })).value.text, '');
     assert.equal((await action({ op: 'workspace-select', context, path: folders.value.source })).status, 409);
     const chats = await action({ op: 'chats', context: next.context }); const original = chats.value.items.find(item => item.id === initial.state.conversation_id);
