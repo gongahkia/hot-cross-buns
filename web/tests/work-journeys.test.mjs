@@ -390,6 +390,13 @@ test('an explicit team starts two assigned specialists before the manager', {tim
     prepareWorkspace:path=>writeFile(join(path,'totals.csv'),'name,count\nalpha,12\n'),
     respond(request, {decision}) {
       assert.equal(decision, false, 'explicit team went through the model router');
+      // With several configured models, Work first asks which one runs the
+      // main task. Keep the default model so the specialists stay separate.
+      const system = request.messages.find(message => message.role === 'system')?.content || '';
+      if (system.startsWith('Classify complexity and select a configured worker.')) {
+        const ids = JSON.parse(system.match(/\[\{.*?\}\]/)[0]).map(item => item.id);
+        return {role:'assistant',content:JSON.stringify({complexity:'standard',model:ids.find(id => !/reader|analyst/.test(id)) || ids[0]})};
+      }
       if (request.model === 'reader' || request.model === 'analyst') {
         const name = request.model === 'reader' ? 'read_file' : 'inspect_table';
         if (!request.messages.some(message => message.role === 'tool')) {
@@ -413,8 +420,9 @@ test('an explicit team starts two assigned specialists before the manager', {tim
     await send(app, initial.context,'Team [source_researcher, spreadsheet_analyst]: Compare the fixture records.');
     const done = await live.until(s => !s.state?.running && s.state?.messages.some(m => m.activity?.state === 'failed' || m.text?.includes('Combined the two specialist findings.')),'selected specialist team');
     assert.equal(done.state.messages.findLast(m => m.text?.includes('Combined the two specialist findings.'))?.activity?.state, 'completed');
-    assert.deepEqual(new Set(app.payloads.slice(0, -1).map(p => p.model)), new Set(['reader','analyst']));
-    assert.equal(app.payloads.at(-1).model, 'fixture');
+    const work = app.payloads.filter(p => !p.messages?.some(m => m.role === 'system' && String(m.content).startsWith('Classify complexity and select a configured worker.')));
+    assert.deepEqual(new Set(work.slice(0, -1).map(p => p.model)), new Set(['reader','analyst']));
+    assert.equal(work.at(-1).model, 'fixture');
   } finally {
     live?.close();
     await app.close();
