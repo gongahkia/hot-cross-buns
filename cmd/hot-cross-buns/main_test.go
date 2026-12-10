@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/config"
 )
 
 func TestRunHelp(t *testing.T) {
@@ -231,6 +232,7 @@ func TestLoginAndLogoutStoreOnlyHotCrossBunsCredential(t *testing.T) {
 
 func TestAPIKeyExecutorUsesDirectModelAdapter(t *testing.T) {
 	t.Setenv("HOT_CROSS_BUNS_STATE_DIR", t.TempDir())
+	allowCloudInTempConfig(t)
 	t.Setenv("OPENAI_API_KEY", "test-api-key")
 	executor, err := newCodeExecutor("openai", "", "")
 	if err != nil {
@@ -243,6 +245,7 @@ func TestAPIKeyExecutorUsesDirectModelAdapter(t *testing.T) {
 
 func TestExecutorReadsWebSearchKeyFromEnvironmentOnly(t *testing.T) {
 	t.Setenv("HOT_CROSS_BUNS_STATE_DIR", t.TempDir())
+	allowCloudInTempConfig(t)
 	t.Setenv("OPENAI_API_KEY", "test-api-key")
 	t.Setenv("BRAVE_SEARCH_API_KEY", "do-not-print-this-search-token")
 	executor, err := newCodeExecutor("openai", "", "")
@@ -282,5 +285,19 @@ func TestEventPrinterGroupsStreamingText(t *testing.T) {
 	printer.Print(agent.Event{Kind: agent.EventToolCalled, Step: 1, ToolCall: &agent.ToolCall{Name: "git_status"}})
 	if got, want := output.String(), "[01] agent: hello world\n[01] tool → git_status\n"; got != want {
 		t.Fatalf("terminal output = %q, want %q", got, want)
+	}
+}
+
+// allowCloudInTempConfig points settings at a temporary folder that permits
+// cloud models, so the test never reads the user's own configuration.
+func allowCloudInTempConfig(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOT_CROSS_BUNS_CONFIG_DIR", t.TempDir())
+	store, err := config.DefaultStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(settings *config.Settings) error { settings.InferenceMode = "allow_cloud"; return nil }); err != nil {
+		t.Fatal(err)
 	}
 }
