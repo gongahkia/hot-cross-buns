@@ -159,12 +159,23 @@ func introductionAction(stateDir string, store config.Store, a personalization.C
 		}
 		if record.Subject == "profile.name" {
 			intro.NameKnown = true
+			if value, ok := strings.CutPrefix(record.Text, "Name:"); ok {
+				intro.Name = strings.TrimSpace(value)
+			} else {
+				intro.NameNote = strings.TrimSpace(record.Text)
+			}
 		}
 		if record.Subject == "preference.tone" {
 			intro.StyleKnown = true
+			if value, ok := strings.CutPrefix(record.Text, "Reply style:"); ok {
+				intro.Style = strings.TrimSpace(value)
+			} else {
+				intro.StyleNote = strings.TrimSpace(record.Text)
+			}
 		}
 		if memory.CanonicalSubject(record.Subject) == "profile.projects" {
 			intro.ContextKnown = true
+			intro.Context = strings.TrimSpace(record.Text)
 		}
 	}
 	result.Introduction = intro
