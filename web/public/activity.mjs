@@ -13,11 +13,23 @@ const toolNames = {
   work_write_presentation: 'Creating a presentation', artifact_status: 'Checking outputs',
   start_agent: 'Starting a specialist', await_agent: 'Waiting for a specialist',
   delegate_agents: 'Consulting specialists', code_git_diff: 'Reviewing changes',
-  memory_remember: 'Saving to memory',
+  memory_remember: 'Saving to memory', memory_forget: 'Forgetting a memory', memory_archive: 'Checking archived memories',
+  memory_propose: 'Suggesting a memory', memory_status: 'Checking memory',
+  web_access: 'Asking for web access', http_fetch: 'Fetching a page', calculate: 'Calculating',
+  chat_search: 'Searching earlier chats', chat_read: 'Reading an earlier chat',
+  knowledge_search: 'Searching your notes', knowledge_read: 'Reading a note',
+  extract_document: 'Reading a document', inspect_table: 'Inspecting a table',
+  local_agenda: 'Checking your agenda', check_availability: 'Checking availability',
+  git_status: 'Checking changes', git_diff: 'Reviewing changes', list_input_files: 'Checking attachments',
+  skill_list: 'Looking up skills', skill_read: 'Reading a skill', skill_prepare: 'Preparing a skill',
+  browser_navigate: 'Opening a page', browser_snapshot: 'Reading the page', browser_click: 'Clicking',
+  browser_fill: 'Filling in a field', browser_screenshot: 'Taking a screenshot',
+  desktop_screenshot: 'Looking at the screen', desktop_click: 'Clicking', desktop_type: 'Typing',
 };
 export function toolLabel(name, state) {
   if (name === 'memory_remember' && state === 'completed') return 'Saved to memory';
-  return toolNames[name] || String(name || 'Step').replaceAll('_', ' ');
+  const text = toolNames[name] || String(name || 'Step').replaceAll('_', ' ');
+  return text[0].toUpperCase() + text.slice(1);
 }
 // Group exact tool/provider identities within one run. Icons and outcomes may
 // change between calls; neither creates another top-level row.

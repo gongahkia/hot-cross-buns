@@ -1530,7 +1530,7 @@ test('repeated tools share a live count while every call and mixed outcome stays
   assert.equal(view.element.querySelectorAll('.activity-entry').length,2);
   assert.equal(view.element.querySelector('.activity-entry'),row);
   assert.equal(row.open,true);
-  assert.equal(row.querySelector('.activity-entry-label').textContent,'http fetch (2)');
+  assert.equal(row.querySelector('.activity-entry-label').textContent,'Fetching a page (2)');
   assert.match(row.querySelector('.activity-entry-status').textContent,/1 running.*1 failed/);
   assert.equal(row.dataset.state,'running');
   assert.equal(row.querySelectorAll('.activity-call').length,2);
@@ -1538,10 +1538,10 @@ test('repeated tools share a live count while every call and mixed outcome stays
   const call=row.querySelector('.activity-call');call.open=true;
   const values=[{...first,state:'failed'},{...first,id:'fetch-2',state:'completed'},{...first,id:'fetch-3',state:'running'}];
   view.update({state:'running',entries:values});
-  assert.equal(row.querySelector('.activity-entry-label').textContent,'http fetch (3)');
+  assert.equal(row.querySelector('.activity-entry-label').textContent,'Fetching a page (3)');
   assert.equal(row.querySelector('.activity-call'),call);assert.equal(call.open,true);
   view.update({state:'completed',entries:values.map(value=>({...value,state:value.id==='fetch-1'?'failed':'completed'}))});
-  assert.equal(row.querySelector('.activity-entry-label').textContent,'http fetch (3)');
+  assert.equal(row.querySelector('.activity-entry-label').textContent,'Fetching a page (3)');
   assert.equal(row.querySelector('.activity-entry-status').textContent,'1 failed · 2 completed');
   assert.equal(row.dataset.state,'failed');
 });
@@ -1567,24 +1567,24 @@ test('composer and task popup share grouped tools and preserve nested inspection
   inspector.update([task]);progress.update(task);
   for (const root of [inspector.element,progress.element]) {
     assert.equal(root.querySelectorAll('.observed-step').length,1);
-    assert.equal(root.querySelector('.step-name').textContent,'http fetch (2)');
+    assert.equal(root.querySelector('.step-name').textContent,'Fetching a page (2)');
     assert.equal(root.querySelectorAll('.activity-call').length,2);
     root.querySelector('.step-disclosure').open=true;
     root.querySelector('.activity-call').open=true;
   }
-  assert.equal(progress.element.querySelector('.progress-label').textContent,'http fetch (2)');
+  assert.equal(progress.element.querySelector('.progress-label').textContent,'Fetching a page (2)');
   const focused=inspector.element.querySelector('.activity-call > summary');focused.tabIndex=0;focused.focus();
   assert.equal(document.activeElement,focused);
   const updated={...task,steps:[...steps,{id:'three',tool:'http_fetch',state:'running'}]};
   inspector.update([updated]);progress.update(updated);
   assert.equal(document.activeElement,focused);
   for (const root of [inspector.element,progress.element]) {
-    assert.equal(root.querySelector('.step-name').textContent,'http fetch (3)');
+    assert.equal(root.querySelector('.step-name').textContent,'Fetching a page (3)');
     assert.equal(root.querySelector('.step-disclosure').open,true);
     assert.equal(root.querySelector('.activity-call').open,true);
   }
   progress.update({...task,id:'another-task',steps:[steps[0]]});
-  assert.equal(progress.element.querySelector('.step-name').textContent,'http fetch');
+  assert.equal(progress.element.querySelector('.step-name').textContent,'Fetching a page');
 });
 
 test('robot task browser keeps active work above a collapsed searchable past-task list', async () => {
