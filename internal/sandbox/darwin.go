@@ -94,6 +94,12 @@ func darwinProfile(readRoots, writeRoots []string, network Network, proxyPort in
 		lines = append(lines, "(allow network*)")
 	} else {
 		lines = append(lines, "(deny network*)")
+		// Seatbelt treats connecting to a Unix socket as network access. A
+		// granted writable folder, such as a reviewed MCP runtime directory,
+		// may hold a host socket; Linux allows that through the bind mount.
+		for _, root := range writeRoots {
+			lines = append(lines, "(allow network-outbound (remote unix-socket (subpath \""+escapeSBPL(root)+"\")))")
+		}
 		if proxyPort > 0 {
 			// Later rules win: only this loopback port is reachable.
 			lines = append(lines, fmt.Sprintf("(allow network-outbound (remote ip \"localhost:%d\"))", proxyPort))

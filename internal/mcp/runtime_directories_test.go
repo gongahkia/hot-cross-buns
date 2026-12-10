@@ -92,7 +92,14 @@ func TestStdioCanAttachOnlyToReviewedRuntimeSocket(t *testing.T) {
 		t.Skip(err)
 	}
 	repository, _ := filepath.EvalSymlinks(t.TempDir())
-	private, _ := filepath.EvalSymlinks(t.TempDir())
+	// Unix socket paths are limited to 104 bytes on macOS, which a nested
+	// t.TempDir path can exceed, so the socket folder sits directly in /tmp.
+	short, err := os.MkdirTemp("/tmp", "hcb-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+	private, _ := filepath.EvalSymlinks(short)
 	os.Chmod(private, 0700)
 	sibling := filepath.Join(t.TempDir(), "unrelated")
 	os.WriteFile(sibling, []byte("not granted"), 0600)
