@@ -30,6 +30,15 @@ jobs:
           cache-dependency-path: |
             app-host/package-lock.json
             companion/package-lock.json
+      # Web journeys run coding commands in the strict sandbox too, so install
+      # it before any test step.
+      - name: Install strict process sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap
+          # Ubuntu 24.04 can restrict unprivileged user namespaces via AppArmor.
+          bwrap --ro-bind / / true || sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / true
       - name: Check browser frontend and Go backend
         shell: bash
         run: |
@@ -74,9 +83,6 @@ jobs:
         run: |
           files="$(gofmt -l cmd internal)"
           test -z "$files" || { printf '%s\n' "$files"; exit 1; }
-      - name: Install strict process sandbox
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Test
         run: go test ./...
       - name: Race-check Work lifecycle
