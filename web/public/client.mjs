@@ -493,6 +493,8 @@ async function submitMessage() {
     try {
       await call({ op: "send", ...next });
       acceptMessage(next.id);
+      // Sending is a request to see the reply, even from an earlier reading position.
+      reading.latest();
       if (control?.action === 'focus-composer') {
         requestAnimationFrame(() => { if (snapshot.context === next.context) input.focus(); });
       }
@@ -735,9 +737,28 @@ function showDetail(title, ...nodes) {
   delete detail.dataset.fileRun;
   detail.replaceChildren(...nodes);
   if (previousTitle !== title) dialog.scrollTop = 0;
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) { dialog.showModal(); pushDetailHistory(); }
   else if (changingView) detailMotion.reveal();
 }
+// A screen opened over the chat owns one browser history entry (`history`
+// here is the prompt history, so this uses window.history), so the browser's or
+// phone's back gesture closes it instead of leaving Hot Cross Buns.
+let detailBackPending = false;
+function pushDetailHistory() {
+  if (!window.history.state?.hcbDetail) window.history.pushState({ ...(window.history.state || {}), hcbDetail: true }, '');
+}
+dialog.addEventListener('close', () => {
+  if (window.history.state?.hcbDetail) { detailBackPending = true; window.history.back(); }
+});
+window.addEventListener('popstate', () => {
+  if (detailBackPending) {
+    detailBackPending = false;
+    // Another screen opened while that step back was in flight.
+    if (dialog.open) pushDetailHistory();
+    return;
+  }
+  if (dialog.open) dialog.close();
+});
 function openDetail(title, ...nodes) {
   panelMode = false;
   showDetail(title, ...nodes);
