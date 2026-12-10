@@ -33,19 +33,19 @@ test('Memory & privacy exposes automatic synthesis, opt-out and review-first thr
     live = await events(app);
     const initial = await live.until(v => v.connection === 'connected'), context = initial.context;
     await action(app, {op: 'navigate', context, route: '/memory'});
-    let state = await live.until(v => v.state?.panel?.kind === 'memory' && v.state.panel.hints?.some(r => r.action.toLowerCase().includes('turn memory synthesis off')));
+    let state = await live.until(v => v.state?.panel?.kind === 'memory' && v.state.panel.hints?.some(r => r.action.toLowerCase().includes('turn summaries off')));
     assert.match(JSON.stringify(state.state.panel), /40 eligible saved items/);
-    assert.match(JSON.stringify(state.state.panel), /Cloud models/);
+    assert.match(JSON.stringify(state.state.panel), /cloud chat model reads these memories remotely/);
     async function choose(label) {
       const hint = state.state.panel.hints.find(r => r.action.toLowerCase().includes(label));
       assert.ok(hint, label);
       await action(app, {op:'frame',context,frame:{type:'panel',key:hint.shortcut.toLowerCase(),panel:{id:state.state.panel.id,action:'key'}}});
     }
-    await choose('turn memory synthesis off');
-    state = await live.until(v => v.state?.panel?.hints?.some(r => r.action.toLowerCase().includes('turn memory synthesis on')));
-    await choose('review synthesized notes first');
-    state = await live.until(v => v.state?.panel?.hints?.some(r => r.action.toLowerCase().includes('use synthesized notes automatically')));
-    await choose('use synthesized notes automatically');
-    await live.until(v => v.state?.panel?.hints?.some(r => r.action.toLowerCase().includes('review synthesized notes first')) && v.state.panel.hints.some(r => r.action.toLowerCase().includes('turn memory synthesis off')));
+    await choose('turn summaries off');
+    state = await live.until(v => v.state?.panel?.hints?.some(r => r.action.toLowerCase().includes('turn summaries on')));
+    await choose('review summaries first');
+    state = await live.until(v => v.state?.panel?.hints?.some(r => r.action.toLowerCase().includes('save summaries automatically')));
+    await choose('save summaries automatically');
+    await live.until(v => v.state?.panel?.hints?.some(r => r.action.toLowerCase().includes('review summaries first')) && v.state.panel.hints.some(r => r.action.toLowerCase().includes('turn summaries off')));
   } finally { live?.close(); await app.close(); }
 });

@@ -978,7 +978,6 @@ function renderPanel(panel) {
   const context = snapshot.context, id = panel.id, nodes = [], fields = new Map();
   const customUsage = panel.kind === 'usage' && panel.usage;
   if (customUsage) nodes.push(usageView(panel.usage));
-  if(panel.kind==='memory')nodes.push(memorySyncView({request:body=>call({op:'memory-sync',context,...body})}).element);
   const controlStart = nodes.length;
   const act = (action, rest = {}, key) => frame({ type: "panel", ...(key ? { key } : {}), panel: { id, action, ...rest } }, context);
   if (panel.subtitle) nodes.push(element("p", panel.subtitle, "hint"));
@@ -991,6 +990,7 @@ function renderPanel(panel) {
     }
     nodes.push(summary);
   }
+  const afterSummary = nodes.length;
   for (const block of customUsage ? [] : panel.blocks || []) {
     const section = element(block.collapsible ? 'details' : 'section', undefined, 'view-section');
     if (block.title) section.append(element(block.collapsible ? 'summary' : 'h3', block.title));
@@ -1052,6 +1052,7 @@ function renderPanel(panel) {
     nodes.push(button(panel.hints?.find(hint => /^(enter|y)$/i.test(hint.shortcut))?.action || "Confirm", () => void execute(() => act("key", {}, "enter")), "send approval-primary"));
   }
   if (["connector", "login"].includes(snapshot.state.external)) nodes.push(button("Continue sign-in", () => void execute(() => call({ op: "continue-setup", context }))));
+  const controlsFrom = nodes.length;
   if (!fields.size && panel.kind !== 'confirmation') {
     const actions = element("div", undefined, "memory-controls");
     const advanced = element('details', undefined, 'view-advanced'); advanced.append(element('summary', 'Advanced controls'));
@@ -1075,6 +1076,12 @@ function renderPanel(panel) {
     }
     if (actions.childNodes.length) nodes.push(actions);
     if (advanced.childNodes.length > 1) nodes.push(advanced);
+  }
+  if (panel.kind === 'memory') {
+    // Memory switches sit under the summary rather than below every
+    // explanation; device sync is a separate, rarer setup and goes last.
+    nodes.splice(afterSummary, 0, ...nodes.splice(controlsFrom));
+    nodes.push(memorySyncView({request:body=>call({op:'memory-sync',context,...body})}).element);
   }
   for (const link of panel.links || []) if (/^https?:\/\//.test(link.url)) {
     const node = element('a', link.label); node.href = link.url; node.target = '_blank'; node.rel = 'noopener noreferrer'; nodes.push(node);

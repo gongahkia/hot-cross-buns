@@ -32,7 +32,7 @@ func TestMemorySynthesisControlsChangeOnlySynthesisAndExplainProviderUsage(t *te
 	for _, b := range panel.Blocks {
 		text += strings.Join(b.Lines, " ")
 	}
-	if !strings.Contains(text, "Cloud models") || !strings.Contains(text, "40 items") || !strings.Contains(text, "Originals") {
+	if !strings.Contains(text, "cloud chat model reads these memories remotely") || !strings.Contains(text, "40 items") || !strings.Contains(text, "original memories stay") {
 		t.Fatal("processing or preservation explanation missing", text)
 	}
 	m.config.ConfigureMemorySynthesis = func(string) error { return errors.New("failed write") }
