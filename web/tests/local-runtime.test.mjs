@@ -70,7 +70,13 @@ test('browser lifecycle reaches the private Go owner without model work or an ex
       const stop = await action({ action: 'runtime_review_stop' });
       if (stop.runtime_review) await action({ action: 'runtime_stop', review_id: stop.runtime_review.id, generation: stop.runtime_review.generation });
     }
-    await delay(1500); await app.close();
+    await delay(1500);
+    try { await app.close(); }
+    catch (error) {
+      // Name whatever still holds the folder before failing.
+      if (process.platform === 'win32') console.error((await promisify(execFile)('tasklist', ['/v'])).stdout.split('\n').filter(line => /hot-cross-buns|ollama|node/i.test(line)).join('\n'));
+      throw error;
+    }
     // The fake runtime binary can stay locked briefly on Windows too.
     await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
