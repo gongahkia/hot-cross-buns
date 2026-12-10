@@ -70,6 +70,8 @@ test('browser lifecycle reaches the private Go owner without model work or an ex
       const stop = await action({ action: 'runtime_review_stop' });
       if (stop.runtime_review) await action({ action: 'runtime_stop', review_id: stop.runtime_review.id, generation: stop.runtime_review.generation });
     }
-    await delay(1500); await app.close(); await rm(directory, { recursive: true, force: true });
+    await delay(1500); await app.close();
+    // Windows releases folder handles shortly after the runtime exits.
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

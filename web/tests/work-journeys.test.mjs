@@ -108,7 +108,7 @@ async function finishedJourney(app, live, text) {
   assert.ok(message,JSON.stringify(done.state.messages.slice(-3).map(m=>m.text)));
   const bundle = message.bundle || done.state.latestBundle;
   assert.ok(bundle?.Path);
-  const trace = JSON.parse(await readFile(join(app.traceDirectory,bundle.Path.split('/').at(-1),'trace.json'),'utf8'));
+  const trace = JSON.parse(await readFile(join(app.traceDirectory,bundle.Path.split(/[\\/]/).at(-1),'trace.json'),'utf8'));
   return {state:done.state,context:done.context,bundle,spans:trace.spans};
 }
 
