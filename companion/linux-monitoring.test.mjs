@@ -8,6 +8,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { prepare } from './linux-service.mjs';
 
+const companionFiles = async () => ['public', ...(await readdir(new URL('.', import.meta.url))).filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))];
+
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(read, message, timeout = 30000) {
   const deadline = Date.now() + timeout;
@@ -50,7 +52,8 @@ test('Linux supervisor finishes a scheduled check without the companion and expo
     systemctl('show-environment');
     for (const directory of [workspace, stateDir, join(configDir, 'hot-cross-buns'), join(root, 'private')]) await mkdir(directory, { recursive: true, mode: 0o700 });
     await cp(resolve(process.env.HOT_CROSS_BUNS_TEST_BINARY), runtime);
-    for (const name of ['main.mjs', 'server.mjs', 'auth.mjs', 'public']) await cp(new URL(`./${name}`, import.meta.url), join(root, 'companion', name), { recursive: true });
+    // Every companion module: server.mjs imports several siblings.
+    for (const name of await companionFiles()) await cp(new URL(`./${name}`, import.meta.url), join(root, 'companion', name), { recursive: true });
     await cp(new URL('../app-host/src', import.meta.url), join(root, 'app-host/src'), { recursive: true });
     await writeFile(tokenFile, token + '\n', { mode: 0o600 });
     await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));

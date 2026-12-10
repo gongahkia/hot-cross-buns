@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
-import { mkdtemp, mkdir, writeFile, readFile, rm, cp, lstat, chmod, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, cp, lstat, chmod, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { userService, prepare } from './linux-service.mjs';
+
+const companionFiles = async () => ['public', ...(await readdir(new URL('.', import.meta.url))).filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))];
 
 const example = { node: '/usr/bin/node', entry: '/opt/hot-cross-buns/companion/main.mjs', runtime: '/opt/hot-cross-buns/runtime', workspace: '/home/hot-cross-buns/workspace', tokenFile: '/home/hot-cross-buns/private/access.token', configDir: '/home/hot-cross-buns/config', stateDir: '/home/hot-cross-buns/state', port: 7341 };
 test('Linux service preserves literal arguments, explicit profile and origin without token contents', () => {
@@ -58,7 +60,8 @@ test('native Linux user manager starts, restarts and removes an isolated compani
     systemctl('show-environment'); // An explicitly requested native test must not silently skip a missing manager.
     const workspace = join(root, 'work %n ${HOME} "quoted" \\ ü'), stateDir = join(root, 'state %n ${HOME}'), configDir = join(root, 'config %n ${HOME}');
     for (const directory of [workspace, stateDir, configDir, join(root, 'private')]) await mkdir(directory, { mode: 0o700 });
-    for (const name of ['main.mjs', 'server.mjs', 'auth.mjs', 'public']) await cp(new URL(`./${name}`, import.meta.url), join(root, 'companion', name), { recursive: true });
+    // Every companion module: server.mjs imports several siblings.
+    for (const name of await companionFiles()) await cp(new URL(`./${name}`, import.meta.url), join(root, 'companion', name), { recursive: true });
     await cp(new URL('../app-host/src', import.meta.url), join(root, 'app-host/src'), { recursive: true });
     const runtime = join(root, 'hot-cross-buns-runtime'); await cp(resolve(process.env.HOT_CROSS_BUNS_TEST_BINARY), runtime);
     const tokenFile = join(root, 'private/access.token'), token = 'b'.repeat(64);
