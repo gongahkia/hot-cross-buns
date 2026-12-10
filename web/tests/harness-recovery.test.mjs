@@ -39,6 +39,22 @@ for(const faults of [[503,503],[401],[503,503,503]])test(`real browser gateway a
  }finally{live?.close();await app.close();}
 });
 
+test('an inline chat turn shows once after the backend restarts',{timeout:45000},async()=>{
+ const app=await fixture({inlineWork:true,chatCount:1,introductionStatus:'skipped'});let live;
+ const text='Run fixture activity. Read the note and summarize it.';
+ try{
+  live=await events(app);const initial=await live.until(s=>s.state?.primary);
+  const sent=await fetch(app.url+'/api/action',{method:'POST',headers:{'Content-Type':'application/json',Origin:app.url},body:JSON.stringify({op:'send',context:initial.context,id:randomUUID(),text,files:[]})});
+  assert.equal(sent.status,200);
+  await live.until(s=>!s.state?.running&&s.state?.messages?.some(m=>m.text?.includes('Fixture answer')));
+  live.close();await app.restart();live=await events(app);
+  const resumed=await live.until(s=>s.state?.primary&&s.state?.messages?.some(m=>m.text?.includes('Fixture answer')));
+  const shown=[...resumed.state.messages.map(m=>m.text),...(resumed.state.dialogue||[]).flatMap(d=>[d.text,d.response])];
+  assert.equal(shown.filter(value=>value===text).length,1,'the prompt must appear once: '+JSON.stringify(resumed.state.dialogue));
+  assert.ok(!shown.includes('Handling this here.'),'the admission note is not a reply');
+ }finally{live?.close();await app.close();}
+});
+
 for (const scenario of [
  {name:'plain chat recovers after unavailable and a dropped connection', contextWindow:8192, faults:[503,'disconnect'], decisions:['scheduled','scheduled'], calls:3, state:'answered'},
  {name:'structured chat recovers on the same provider', contextWindow:65536, faults:[503], decisions:['scheduled'], calls:2, state:'answered'},

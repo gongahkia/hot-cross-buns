@@ -1686,7 +1686,9 @@ func loadWorkTUIConversation(store worksession.Store, conversationID string) (wo
 		if revision.Activity != nil && !revision.Activity.StartedAt.IsZero() {
 			started = revision.Activity.StartedAt
 		}
-		state.Messages = append(state.Messages, workapp.TranscriptMessage{CreatedAt: started, ReplyToUpdateID: revision.ReplyToUpdateID, Role: "You", Text: revision.Objective, InputIDs: append([]string(nil), revision.InputIDs...), Inputs: append([]string(nil), revision.InputNames...)})
+		// The revision ID lets an inline chat turn recognise its own retained
+		// message after a reload instead of showing the prompt twice.
+		state.Messages = append(state.Messages, workapp.TranscriptMessage{RevisionID: revision.ID, CreatedAt: started, ReplyToUpdateID: revision.ReplyToUpdateID, Role: "You", Text: revision.Objective, InputIDs: append([]string(nil), revision.InputIDs...), Inputs: append([]string(nil), revision.InputNames...)})
 		activity := revision.Activity.Clone()
 		if strings.TrimSpace(revision.FinalText) != "" {
 			state.Messages = append(state.Messages, workapp.TranscriptMessage{RevisionID: func() string {
