@@ -7,7 +7,10 @@ import { attachmentPreview } from './attachment-preview.mjs';
 import { renderPDF } from '../app-host/src/pdf.mjs';
 
 export async function localFilePreview(host, { context, name, run, page = 1 }) {
-  if (host.context !== context || typeof name !== 'string' || !name || name.length > 1024 || /[\\\x00-\x1f]/.test(name)) throw new Error('Choose a local file in the current conversation.');
+  // Backslashes are separators only in a Windows absolute path; elsewhere they
+  // are refused so a name cannot disguise its folder.
+  const windowsPath = process.platform === 'win32' && typeof name === 'string' && isAbsolute(name);
+  if (host.context !== context || typeof name !== 'string' || !name || name.length > 1024 || /[\x00-\x1f]/.test(name) || (!windowsPath && name.includes('\\'))) throw new Error('Choose a local file in the current conversation.');
   host.mutable();
   const current = host.backend;
   const originalName = name;
@@ -15,6 +18,9 @@ export async function localFilePreview(host, { context, name, run, page = 1 }) {
   if (isAbsolute(name)) {
     if (!current.state?.source) throw new Error('No workspace is selected for this chat.');
     name = relative(current.state.source, name);
+    // Another drive stays absolute; it is outside the workspace either way.
+    if (isAbsolute(name)) name = '';
+    if (process.platform === 'win32') name = name.replaceAll('\\', '/');
   }
   if (!name || name.startsWith('/') || name.split('/').some(part => !part || part.startsWith('.'))) throw new Error('This file is outside the selected workspace or unavailable for preview. Open its original task or ask HCB to read it with the required folder access.');
   const owners = [...host.sessions.workers].filter(owner => !owner.closed && (owner === current || host.sessions.canOpen(owner.state?.conversation_id)));
