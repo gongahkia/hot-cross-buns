@@ -12,7 +12,11 @@ function heading(title, note) {
 export function usageView(usage) {
   const root = element('div', undefined, 'usage-dashboard');
   const intro = element('div', undefined, 'usage-intro');
-  intro.append(element('p', 'On this computer', 'usage-eyebrow'), element('p', dayLabel(usage.day) + ' · Today, UTC', 'hint'));
+  // Usage days follow UTC so a time-zone change cannot reset the daily
+  // allowance; say when that day turns over on this computer's clock.
+  const now = new Date(), local = now.getTimezoneOffset() === 0;
+  const turnover = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  intro.append(element('p', 'On this computer', 'usage-eyebrow'), element('p', dayLabel(usage.day) + (local ? ' · Today' : ' · Counts start again at ' + turnover + ' each day, your time'), 'hint'));
   if (usage.paused) intro.append(element('p', 'New provider requests are paused.', 'usage-paused'));
   const metrics = element('div', undefined, 'usage-metrics');
   for (const [label, value, note] of [
@@ -23,7 +27,7 @@ export function usageView(usage) {
     const metric = element('div', undefined, 'usage-metric'); metric.append(element('span', label), element('strong', value), element('small', note)); metrics.append(metric);
   }
   const trend = element('section', undefined, 'usage-trend');
-  const head = heading('Last 7 days', 'UTC');
+  const head = heading('Last 7 days', '');
   const choices = element('div', undefined, 'usage-metric-switch'); choices.setAttribute('role', 'group'); choices.setAttribute('aria-label', 'Chart metric');
   const chart = element('div', undefined, 'usage-chart');
   const caption = element('p', undefined, 'hint usage-chart-caption');

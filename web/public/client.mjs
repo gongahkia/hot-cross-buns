@@ -1082,7 +1082,7 @@ function renderPanel(panel) {
   if (customUsage) {
     const controls = element('details', undefined, 'usage-controls');
     controls.append(element('summary', 'Limits & controls'), usageLimits(panel.usage), ...nodes.splice(controlStart));
-    controls.append(element('p', 'Limits are shared across this computer and reset at midnight UTC. Token counts include estimates until reported. They are admission limits, not a billing ceiling.', 'hint'));
+    controls.append(element('p', 'Limits are shared across this computer and reset at midnight UTC (' + new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1)).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + ' your time). Token counts include estimates until reported. They are admission limits, not a billing ceiling.', 'hint'));
     nodes.push(controls);
   }
   if (!nodes.length) nodes.push(element('p', 'This view has no items yet.', 'hint'));
