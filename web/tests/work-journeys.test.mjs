@@ -910,6 +910,29 @@ test('a task that finishes with no window open sends a native notification', {ti
   }
 });
 
+test('a paired phone hears scheduled-job updates the supervisor delivered', {timeout:30000}, async () => {
+  const pushed = [];
+  const app = await fixture({introductionStatus:'skipped', sendPush: async (subscription, message) => { pushed.push(message); return 'sent'; }});
+  try {
+    const local = body => fetch(app.url + '/api/action', {method:'POST', headers:{'Content-Type':'application/json', Origin:app.url}, body:JSON.stringify({op:'phone-access', ...body})}).then(r => r.json());
+    await local({action:'on'});
+    const {pairing} = await local({action:'pair'});
+    const phone = app.phoneUrl;
+    const paired = await fetch(phone + '/api/pair', {method:'POST', headers:{'Content-Type':'application/json', Origin:phone}, body:JSON.stringify({code:pairing.code})});
+    const cookie = paired.headers.get('set-cookie').split(';')[0];
+    const p256dh = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 7)]).toString('base64url');
+    const subscription = {endpoint:'https://fcm.googleapis.com/fcm/send/fixture', keys:{p256dh, auth:Buffer.alloc(16, 1).toString('base64url')}};
+    assert.equal((await fetch(phone + '/api/push', {method:'POST', headers:{'Content-Type':'application/json', Origin:phone, Cookie:cookie}, body:JSON.stringify({subscription})})).status, 200);
+    // The Go supervisor writes this file when it delivers a job notification.
+    await mkdir(join(app.stateDir, 'hot-cross-buns'), {recursive:true});
+    await writeFile(join(app.stateDir, 'hot-cross-buns', 'phone-outbox.json'), JSON.stringify({version:1, next:2, items:[{seq:1, id:'job-update-1', title:'Morning brief', body:'Three new emails need replies.'}]}));
+    for (let i = 0; i < 100 && !pushed.length; i++) await new Promise(resolve => setTimeout(resolve, 100));
+    assert.deepEqual(pushed, [{title:'Morning brief', body:'Three new emails need replies.', tag:'update:job-update-1'}]);
+  } finally {
+    await app.close();
+  }
+});
+
 test('a paired phone that turned on notifications hears when a task finishes', {timeout:60000}, async () => {
   const pushed = [];
   let resolvePush;

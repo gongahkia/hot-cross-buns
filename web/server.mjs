@@ -31,6 +31,7 @@ import { helper } from '../app-host/src/native.mjs';
 import { MAX_AUDIO_BYTES } from "../app-host/src/voice.mjs";
 import { phoneAccess, pairableOrigin } from './phone.mjs';
 import { sendPush, validSubscription, vapidKeys } from './push.mjs';
+import { watchPhoneOutbox } from './phone-outbox.mjs';
 import { announceReview, desktopNotify, notificationProfile, openNotification, registerNotificationHost, retainedUpdate } from './notifications.mjs';
 
 import brandCatalog from "../internal/branding/catalog.json" with { type: "json" };
@@ -871,6 +872,10 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     }
   }
   host.on("change", broadcast);
+  // Scheduled-job updates from the Go supervisor reach paired phones too.
+  const phoneOutbox = options.userData && host.backendStateRoot
+    ? watchPhoneOutbox({ stateRoot: host.backendStateRoot, userData: options.userData, notify: notifyPhones, interval: options.phoneOutboxInterval })
+    : undefined;
 
   // Requests on the phone listener need a paired device; everything that acts
   // on the laptop itself stays on the local listener.
@@ -1089,6 +1094,7 @@ export async function startWeb(options, port = 4317, voiceOptions = {}) {
     get backendProcessId() { return host.backend?.closed ? undefined : host.backend?.processId; },
     async close() {
       closing = true;
+      phoneOutbox?.stop();
       voice.close();
       host.off("change", broadcast);
       const finished = new Promise(resolve => server.close(resolve));

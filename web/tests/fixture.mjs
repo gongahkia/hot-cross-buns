@@ -121,7 +121,7 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
   const serviceState={installed:false};
   const backgroundService={spec:()=>({platform:'darwin'}),status:async()=>({installed:serviceState.installed,current:serviceState.installed}),
     install:async()=>{serviceState.installed=true;},remove:async()=>{serviceState.installed=false;}};
-  const appOptions={binary,workspace,userData:join(root,'app'),env,startScheduler,backgroundService,desktopNotify,sendPush,phonePort:0};
+  const appOptions={binary,workspace,userData:join(root,'app'),env,startScheduler,backgroundService,desktopNotify,sendPush,phonePort:0,phoneOutboxInterval:200};
   try {
     app = await startWeb(appOptions, 0, voiceOptions);
     if (startInSide) {
@@ -142,6 +142,7 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
   return {
     get url() {return app.url;}, get phoneUrl() {return app.phoneUrl;}, payloads, workspace, seededChats, draftFile, historyCache: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns/cache/conversations-v1.sqlite'),
     traceDirectory: join(env.HOT_CROSS_BUNS_STATE_DIR, 'hot-cross-buns', 'traces'),
+    stateDir: env.HOT_CROSS_BUNS_STATE_DIR,
     get backendProcessId() {return app.backendProcessId;},
     crashBackend(pid = app.backendProcessId) {
       if (!pid) throw new Error("The fixture has no running backend");

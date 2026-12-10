@@ -72,8 +72,14 @@ later).
   while the app is open and focused on the phone.
 - **Settings it follows:** the laptop's own Notifications setting. Turning
   phone access off stops all pushes.
-- **Known gap:** results of scheduled jobs run by the background supervisor do
-  not push yet. They still raise a laptop notification.
+- **Scheduled jobs:** when the background supervisor delivers a job update,
+  it also writes it to `<state>/hot-cross-buns/phone-outbox.json` (the latest
+  50 updates). The web app checks that file every few seconds and pushes each
+  new update once (`web/phone-outbox.mjs`), remembering its place in
+  `<web user data>/phone-outbox-cursor.json`, so a restart neither repeats nor
+  skips updates. The supervisor has already applied the Notifications
+  setting, quiet hours and mute rules, so the phone follows the same rules as
+  the laptop. The phone still needs the web app running to hear anything.
 
 The app also has a web manifest and icons, so it can be added to the Home
 Screen and opens without browser chrome.
@@ -94,7 +100,8 @@ removed once nobody needs the tmux path.
 `web/tests/push.test.mjs` decrypts a pushed message the way a browser would
 and verifies the VAPID signature. The work-journeys test "a paired phone that
 turned on notifications hears when a task finishes" covers subscription and
-delivery. `web/tests/phone-access.test.mjs` covers code expiry, lockout and single use,
+delivery; "a paired phone hears scheduled-job updates the supervisor
+delivered" covers the outbox. `web/tests/phone-access.test.mjs` covers code expiry, lockout and single use,
 cookie checks, cross-site rejection, the laptop-only actions, removal and
 switching off. It runs against the fixture profile with `phonePort: 0`. A real
 Tailscale run needs Tailscale installed and was not part of automated testing.
