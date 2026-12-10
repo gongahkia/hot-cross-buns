@@ -149,7 +149,9 @@ export function settingsView({ state = {}, scheduled = {}, navigate, backend, re
   const root = element('section', undefined, 'settings-view');
   root.append(element('p', 'Your assistant, models, and local data.', 'hint'));
   const status = element('dl', undefined, 'view-facts');
-  for (const [name, value] of [['Chat model', state.model || 'No model selected'], ['Local scheduler', scheduled.running ? 'Running' : 'Stopped']]) status.append(element('dt', name), element('dd', value));
+  // Show the model by the name the picker uses, not its internal identifier.
+  const chosen = state.composer?.models?.find(item => item.provider === state.provider && item.model === state.model);
+  for (const [name, value] of [['Chat model', chosen?.label || state.model || 'No model selected'], ['Local scheduler', scheduled.running ? 'Running' : 'Stopped']]) status.append(element('dt', name), element('dd', value));
   root.append(status);
   const groups = [
     ['Assistant', [
