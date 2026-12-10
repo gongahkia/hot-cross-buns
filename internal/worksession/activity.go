@@ -42,7 +42,7 @@ func (s Store) readActivity(conversation, revision string) *workactivity.Trace {
 			return nil
 		}
 		ids[entry.ID] = true
-		if entry.Kind != "text" && entry.Kind != "tool" && entry.Kind != "status" {
+		if entry.Kind != "text" && entry.Kind != "tool" && entry.Kind != "status" && entry.Kind != "reasoning" {
 			return nil
 		}
 		if entry.State != "completed" && entry.State != "failed" && entry.State != "stopped" {

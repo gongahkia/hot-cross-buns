@@ -22,6 +22,7 @@ func TestActivitySidecarPreservesRevisionSchemaAndSurvivesRestore(t *testing.T) 
 		t.Fatal(err)
 	}
 	activity := workactivity.New(now)
+	activity.Record(agent.Event{Kind: agent.EventReasoningDelta, Text: "Which note has the date?", At: now})
 	activity.Record(agent.Event{Kind: agent.EventText, Text: "Checked the notes", At: now})
 	activity.Finish(now.Add(time.Second), "completed", "The answer")
 	inputID := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/brief.txt"
@@ -44,7 +45,7 @@ func TestActivitySidecarPreservesRevisionSchemaAndSurvivesRestore(t *testing.T) 
 		t.Fatal("input filenames changed the strict revision schema")
 	}
 	restored, err := store.LoadRevision(conversation.ID, "rev-one")
-	if err != nil || restored.Activity == nil || restored.Activity.Entries[0].Text != "Checked the notes" {
+	if err != nil || restored.Activity == nil || restored.Activity.Entries[0].Kind != "reasoning" || restored.Activity.Entries[1].Text != "Checked the notes" {
 		t.Fatalf("display activity was lost: %#v, %v", restored, err)
 	}
 	if len(restored.InputNames) != 1 || restored.InputNames[0] != "brief.txt" {
