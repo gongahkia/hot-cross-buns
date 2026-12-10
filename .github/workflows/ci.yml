@@ -181,7 +181,10 @@ jobs:
       - name: Use canonical temporary paths for native fixtures
         shell: pwsh
         run: |
-          $directory = Join-Path $env:RUNNER_TEMP 'hot-cross-buns-native-tests'
+          # Keep the root short: Git for Windows refuses a worktree GIT_DIR
+          # longer than 220 characters, and fixtures nest several folders deep.
+          $directory = Join-Path (Split-Path $env:RUNNER_TEMP -Qualifier) 'hcbt'
+          git config --global core.longpaths true
           New-Item -ItemType Directory -Force -Path $directory | Out-Null
           $canonical = node -e "process.stdout.write(require('node:fs').realpathSync.native(process.argv[1]))" $directory
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
