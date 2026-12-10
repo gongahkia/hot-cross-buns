@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gongahkia/hot-cross-buns/internal/agent"
+	"github.com/gongahkia/hot-cross-buns/internal/privatefs"
 	"github.com/gongahkia/hot-cross-buns/internal/projectcapture"
 	"github.com/gongahkia/hot-cross-buns/internal/workactivity"
 	"os"
@@ -440,5 +441,5 @@ func writeJSON(path string, value any) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporaryPath, path)
+	return privatefs.Rename(temporaryPath, path)
 }
