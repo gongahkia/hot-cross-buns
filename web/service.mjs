@@ -100,12 +100,16 @@ function run(command, args, { allowFailure = false } = {}) {
   }
 }
 
+// launchd's per-user domain. process.getuid is missing on Windows, where the
+// macOS service file is only rendered in tests.
+const launchDomain = () => "gui/" + (process.getuid?.() ?? 0);
+
 export function install(spec, { runner = run } = {}) {
   mkdirSync(dirname(spec.file), { recursive: true, mode: 0o700 });
   if (spec.platform !== "linux") mkdirSync(dirname(spec.log), { recursive: true, mode: 0o700 });
   writeFileSync(spec.file, serviceFile(spec), { mode: 0o600 });
   if (spec.platform === "darwin") {
-    const domain = "gui/" + process.getuid();
+    const domain = launchDomain();
     runner("launchctl", ["bootout", domain + "/" + SERVICE_LABEL], { allowFailure: true });
     runner("launchctl", ["bootstrap", domain, spec.file]);
   } else if (spec.platform === "win32") {
@@ -118,7 +122,7 @@ export function install(spec, { runner = run } = {}) {
 }
 
 export function remove(spec, { runner = run } = {}) {
-  if (spec.platform === "darwin") runner("launchctl", ["bootout", "gui/" + process.getuid() + "/" + SERVICE_LABEL], { allowFailure: true });
+  if (spec.platform === "darwin") runner("launchctl", ["bootout", launchDomain() + "/" + SERVICE_LABEL], { allowFailure: true });
   else if (spec.platform === "win32") {
     runner("schtasks", ["/End", "/TN", WINDOWS_TASK], { allowFailure: true });
     runner("schtasks", ["/Delete", "/F", "/TN", WINDOWS_TASK], { allowFailure: true });
