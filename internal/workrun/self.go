@@ -53,10 +53,12 @@ func applicationContext(request Request, compact bool) string {
 		state.RequestedAt = request.RequestedAt.Format(time.RFC3339)
 		state.LocalTime = request.RequestedAt.In(time.Local).Format(time.RFC3339)
 	}
-	data, _ := json.MarshalIndent(state, "", "  ")
 	if compact {
+		// Small context windows: the same state without indentation.
+		data, _ := json.Marshal(state)
 		return applicationStateHeader + string(data)
 	}
+	data, _ := json.MarshalIndent(state, "", "  ")
 	guide := productguide.Current()
 	return applicationGuide + "\n\n" + guide.ModelConnections + "\n\n" + guide.ModelAvailability + "\n\n" + applicationStateHeader + string(data)
 }

@@ -460,7 +460,10 @@ test('ordinary chat reconciles selected exports through the compact Work surface
     inlineWork:true,
     chatCount:1,
     introductionStatus:'skipped',
-    contextWindow:16384,
+    // Below 32K Work uses its compact surface. The fixture model has no tokenizer,
+    // so every byte counts as a token; 16K no longer holds the prompt, the tools
+    // this task needs and three tool results together.
+    contextWindow:24576,
     settings:{inference_mode:'local_only'},
     respond(request, {decision}) {
       if (decision) {

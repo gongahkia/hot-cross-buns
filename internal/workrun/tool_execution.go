@@ -200,6 +200,10 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 		candidates = append(candidates, initialWorkTools(surface, true)...)
 		candidates = append(candidates, "list_agents", "delegate_agents")
 	}
+	// Tools this task needs (its files, outputs and named calculation) are not
+	// optional schemas: they may use the same headroom as the larger-window
+	// path. Optional tools keep the stricter startup reserve.
+	required := taskWorkTools(request)
 	for _, name := range candidates {
 		if definition, available := definitions[name]; available && !slices.Contains(names, name) {
 			turn.Tools = append(turn.Tools, definition)
@@ -209,7 +213,11 @@ func workBootstrap(request Request, initial []agent.Message, surface []agent.Too
 			if slices.Contains(controls, name) && len(initial) > 1 {
 				fit.Messages = initial[len(initial)-1:]
 			}
-			if policy.RequestTokens(fit) > startupLimit {
+			budget := startupLimit
+			if slices.Contains(required, name) {
+				budget = max(startupLimit, limit-limit/8)
+			}
+			if policy.RequestTokens(fit) > budget {
 				turn.Tools = turn.Tools[:len(turn.Tools)-1]
 				continue
 			}
