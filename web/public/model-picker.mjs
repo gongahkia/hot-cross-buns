@@ -1,6 +1,6 @@
 import { element } from './text.mjs';
 import { icon } from './icons.mjs';
-import { brandIcon, providerBrand, providerLabel } from './brands.mjs';
+import { brandIcon, providerBrand, providerFallbackIcon, providerLabel } from './brands.mjs';
 import { animateSurfaceHeight, viewTransition } from './surface-motion.mjs';
 
 const efforts = [['low','Low','12 work steps · 8 code steps'],['standard','Standard','24 work steps · 16 code steps'],['high','High','48 work steps · 32 code steps']];
@@ -32,16 +32,16 @@ export function modelPicker({ select, local, providers }) {
     const names = [...new Set(values.map(item => item.provider))];
     if (provider && !names.includes(provider)) provider = '';
     const filter = (value, text, mark) => { const node = button('', () => { provider = value; paint(); rail.querySelector('[aria-pressed="true"]')?.focus(); motion.reveal(); }); node.title = text; node.setAttribute('aria-label', text); node.setAttribute('aria-pressed', String(provider === value)); node.append(mark); return node; };
-    rail.replaceChildren(filter('', 'All models', icon('cpu')), ...names.map(name => filter(name, providerLabel(name), brandIcon(providerBrand(name)))));
+    rail.replaceChildren(filter('', 'All models', icon('cpu')), ...names.map(name => filter(name, providerLabel(name), brandIcon(providerBrand(name), providerFallbackIcon(name)))));
     const terms = search.value.toLowerCase().trim().split(/\s+/);
     const matches = values.filter(item => (!provider || item.provider === provider) && terms.every(term => (item.label + ' ' + item.model + ' ' + providerLabel(item.provider)).toLowerCase().includes(term)));
     list.replaceChildren(...matches.map(item => {
       const chosen = state.provider === item.provider && state.model === item.model;
       const node = button('', () => void apply({action:'model',provider:item.provider,model:item.model}), 'quiet model-menu-choice'); node.disabled = disabled || !!item.unavailable; node.setAttribute('aria-pressed', String(chosen));
       const text = element('span'); text.append(element('span', item.label || item.model), element('small', item.unavailable || providerLabel(item.provider), 'hint'));
-      node.append(brandIcon(providerBrand(item.provider)), text); if (chosen) node.append(icon('check')); return node;
+      node.append(brandIcon(providerBrand(item.provider), providerFallbackIcon(item.provider)), text); if (chosen) node.append(icon('check')); return node;
     }));
-    if (!matches.length) list.append(element('p', values.length ? 'No matching models.' : 'No configured models. Set up a provider to begin.', 'hint'));
+    if (!matches.length) list.append(element('p', values.length ? 'No matching models.' : state.composer?.readiness?.issue || 'No configured models. Set up a provider to begin.', 'hint'));
     reasoning.replaceChildren(element('h2', 'Work effort'), ...efforts.map(([value, title, description]) => {
       const node = button('', () => void apply({action:'effort',effort:value}), 'quiet model-menu-choice'); node.disabled = disabled; node.setAttribute('aria-pressed', String(state.composer?.effort === value));
       const text = element('span'); text.append(element('span', title), element('small', description, 'hint')); node.append(text); if (state.composer?.effort === value) node.append(icon('check')); return node;

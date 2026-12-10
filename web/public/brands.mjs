@@ -8,7 +8,10 @@ export function specialistBrand(specialist) {
   return brandCatalog.find(brand => brand.specialists.includes(specialist))?.id || '';
 }
 export function brandLabel(id) { return catalog.get(id)?.label || ''; }
-export function providerLabel(provider) { return brandLabel(providerBrand(provider)) || provider; }
+// "acp" is HCB's route to coding agents over the Agent Client Protocol; people
+// know them as agents, not by the protocol name.
+export function providerLabel(provider) { return brandLabel(providerBrand(provider)) || (provider === 'acp' ? 'Agents' : provider); }
+export function providerFallbackIcon(provider) { return provider === 'acp' ? 'bot' : 'cpu'; }
 // Only catalog identities can select local files; display names never select logos.
 export function brandIcon(id, fallback = 'cpu') {
   const mark = document.createElement('span'); mark.className = 'brand-mark';

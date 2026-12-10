@@ -59,7 +59,7 @@ an answer that uses its result.
 | Gemini CLI | `gemini --experimental-acp` | yes | no (needs Google login or API key) | not run | unverified |
 | Qwen Code | `qwen --experimental-acp` | yes | no (needs `/auth`) | not run | unverified |
 | Mistral Vibe | `vibe-acp` | waits silently until set up | no (`vibe-acp --setup`) | not run | unverified |
-| Goose | `goose acp` | install pending at time of writing | — | not run | unverified |
+| Goose | `goose acp` | not installed | — | not run | unverified: its Homebrew formula built `llvm` and `rust` from source on this Intel Mac (hours), so the install was stopped |
 | Kimi | — | — | — | — | `kimi-cli` is deprecated; its successor installs only through a `curl \| bash` script, so it was not installed |
 
 The picker's processing note shows each agent's status: "Reasoning hidden",
@@ -73,6 +73,26 @@ HOT_CROSS_BUNS_LIVE_ACP=gemini,qwen go test -run TestLiveACP -v ./internal/cliag
 
 Set `HOT_CROSS_BUNS_LIVE_ACP_MODEL_<AGENT>` to pick a model. Then update
 `Reasoning` in `ACPAgents` and this table.
+
+## In the app
+
+Agents appear in the model picker under **Agents**, labelled by agent and
+model ("OpenCode · big-pickle"). Each agent's model list is fetched in the
+background the first time the picker lists it and cached in
+`<state>/hot-cross-buns/acp-models.json` for ten minutes, so the first open
+shows only the agent's default model.
+
+A new profile starts in **Local Only**, which hides Codex and every agent
+because they send context to hosted models. The picker then says which ones
+are hidden and points to **Models → Allow cloud inference**.
+
+Live app check (2026-12-10, isolated profile, synthetic notes): with
+`OpenCode · deepseek-v4.1-flash-free`, "when does my Lisbon flight leave?"
+listed and read `notes/trip.md` through HCB's own tools, showed a live
+**Thinking** row, raised one memory-save review, and answered correctly. A web
+question raised web-access reviews with all three buttons; **Always allow**
+added the exact sites to Settings → Permissions → Allowed, a new site asked
+again, and **Ask again** removed the rule.
 
 ## Known limits
 

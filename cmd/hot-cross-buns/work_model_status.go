@@ -29,6 +29,28 @@ func currentWorkModelStatus(settingsStore config.Store, stateDir string) (workap
 	return workModelStatusForSettings(settings, stateDir)
 }
 
+// localOnlyHidesSubscriptions explains an empty model list on a fresh profile:
+// Local Only is the default, and it hides signed-in subscription CLIs.
+func localOnlyHidesSubscriptions(settings config.Settings) string {
+	if !settings.LocalOnly() {
+		return ""
+	}
+	names := []string{}
+	if codexAvailable() {
+		names = append(names, "Codex")
+	}
+	for _, a := range acpInstalled() {
+		names = append(names, a.Name)
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	if len(names) > 3 {
+		names = append(names[:3], fmt.Sprintf("%d more", len(names)-3))
+	}
+	return "Local Only is on, so " + strings.Join(names, ", ") + " stay hidden. Open Models and choose Allow cloud inference to use them, or pick a local model."
+}
+
 func workModelStatusForSettings(settings config.Settings, stateDir string) (status workapp.ModelStatus, finalErr error) {
 	defer func() {
 		if status.Provider != "" && status.Model != "" {
@@ -42,6 +64,7 @@ func workModelStatusForSettings(settings config.Settings, stateDir string) (stat
 	}
 	if status.Provider == "" {
 		status.Access = "not configured"
+		status.Issue = localOnlyHidesSubscriptions(settings)
 		return status, nil
 	}
 
