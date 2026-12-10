@@ -113,7 +113,10 @@ func TestAttentionSnoozeAndDigestUseLocalReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	value := map[string]any{"action": "create", "title": "Daily digest", "prompt": "Summarize attention.", "cron": "0 8 * * *", "attention_digest": true}
+	// The test moves the clock forward about an hour; schedule the digest
+	// twelve hours away so its own slot never falls due inside that window.
+	cron := fmt.Sprintf("0 %d * * *", (time.Now().Hour()+12)%24)
+	value := map[string]any{"action": "create", "title": "Daily digest", "prompt": "Summarize attention.", "cron": cron, "attention_digest": true}
 	definition := requireSchedule(t, c, value, "once")
 	attempt := jobs.Attempt{ID: "digest-attempt", StartedAt: now}
 	executed := executeJobContextWith(ctx, definition, attempt, c.stateDir, false, func(context.Context, jobs.Definition, string, ...string) (jobResult, error) {
