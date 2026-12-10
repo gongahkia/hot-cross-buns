@@ -1,4 +1,4 @@
-import { element } from './text.mjs';
+import { element, copyTextButton } from './text.mjs';
 import { icon } from './icons.mjs';
 
 function action(label, glyph, description, run) {
@@ -73,16 +73,18 @@ export function phonePanel(request) {
     pairing.replaceChildren();
     devices.replaceChildren();
     if (!value.enabled) return;
-    for (const text of ['Install Tailscale on this laptop and your phone, and sign in to both with the same account.',
-      `On this laptop, run: tailscale serve --bg ${value.listening || value.port}`,
-      'On your phone, open the https://…ts.net address Tailscale prints, then pair below.']) steps.append(element('li', text));
+    const command = element('code', `tailscale serve --bg ${value.listening || value.port}`);
+    const run = element('li');
+    run.append('On this laptop, run ', command, ' ', copyTextButton('Copy the Tailscale command', () => command));
+    steps.append(element('li', 'Install Tailscale on this laptop and your phone, and sign in to both with the same account.'), run,
+      element('li', 'On your phone, open the https://…ts.net address Tailscale prints, then pair below.'));
     if (value.pairing) {
       const code = element('p', undefined, 'phone-code');
       code.append(element('span', 'Code: '), element('strong', value.pairing.code));
       const minutes = Math.max(1, Math.round((value.pairing.expires - Date.now()) / 60000));
       pairing.append(code, element('p', `Enter it on your phone within ${minutes} min. It works once.`, 'hint'));
     } else {
-      const pair = element('button', 'Pair a phone', 'quiet');
+      const pair = element('button', 'Pair a phone', 'outline-button');
       pair.type = 'button';
       pair.addEventListener('click', () => { pair.disabled = true; act({ action: 'pair' }); });
       pairing.append(pair);
@@ -90,7 +92,7 @@ export function phonePanel(request) {
     for (const device of value.devices) {
       const item = element('li');
       const seen = (device.seen ? ' · last used ' + new Date(device.seen).toLocaleDateString() : '') + (device.notifications ? ' · notifications on' : '');
-      const remove = element('button', 'Remove', 'quiet');
+      const remove = element('button', 'Remove', 'outline-button');
       remove.type = 'button';
       remove.setAttribute('aria-label', 'Remove ' + device.name);
       remove.addEventListener('click', () => { remove.disabled = true; act({ action: 'remove', id: device.id }); });
@@ -117,11 +119,12 @@ export function phoneNotificationsPanel({ serviceWorker = globalThis.navigator?.
     .then(async response => { if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Could not save notifications.'); });
   const show = (on, text) => { input.checked = on; input.disabled = !supported; hint.textContent = text; };
   if (!supported) { show(false, 'This browser cannot show notifications. On iPhone, add Hot Cross Buns to the Home Screen (Share → Add to Home Screen) and open it from there.'); return box; }
-  const ready = serviceWorker.register('/sw.js').then(() => serviceWorker.ready);
+  // A failed registration has only the browser's own wording; say what to do.
+  const ready = serviceWorker.register('/sw.js').then(() => serviceWorker.ready, () => { throw new Error('This browser could not set up notifications. Open Hot Cross Buns in Safari or Chrome on your phone (on iPhone, from its Home Screen icon) and try again.'); });
   const offText = 'Off. Turn on to hear about finished tasks and reviews while the app is closed.';
   ready.then(registration => registration.pushManager.getSubscription())
     .then(existing => show(!!existing, existing ? 'On. Tasks that finish and actions that need review appear on this phone.' : offText),
-      error => show(false, error.message));
+      error => { show(false, error.message); input.disabled = true; });
   input.addEventListener('change', async () => {
     input.disabled = true;
     try {

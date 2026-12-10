@@ -234,6 +234,9 @@ func permissionControl(ctx context.Context, stateDir, operation string, args []s
 	if len(allowed) == 0 {
 		allowedLines = append(allowedLines, "Nothing yet.")
 	}
+	if len(allowed) > 0 {
+		allowedLines = append(allowedLines, "To stop allowing one, choose its Ask again button at the top of the actions below.")
+	}
 	for _, grant := range allowed {
 		allowedLines = append(allowedLines, grant.Label)
 		screen.Actions = append(screen.Actions, workapp.ControlAction{Label: "Ask again: " + grant.Label, Action: "allowed-revoke", Args: []string{grant.Kind, hex.EncodeToString([]byte(grant.Scope))}})

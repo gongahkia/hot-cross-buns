@@ -1096,6 +1096,10 @@ span:is(.file-edit-target, .file-edit-active):empty::after {
 .pair-page button { min-height: 2.75rem; border-radius: 999px; border: 0; font-weight: 600; margin-top: .5rem; }
 .phone-access { margin-top: 1rem; }
 .phone-access h3 { font-size: .9rem; margin: 0 0 .4rem; }
+.outline-button { min-height: 2.25rem; padding: 0 .9rem; border-radius: 999px; border: 1px solid var(--line); font-size: .82rem; font-weight: 600; }
+.outline-button:hover:not(:disabled) { background: var(--hover, rgba(0,0,0,.04)); }
+.phone-steps code { font-family: ui-monospace, monospace; font-size: .8rem; padding: .05rem .3rem; border-radius: .25rem; border: 1px solid var(--line); }
+.phone-steps .copy-code { vertical-align: middle; }
 .phone-steps { padding-left: 1.2rem; font-size: .82rem; color: var(--muted); }
 .phone-code strong { font-family: ui-monospace, monospace; font-size: 1.3rem; letter-spacing: .2em; }
 .phone-devices { list-style: none; padding: 0; }

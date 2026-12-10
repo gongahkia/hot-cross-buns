@@ -98,3 +98,13 @@ delivery. `web/tests/phone-access.test.mjs` covers code expiry, lockout and sing
 cookie checks, cross-site rejection, the laptop-only actions, removal and
 switching off. It runs against the fixture profile with `phonePort: 0`. A real
 Tailscale run needs Tailscale installed and was not part of automated testing.
+
+Live check (2026-12-10, isolated profile): turning on phone access started the
+listener on port 4318; **Pair a phone** showed a code; opening
+`http://localhost:4318/` at phone size redirected to the pair page, the code
+(typed in lower case) paired the device and opened the running conversation,
+and Settings on the phone hid the laptop-only switches. Push could not be
+checked there: the in-app browser used for the check does not support service
+workers at all (a minimal test worker failed the same way), so the panel now
+says what to do instead of showing the browser's error. Push delivery still
+needs a check on a real phone over Tailscale.
