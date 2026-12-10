@@ -155,9 +155,9 @@ export function settingsView({ state = {}, scheduled = {}, navigate, backend, re
   root.append(status);
   const groups = [
     ['Assistant', [
-      ['Models', 'cpu', 'Manage assistant models, voice models, and providers.', () => navigate('/model')],
+      ['Models', 'cpu', 'Choose the chat model and manage providers.', () => navigate('/model')],
       ['Your details & time zone', 'message-circle', 'Review your introduction answers and the time zone used for schedules.', () => navigate('/introduction')],
-      ['Voice models', 'mic', 'Enable transcription and choose local or cloud voice models.', () => navigate('/voice')],
+      ['Voice', 'mic', 'Speak to Hot Cross Buns and hear replies: transcription and voice models.', () => navigate('/voice')],
       ['Connections', 'link', 'Accounts, connected sources, and their permissions.', () => navigate('/connections')],
       ['Web search', 'search', 'Choose a search service and check its access.', () => backend('/search')],
       ['Memory & privacy', 'brain', 'Chat learning, earlier-chat retrieval, and recall settings.', () => backend('/memory')],

@@ -112,7 +112,7 @@ async function start(current) {
       await realtime.listen(status.route);
       return;
     }
-    if (!status.ready) throw new Error(status.issue || 'Set up transcription in Hot Cross Buns → Settings → Voice models.');
+    if (!status.ready) throw new Error(status.issue || 'Set up transcription in Hot Cross Buns → Settings → Voice.');
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder || !window.speechSynthesis) {
       throw new Error('Voice capture or playback is unavailable in this window.');
     }

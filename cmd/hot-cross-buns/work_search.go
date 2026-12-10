@@ -354,7 +354,7 @@ func (c *searchControls) screen(settings config.Store, credentials auth.Store, n
 	if current.Search.Provider == "off" {
 		mode = "Disabled in Hot Cross Buns"
 	}
-	screen := workapp.ControlScreen{Panel: uisnapshot.Panel{Brand: branding.Search(resolved.Provider), ActionIdentity: token, Kind: "search", Title: "Web search", Subtitle: "Discover new sources from your conversation.", Notice: notice, Summary: []uisnapshot.Field{{Label: "Service", Value: service}, {Label: "Status", Value: status}, {Label: "Configuration", Value: mode}, {Label: "Credential source", Value: resolved.Source}}, Links: links, Blocks: []uisnapshot.Block{{Title: "Scope and charges", Lines: []string{"New tasks use this service; active work keeps its captured settings. Reading a public page does not require a search key.", "Web access is reviewed in chat. Searches share the task's eight-search limit and the shared provider request limits.", "The test sends only the public query “" + searchTestQuery + "” to the selected service. It may incur a search charge; no project or conversation text is sent."}}}}}
+	screen := workapp.ControlScreen{Panel: uisnapshot.Panel{Brand: branding.Search(resolved.Provider), ActionIdentity: token, Kind: "search", Title: "Web search", Subtitle: "Discover new sources from your conversation.", Notice: notice, Summary: []uisnapshot.Field{{Label: "Service", Value: service}, {Label: "Status", Value: status}, {Label: "Configuration", Value: mode}, {Label: "Search key", Value: searchKeySource(resolved.Source, resolved.Provider)}}, Links: links, Blocks: []uisnapshot.Block{{Title: "Scope and charges", Lines: []string{"New tasks use this service; active work keeps its captured settings. Reading a public page does not require a search key.", "Web access is reviewed in chat. Searches share the task's eight-search limit and the shared provider request limits.", "The test sends only the public query “" + searchTestQuery + "” to the selected service. It may incur a search charge; no project or conversation text is sent."}}}}}
 	selected := resolved.Provider
 	if _, ok := websearch.Find(selected); !ok {
 		selected = "tinyfish"
@@ -374,4 +374,20 @@ func (c *searchControls) screen(settings config.Store, credentials auth.Store, n
 	}
 	screen.Actions = append(screen.Actions, workapp.ControlAction{Key: "R", Label: "Refresh", Action: "status"})
 	return screen, nil
+}
+
+// searchKeySource says where the search key comes from in app terms.
+func searchKeySource(source, provider string) string {
+	switch source {
+	case "launch environment":
+		if provider == "" {
+			return "None yet"
+		}
+		return "From an environment variable on this computer"
+	case "disabled":
+		return "Not needed"
+	case "saved on this computer":
+		return "Saved on this computer"
+	}
+	return source
 }

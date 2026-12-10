@@ -3,8 +3,8 @@
 const pages = new Map([
   ['settings', ['Settings', '/settings']],
   ['models', ['Models', '/model']],
-  ['voice', ['Voice models', '/voice']],
-  ['voice models', ['Voice models', '/voice']],
+  ['voice', ['Voice', '/voice']],
+  ['voice models', ['Voice', '/voice']],
   ['connections', ['Connections', '/connections']],
   ['memory', ['Memory', '/memory']],
   ['memory and privacy', ['Memory & privacy', '/memory', true]],

@@ -50,7 +50,7 @@ test('transcription is off by default and enabling never opens a microphone', as
   const { view, calls, captured } = fixture(); await turn();
   assert.equal(view.trigger.hidden, true);
   assert.equal(view.trigger.disabled, true);
-  assert.match(view.trigger.title, /Settings → Voice models/);
+  assert.match(view.trigger.title, /Settings → Voice/);
   assert.equal(view.settings.hasAttribute('popover'), false);
   assert.equal(view.trigger.hasAttribute('aria-haspopup'), false);
   assert.equal(view.settings.querySelector('#voice-enabled').checked, false);

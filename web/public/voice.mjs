@@ -48,7 +48,7 @@ export function voiceInput({ getDraft, append, previewDraft = () => {}, focusDra
   const conversation = action('Start voice conversation', () => start(true)); conversation.prepend(icon('audio-lines'));
   const refresh = action('Check availability', () => load());
   const actions = element('div', undefined, 'voice-actions'); actions.append(download, refresh, conversation);
-  settings.append(element('h3', 'Voice models', 'sr-only'), enabledLabel, catalog, routing, cloudForm, note, elevenLabel, elevenNote, problem, actions,
+  settings.append(element('h3', 'Voice', 'sr-only'), enabledLabel, catalog, routing, cloudForm, note, elevenLabel, elevenNote, problem, actions,
     element('p', 'Dictation adds text to your draft. Voice conversations send spoken turns to this chat.', 'hint'));
   const bar = element('div', undefined, 'voice-bar'); bar.hidden = true;
   const spinner = icon('loader-circle'); spinner.classList.add('voice-spinner'); spinner.toggleAttribute('hidden', true);
@@ -135,7 +135,7 @@ export function voiceInput({ getDraft, append, previewDraft = () => {}, focusDra
     trigger.disabled = !recording && (!idle || !allowed || starting || loading || downloading || !status?.ready || !browserReady());
     const label = recording ? 'Finish transcription' : 'Transcribe';
     trigger.setAttribute('aria-label', label);
-    trigger.title = !status?.preferences?.enabled ? 'Enable transcription in Settings → Voice models' : !browserReady() ? 'Microphone capture is unavailable in this browser' : status?.issue || label;
+    trigger.title = !status?.preferences?.enabled ? 'Enable transcription in Settings → Voice' : !browserReady() ? 'Microphone capture is unavailable in this browser' : status?.issue || label;
     trigger.replaceChildren(icon(recording ? 'square' : 'mic'));
   }
   function renderRow(entry, active, locked, description, needsDownload = false) {
@@ -251,14 +251,14 @@ export function voiceInput({ getDraft, append, previewDraft = () => {}, focusDra
       const fresh = await request({ action: 'status' });
       if (generation !== voiceGeneration || environment.document?.hidden) return;
       // An external settings edit must be seen before consenting to a new route.
-      if (fresh.route !== reviewedRoute) throw new Error('Voice settings changed. Check Settings → Voice models before recording.');
+      if (fresh.route !== reviewedRoute) throw new Error('Voice settings changed. Check Settings → Voice before recording.');
       selectStatus(fresh);
       if (live && fresh.preferences?.realtime) {
         if (!fresh.preferences.enabled || !fresh.realtime?.ready) throw new Error(fresh.realtime?.issue || 'Enable live voice in Models → Voice.');
         closeSettings(); void realtime.update(latest || {});
         await realtime.listen(fresh.route);
       } else {
-        if (!fresh.ready) throw new Error(fresh.issue || 'Enable and configure transcription in Settings → Voice models.');
+        if (!fresh.ready) throw new Error(fresh.issue || 'Enable and configure transcription in Settings → Voice.');
         closeSettings(); await controller.listen(fresh.route, live);
       }
     } catch (error) { if (generation === voiceGeneration && !environment.document?.hidden) cancelVoice(error.message); }

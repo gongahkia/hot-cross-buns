@@ -3,15 +3,15 @@
 The microphone button immediately left of Send starts transcription directly.
 Open **Models → Voice** to manage dictation and live conversation.
 
-1. Transcription is **off by default**, including existing profiles that have no explicit `enabled` preference. Turn **Enable transcription** on or off in Settings → Voice models. Opening Settings does not start recording. The initial provider choice is local Whisper, separate from the orchestrator's provider.
+1. Transcription is **off by default**, including existing profiles that have no explicit `enabled` preference. Turn **Enable transcription** on or off in Settings → Voice. Opening Settings does not start recording. The initial provider choice is local Whisper, separate from the orchestrator's provider.
 2. For local transcription, choose **Whisper · on this laptop** and a model. Install the optional `whisper-cli` runtime as described in [Local voice](LOCAL-VOICE.md), then use **Download selected model**; the same button cancels an active download. Downloads are explicit and verify the pinned model digest. The app reports missing runtime/model setup rather than switching to a cloud provider.
 3. Once enabled and available, click the composer microphone to record up to two minutes. Its recording bar shows microphone-derived waveform levels, Cancel and **Finish transcription**. Finish with the stop control or composer microphone. The transcript is appended to the unchanged draft for review; it is not sent automatically. Clicking the microphone does not open settings or download a model.
-4. Choose **Start voice conversation** in Voice models from an empty composer after active work finishes. In the standard voice mode each spoken turn is sent automatically after a pause or **Finish transcription**. The microphone is released during transcription and while waiting for and reading the reply. The next listening turn starts after playback.
+4. Choose **Start voice conversation** in Voice from an empty composer after active work finishes. In the standard voice mode each spoken turn is sent automatically after a pause or **Finish transcription**. The microphone is released during transcription and while waiting for and reading the reply. The next listening turn starts after playback.
 5. **End voice conversation** stops voice capture, transcription and playback. It does not cancel an already submitted assistant task. Use the chat's normal task controls for that.
 
 Standard voice conversation uses the browser's installed local voices. If playback or a local voice is unavailable, the reply remains in chat and the voice session ends.
 
-Cloud transcription is optional. Voice models offers OpenAI and Gemini provider/model configuration; choosing one explicitly uses that speech provider's configured API credentials and existing usage accounting. Browser code receives neither API keys nor local Codex login credentials. An orchestration API key is not silently selected for microphone use when no voice provider has been configured. Live Gemini was excluded from this verification.
+Cloud transcription is optional. The Voice screen offers OpenAI and Gemini provider/model configuration; choosing one explicitly uses that speech provider's configured API credentials and existing usage accounting. Browser code receives neither API keys nor local Codex login credentials. An orchestration API key is not silently selected for microphone use when no voice provider has been configured. Live Gemini was excluded from this verification.
 
 ## Live conversation with ElevenLabs
 
@@ -25,7 +25,7 @@ Live mode sends microphone audio to ElevenLabs Scribe v2 Realtime and the text o
 
 On macOS 13 or later, run `make run-voice` to start the local app and its
 voice shortcut. The first build uses the macOS SDK and Swift compiler from
-Xcode Command Line Tools. Enable transcription in **Settings → Voice models**
+Xcode Command Line Tools. Enable transcription in **Settings → Voice**
 in the browser and choose the transcription provider there.
 
 Press **Command–Shift–Space** from another app to start a voice conversation

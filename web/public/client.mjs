@@ -513,7 +513,7 @@ async function applyChatControl(control, context) {
   const activeTab = browser.editorState();
   switch (control.action) {
     case 'page':
-      if (control.route === '/recovery') await showTaskDetails();
+      if (control.route === '/recovery') await showTaskDetails(undefined, 'Recovery');
       else if (control.backend) await backendRoute(control.route);
       else await navigate(control.route);
       return 'Opened ' + control.title + '.';
@@ -701,7 +701,7 @@ async function navigate(route) {
       reactionMode, setReactionMode, ...(location.hostname === '127.0.0.1' ? {
         backgroundService: body => call({ op: 'background-service', ...body }), desktopNotifications: body => call({ op: 'desktop-notifications', ...body }),
         phoneAccess: body => call({ op: 'phone-access', ...body }) } : { phoneNotifications: true }),
-      navigate: route => void execute(() => navigate(route)), backend: route => void execute(() => route === '/recovery' ? showTaskDetails() : backendRoute(route)) }));
+      navigate: route => void execute(() => navigate(route)), backend: route => void execute(() => route === '/recovery' ? showTaskDetails(undefined, 'Recovery') : backendRoute(route)) }));
     return;
   }
   if (route === '/voice') { await showModels('voice'); return; }
@@ -847,7 +847,7 @@ async function openTaskConversation(id) {
   showHistory(false);
 }
 
-async function showTaskDetails(id = snapshot.state?.conversation_id) {
+async function showTaskDetails(id = snapshot.state?.conversation_id, title = 'Task details') {
   const context = snapshot.context;
   if (snapshot.state?.panel) await call({ op: 'navigate', context, route: '/chat' });
   const view = taskDetailView({ id, request: body => call({ context, ...body }),
@@ -857,7 +857,7 @@ async function showTaskDetails(id = snapshot.state?.conversation_id) {
     reviewPlans: () => void execute(async()=>{if(id!==snapshot.state?.conversation_id)await call({op:'open-work',context,id});dialog.close();$('active-work').scrollIntoView({block:'center'});}),
     profileRecovery: () => void execute(() => backendRoute('/recovery')),
   });
-  openDetail('Task details', view.element); await view.load();
+  openDetail(title, view.element); await view.load();
 }
 dialog.addEventListener("cancel", event => { event.preventDefault(); $("close-detail").click(); });
 $("close-detail").addEventListener("click", () => {
