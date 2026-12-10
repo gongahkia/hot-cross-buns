@@ -65,6 +65,20 @@ checks. CI adds companion, native-service, race, controlled-browser and Office
 validation jobs; those are not all included in `make check`. Live-provider and
 physical-device checks require their separately documented setup.
 
+CI notes (December 2026):
+
+- Ubuntu jobs are pinned to `ubuntu-24.04`; the pinned Playwright does not
+  support Ubuntu 26.04, which `ubuntu-latest` now selects.
+- On macOS, `t.TempDir()` returns a `/var/...` path while the app and the
+  sandbox work with the resolved `/private/var/...` path. Tests that compare
+  paths or grant sandbox roots resolve the temp folder first (`realTempDir`
+  in `cmd/hot-cross-buns` and `internal/workrun`).
+- Unix socket paths are limited to 104 bytes on macOS; socket tests create
+  their folder directly under `/tmp`.
+- The fixture model has no tokenizer, so every byte counts as a token. Web
+  journeys below 32K exercise the compact Work surface and must leave room
+  for the prompt, the task's tools and their results.
+
 ## Boundaries
 
 - `web/`: local HTTP server, typed host actions, event stream and browser UI.
