@@ -105,6 +105,13 @@ async function respondTo(ref,action,text){
 }
 function quotedTurn(text,name){const parsed=parseQuotedRequest(text);const oldReaction=parsed?.text.match(/^Reacted with (👍|❤️|😂|😮|😢|🎉)\. Respond naturally to my reaction in this context\./);if(oldReaction)return turn(oldReaction[1],true,name);const article=turn(parsed?.text??text,true,name);if(parsed){const quote=element('blockquote',parsed.quote.text,'message-quote');quote.prepend(element('small',parsed.quote.role === 'user' ? 'In reply to you' : 'In reply to Hot Cross Buns'));article.prepend(quote);}return article;}
 const reading = readingPosition({ transcript: $('transcript'), streaming: $('streaming') });
+// On touch screens a tap on a message shows its copy, reply and react tools.
+$('transcript').addEventListener('click', event => {
+  if (!window.matchMedia?.('(hover: none)').matches || event.target.closest('button, a, input, textarea, select, summary, .response-tools')) return;
+  const turn = event.target.closest('.turn');
+  for (const open of $('transcript').querySelectorAll('.turn.tools-open')) if (open !== turn) open.classList.remove('tools-open');
+  turn?.classList.toggle('tools-open');
+});
 document.querySelector('.composer-wrap').prepend(reading.element);
 export const find = transcriptFind({ transcript: $('transcript'), revealed: reading.moved });
 let reactionMode = reactionPreference();

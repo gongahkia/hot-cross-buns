@@ -47,11 +47,15 @@ button { border: 0; border-radius: .35rem; background: transparent; padding: .3r
 main { display: flex; flex-direction: column; min-height: calc(100dvh - 3.3rem); }
 .paper { width: min(var(--measure), calc(100% - 2rem)); margin: clamp(2rem, 10vh, 6rem) auto 1.2rem; flex: 1; }
 h1 { margin: 0 0 2.1rem; font-size: clamp(1.65rem, 4vw, 2rem); line-height: 1.2; font-weight: 650; letter-spacing: -.035em; overflow-wrap: anywhere; }
-.turn { margin: 0 0 1.9rem; overflow-wrap: anywhere; }
+.turn { margin: 0 0 1.4rem; overflow-wrap: anywhere; }
 .assistant-task { margin-bottom: 1.9rem; overflow-wrap: anywhere; }
 .assistant-task > button { display: inline-flex; align-items: center; gap: .3rem; padding-inline-start: 0; }
 .assistant-task > button svg { width: .9rem; height: .9rem; }
-.turn.user { color: var(--muted); margin-top: 2.6rem; margin-bottom: .85rem; font-size: .95rem; }
+.turn.user { margin-top: 1.6rem; margin-bottom: .6rem; font-size: .95rem; }
+/* Your own messages sit on the right in a soft block, so a long transcript
+   reads as a conversation at a glance. */
+.turn.user > .response-content { width: fit-content; max-width: min(85%, 36rem); margin-left: auto; padding: .55rem .85rem; border-radius: .9rem; background: var(--wash); color: inherit; }
+.turn.user > .response-content > p:last-child { margin-bottom: 0; }
 .turn p { margin: 0 0 .55rem; white-space: pre-wrap; }
 .turn h2, .turn h3, .turn h4 { margin: .6rem 0 .35rem; line-height: 1.35; font-weight: 650; }
 .turn h2 { font-size: 1.24rem; }
@@ -578,7 +582,12 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .stream-entering { animation: stream-reveal 160ms ease-out both; }
 @keyframes stream-reveal { from { opacity: .65; } to { opacity: 1; } }
 #streaming > .live-response { animation: none; }
-@media (hover: none) { .response-tools { opacity: 1; } }
+/* Touch screens have no hover: show the latest reply's tools, and any other
+   message's after a tap on it, instead of icons under every message. */
+@media (hover: none) {
+  .response-tools { display: none; }
+  .turn:last-child > .response-tools, .turn.tools-open > .response-tools, .response-tools:has(textarea) { display: flex; opacity: 1; }
+}
 @media (prefers-reduced-motion: reduce) { .stream-entering { animation: none; } .response-tools { transition: none; } }
 
 .correction-context { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .55rem; border-bottom: 1px solid var(--line); padding-bottom: .5rem; margin-bottom: .4rem; font-size: .8rem; }
