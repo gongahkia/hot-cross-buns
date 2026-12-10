@@ -9,13 +9,15 @@ permissions:
   contents: read
 
 jobs:
+  # Ubuntu is pinned to 24.04: the pinned Playwright browser runtime does not
+  # support the 26.04 image that ubuntu-latest now selects.
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-24.04, macos-latest]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -84,7 +86,7 @@ jobs:
         run: go vet ./...
   office:
     name: Office packages, calculations and layout
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
     steps:
@@ -135,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
