@@ -78,6 +78,13 @@ CI notes (December 2026):
 - The fixture model has no tokenizer, so every byte counts as a token. Web
   journeys below 32K exercise the compact Work surface and must leave room
   for the prompt, the task's tools and their results.
+- Windows has no strict process sandbox yet, so journeys that run a
+  verification command (coding, specialist recovery) are skipped there.
+- Open item: on Windows, `web/tests/local-runtime.test.mjs` passes its
+  assertions, but after the private runtime stops, the fixture folder stays
+  locked and cannot be removed. The detached runtime service now starts in
+  the state folder rather than the workspace; whatever still holds the folder
+  has not been identified. The test is skipped on Windows until it is.
 
 ## Boundaries
 
