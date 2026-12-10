@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,9 @@ func actionLabels(screen workapp.ControlScreen) string {
 }
 
 func TestChatExtensionNetworkAndStorageAreReviewedAndShownInSettings(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("filtered network access for extensions is available on macOS only")
+	}
 	data, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

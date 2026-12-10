@@ -277,7 +277,8 @@ func TestChatExtensionExamplesRunBeforeInstallAndAFailureInstallsNothing(t *test
 	good := "import json, sys\nrequest = json.load(sys.stdin)\nprint(json.dumps({\"content\": request[\"arguments\"][\"text\"].upper()}))\n"
 	store, _ := extension.DefaultStore()
 	for _, broken := range []struct{ source, expect, want string }{
-		{"import json, sys, requests\n", "HI", "standard library"},
+		// A module that cannot exist: CI images ship packages such as requests.
+		{"import json, sys, hcb_missing_example_package\n", "HI", "standard library"},
 		{"print('HI')\n", "HI", "print exactly one JSON object"},
 		{good, "LOUD", "does not contain"},
 	} {
