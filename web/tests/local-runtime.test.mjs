@@ -71,7 +71,7 @@ test('browser lifecycle reaches the private Go owner without model work or an ex
       if (stop.runtime_review) await action({ action: 'runtime_stop', review_id: stop.runtime_review.id, generation: stop.runtime_review.generation });
     }
     await delay(1500); await app.close();
-    // Windows releases folder handles shortly after the runtime exits.
+    // The fake runtime binary can stay locked briefly on Windows too.
     await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });

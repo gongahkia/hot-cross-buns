@@ -156,7 +156,8 @@ export async function fixture({ respond, prepareWorkspace, settings = {}, queued
       try { await app.close(); }
       finally {
         await new Promise(resolve => provider.close(resolve));
-        await rm(root, { recursive: true, force: true });
+        // Windows releases folder handles shortly after the runtime exits.
+        await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       }
     },
   };
