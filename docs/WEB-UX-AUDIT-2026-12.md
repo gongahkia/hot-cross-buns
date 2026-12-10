@@ -43,7 +43,10 @@ real chats, files or accounts.
 ## Still open
 
 - "Your details" still opens in the chat area rather than as a screen like the other settings.
-- 11 connectors have no logo: Asana, ClickUp, Trello, Zoom, Calendly, Zendesk, HubSpot, Airtable, Box, Figma and Miro.
+
+## Connector logos
+
+Asana, ClickUp, Trello, Zoom, Calendly, Zendesk, HubSpot, Airtable, Box, Figma and Miro now show their logos in Connections. See [Connector logo assets](CONNECTOR-LOGOS.md) for the source, processing and checksums.
 
 ## Verification
 

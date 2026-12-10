@@ -508,5 +508,126 @@
     ],
     "searches": [],
     "specialists": []
+  },
+  {
+    "id": "asana",
+    "label": "Asana",
+    "file": "asana.png",
+    "providers": [],
+    "connectors": [
+      "asana"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "clickup",
+    "label": "ClickUp",
+    "file": "clickup.png",
+    "providers": [],
+    "connectors": [
+      "clickup"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "trello",
+    "label": "Trello",
+    "file": "trello.png",
+    "providers": [],
+    "connectors": [
+      "trello"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "zoom",
+    "label": "Zoom",
+    "file": "zoom.png",
+    "providers": [],
+    "connectors": [
+      "zoom"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "calendly",
+    "label": "Calendly",
+    "file": "calendly.png",
+    "providers": [],
+    "connectors": [
+      "calendly"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "zendesk",
+    "label": "Zendesk",
+    "file": "zendesk.png",
+    "providers": [],
+    "connectors": [
+      "zendesk"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "hubspot",
+    "label": "HubSpot",
+    "file": "hubspot.png",
+    "providers": [],
+    "connectors": [
+      "hubspot"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "airtable",
+    "label": "Airtable",
+    "file": "airtable.png",
+    "providers": [],
+    "connectors": [
+      "airtable"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "box",
+    "label": "Box",
+    "file": "box.png",
+    "providers": [],
+    "connectors": [
+      "box"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "figma",
+    "label": "Figma",
+    "file": "figma.png",
+    "providers": [],
+    "connectors": [
+      "figma"
+    ],
+    "searches": [],
+    "specialists": []
+  },
+  {
+    "id": "miro",
+    "label": "Miro",
+    "file": "miro.png",
+    "providers": [],
+    "connectors": [
+      "miro"
+    ],
+    "searches": [],
+    "specialists": []
   }
 ]
