@@ -942,8 +942,12 @@ details[open] > summary > .disclosure-icon { rotate: 90deg; }
 .context-note { margin: .8rem 0 0; color: #73726e; font-size: .75rem; }
 @media (prefers-reduced-motion: reduce) { .context-fill { transition: none; } }
 @media (max-width: 600px) {
-  .compose-trailing:has(#context-meter:not([hidden])) { flex-wrap: nowrap; gap: .3rem; }
-  .compose-trailing:has(#context-meter:not([hidden])) .composer-select { flex-shrink: 0; white-space: nowrap; }
+  /* One row of controls on a phone: the model name truncates instead of
+     pushing the send button onto a second and third line. */
+  .compose-trailing, .compose-trailing:has(#context-meter:not([hidden])) { flex-wrap: nowrap; gap: .3rem; }
+  .compose-trailing .composer-select { flex-shrink: 0; white-space: nowrap; }
+  .compose-trailing .model-picker { flex-shrink: 1; }
+  .model-picker #model-label { max-width: 34vw; }
 }
 
 .task-bread { flex: 0 0 auto; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-weight: 400; font-variant-emoji: emoji; }

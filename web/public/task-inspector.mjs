@@ -197,7 +197,10 @@ export function composerProgress({ openFailure, approval, proposals } = {}) {
     const needsApproval = !!approval && !approval.hidden;
     if (needsApproval) task = { ...task, id: task?.id || options.context, state: 'waiting', active: true };
     connected = options.connected !== false; latest = task;
-    container.hidden = !task && (!proposals || proposals.hidden);
+    // A finished task needs no strip above the composer: its activity stays in
+    // the transcript. Failures, stops and pending proposals still show.
+    const settled = task && !task.active && task.state === 'completed' && !needsApproval;
+    container.hidden = (!task || settled) && (!proposals || proposals.hidden);
     root.hidden = !task;
     if (!task) { stepRows.clear(); key = ''; rendering = ''; wasActive = false; body.replaceChildren(); return; }
     const state = !connected ? 'disconnected' : task.state;
