@@ -55,7 +55,13 @@ func rememberScope(kind string, preview any) (scope, label string, ok bool) {
 		origins := strings.Join(review.Origins, ",")
 		what := "web research"
 		if origins != "" {
-			what = "web research on " + strings.Join(review.Origins, ", ")
+			sites := make([]string, 0, len(review.Origins))
+			for _, origin := range review.Origins {
+				// Show sites as people write them; the rule keeps the exact origins.
+				site := strings.TrimPrefix(strings.TrimPrefix(origin, "https://"), "http://")
+				sites = append(sites, strings.TrimPrefix(site, "www."))
+			}
+			what = "web research on " + strings.Join(sites, ", ")
 		}
 		return review.Scope + "\x00" + origins + "\x00" + review.SearchProvider, "Allow " + what + " without asking", true
 	case "app_change":

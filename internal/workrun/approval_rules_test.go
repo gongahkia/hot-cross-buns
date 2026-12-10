@@ -1,6 +1,9 @@
 package workrun
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestAlwaysAllowNeverCoversSendsControlOrDestructiveSettings(t *testing.T) {
 	for _, c := range []struct {
@@ -29,5 +32,15 @@ func TestAlwaysAllowNeverCoversSendsControlOrDestructiveSettings(t *testing.T) {
 	b, _, _ := rememberScope("command", []string{"git", "status", "--short"})
 	if a == b {
 		t.Fatal("command grants must be exact")
+	}
+}
+
+func TestWebAccessRuleLabelShowsSiteNames(t *testing.T) {
+	scope, label, ok := rememberScope("web_access", WebAccessReview{Scope: "fetch", Origins: []string{"https://www.gov.pt", "https://timeanddate.com"}})
+	if !ok || label != "Allow web research on gov.pt, timeanddate.com without asking" {
+		t.Fatalf("label = %q", label)
+	}
+	if !strings.Contains(scope, "https://www.gov.pt") {
+		t.Fatalf("scope lost the exact origin: %q", scope)
 	}
 }
