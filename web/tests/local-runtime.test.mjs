@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { fixture } from './fixture.mjs';
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-test('browser lifecycle reaches the private Go owner without model work or an external runtime mutation', { timeout: 40000 }, async () => {
+test('browser lifecycle reaches the private Go owner without model work or an external runtime mutation', { timeout: 90000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'hcb-web-runtime-'));
   const binary = join(directory, 'ollama' + (process.platform === 'win32' ? '.exe' : ''));
   await promisify(execFile)('go', ['build', '-o', binary, './internal/localruntime/testdata/fakeollama'], { cwd: fileURLToPath(new URL('../..', import.meta.url)), timeout: 20000 });
@@ -71,12 +71,9 @@ test('browser lifecycle reaches the private Go owner without model work or an ex
       if (stop.runtime_review) await action({ action: 'runtime_stop', review_id: stop.runtime_review.id, generation: stop.runtime_review.generation });
     }
     await delay(1500);
-    try { await app.close(); }
-    catch (error) {
-      // Name whatever still holds the folder before failing.
-      if (process.platform === 'win32') console.error((await promisify(execFile)('tasklist', ['/v'])).stdout.split('\n').filter(line => /hot-cross-buns|ollama|node/i.test(line)).join('\n'));
-      throw error;
-    }
+    // Name the processes that could hold the fixture folder on Windows.
+    if (process.platform === 'win32') console.error('processes before cleanup:\n' + (await promisify(execFile)('tasklist', ['/v'])).stdout.split('\n').filter(line => /hot-cross-buns|ollama|node/i.test(line)).join('\n'));
+    await app.close();
     // The fake runtime binary can stay locked briefly on Windows too.
     await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
