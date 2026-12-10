@@ -9,7 +9,9 @@ import (
 )
 
 func TestExplicitInterpreterPinInvalidatesTrustAndRejectsChangedRuntime(t *testing.T) {
-	repo, external := t.TempDir(), t.TempDir()
+	// Resolved paths: macOS temp folders are /var links to /private/var.
+	repo, _ := filepath.EvalSymlinks(t.TempDir())
+	external, _ := filepath.EvalSymlinks(t.TempDir())
 	if e := os.MkdirAll(filepath.Join(repo, ".venv/bin"), 0700); e != nil {
 		t.Fatal(e)
 	}

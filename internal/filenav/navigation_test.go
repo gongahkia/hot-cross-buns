@@ -20,7 +20,11 @@ func TestDefaultHomeAndScopedPersistentRecency(t *testing.T) {
 	if e != nil || state.Root != home {
 		t.Fatal(state, e)
 	}
-	root := t.TempDir()
+	// Resolved, like home above: macOS temp folders are /var links to /private/var.
+	root, e := filepath.EvalSymlinks(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
 	project := filepath.Join(root, "project")
 	os.Mkdir(project, 0700)
 	s.Root = root
